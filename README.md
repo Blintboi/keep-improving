@@ -98,7 +98,7 @@ The app and browser dashboard share the same profile. The paired extension reloa
 
 ## Use your phone and other computers
 
-Android has its own application measurement, session limits, breaks, focus timer and reminders. It can show synchronized PC website history, but measures its own browser as an application. Enable usage access for measurement and the optional covering service for responsive limits. The Windows opening-purpose chooser and early-break button are not yet available on Android. [Android features and permissions](android/README.md).
+Android has its own application measurement, session limits, breaks, focus timer and reminders. It can show synchronized PC website history. Android tracks browser use as app time by default. In **Settings → Brave website time**, you can opt in to counting time on Brave sites in your active budgets. Sharing the site names and daily totals with linked computers is a separate setting. Enable usage access for measurement and the optional covering service for responsive limits. The Windows opening-purpose chooser and early-break button are not yet available on Android. [Android features and permissions](android/README.md).
 
 Link devices using **Overview → Computers & sync** on Windows and **Settings → Devices & sync** on Android. Sign in with GitHub to create a connection code, then use that code on your other devices. History and supported settings are encrypted before upload; keep the code private.
 

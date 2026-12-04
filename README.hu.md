@@ -98,7 +98,7 @@ Az alkalmazás és a böngészős kezelőfelület ugyanazt a profilt használja.
 
 ## Telefon és más számítógépek
 
-Az Android-alkalmazás saját alkalmazásmérést, munkamenetkorlátokat, szüneteket, fókuszidőzítőt és emlékeztetőket kínál. A számítógépek weboldal-előzményeit is megjeleníti, de a telefon saját böngészőjét alkalmazásként méri. A méréshez használati hozzáférés, a gyors korlátozáshoz az opcionális kitakarási szolgáltatás szükséges. A Windows megnyitási célválasztója és „Szünet most” gombja Androidon még nem érhető el. [Telefonos funkciók és engedélyek](android/README.hu.md).
+Az Android-alkalmazás saját alkalmazásmérést, munkamenetkorlátokat, szüneteket, fókuszidőzítőt és emlékeztetőket kínál. A számítógépek weboldal-előzményeit is megjeleníti. A telefon alapból alkalmazásidőként méri a böngészést. A **Beállítások → Brave webhelyidő** alatt bekapcsolhatod az aktív kereteidben szereplő webhelyek mérését a Brave-ben. A webhelynevek és a napi idők szinkronizálása a kapcsolt számítógépekkel külön beállítás. A méréshez használati hozzáférés, a gyors korlátozáshoz az opcionális kitakarási szolgáltatás szükséges. A Windows megnyitási célválasztója és „Szünet most” gombja Androidon még nem érhető el. [Telefonos funkciók és engedélyek](android/README.hu.md).
 
 Windows alatt az **Áttekintés → Gépek és szinkron**, Androidon a **Beállítások → Eszközök és szinkron** részen kapcsolhatsz össze eszközöket. A kapcsolati kód létrehozásához GitHub-belépés szükséges; a többi eszközön ugyanezt a kódot használd. Az előzmények és a támogatott beállítások feltöltés előtt titkosítódnak. A kódot tartsd titokban.
 

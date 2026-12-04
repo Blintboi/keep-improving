@@ -1,4 +1,4 @@
-# Keep Improving for Android — 0.6.0
+# Keep Improving for Android — 0.7.17
 
 **[Download for Android 8.0+ (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](../downloads/KeepImproving-Android.apk.sha256) · [Magyar](README.hu.md) · [Windows application](../README.md)
 
@@ -12,7 +12,7 @@ Measure your phone use, see time and session counts, and set daily boundaries. T
 4. Grant notification access when requested. Android 12+ can also require **Alarms and reminders** for precise background deadlines; without it, timing is approximate.
 5. Under **Settings → Devices & sync**, enter the same connection code as your Windows installation. This is different from the browser extension pairing code. Keep it private.
 
-For optional website measurement, enable **Settings → Brave website time**. The app reads only the visible, non-editing address bar and keeps time for configured budget domains. Sharing those daily totals with your linked computers is a separate setting. Android 9+ provides historical screen and lock transitions; Android 8 can have less precise time around screen locks.
+Android tracks browser use as app time by default. To count time on Brave sites in your active budgets, opt in under **Settings → Brave website time**. The app identifies the site from the visible address bar only when you are not editing it. Sharing the site names and daily totals with linked computers is a separate setting. Full addresses and browsing history are not shared. Android 9+ provides historical screen and lock transitions; Android 8 can have less precise time around screen locks.
 
 The app is distributed directly as an APK, not through an app store. Updates use the same signing key. Device power-saving policies can delay collection and reminders; force-stopping suspends Android receivers until the app is reopened.
 
@@ -27,7 +27,7 @@ The app is distributed directly as an APK, not through an app store. Updates use
 
 The countdown is a quiet ongoing notification. It follows foreground app changes when protection is enabled; tap it to open Budgets. You can disable it under Settings. Home, settings, permission and dialer screens are exempt from covering. Protection is voluntary, not tamper-resistant.
 
-The phone measures its browser as an application. Website history can arrive from paired PCs; phone browser tabs are not individually monitored or blocked. Windows opening-purpose questions, per-answer allowances and the **Break now** action are not yet available on Android.
+Website history from linked PCs can also appear on your phone. Windows opening-purpose questions, per-answer allowances and the **Break now** action are not yet available on Android.
 
 ## Sessions and synchronization
 

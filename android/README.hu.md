@@ -1,4 +1,4 @@
-# Keep Improving Androidra — 0.6.0
+# Keep Improving Androidra — 0.7.17
 
 **[Letöltés Android 8.0 vagy újabb rendszerre (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](../downloads/KeepImproving-Android.apk.sha256) · [English](README.md) · [Windows-alkalmazás](../README.hu.md)
 
@@ -25,9 +25,9 @@ Az alkalmazás közvetlen APK-letöltéssel érhető el, nem alkalmazásboltból
 
 A számláló csendes, folyamatos értesítés. Bekapcsolt védelemnél követi az előtérbeli appváltást; rábökve megnyílnak a Keretek. A Beállításokban kikapcsolható. A kezdőlap, beállítások, engedélykérő és tárcsázó képernyők nem takarhatók ki. A védelem önkéntes, nem megkerülhetetlen.
 
-A telefon a saját böngészőjét alkalmazásként méri. Weboldal-előzmények a kapcsolt PC-kről érkezhetnek; a telefon böngészőlapjait nem méri és tiltja külön. A Windows megnyitási célválasztója, válaszonkénti kerete és **Szünet most** művelete Androidon még nem érhető el.
+A kapcsolt számítógépek weboldal-előzményei a telefonon is megjelenhetnek. A Windows megnyitási célválasztója, válaszonkénti kerete és **Szünet most** művelete Androidon még nem érhető el.
 
-A **Beállítások → Brave webhelyidő** opcionálisan méri a keretekben szereplő webhelyeket a látható, épp nem szerkesztett címsor alapján. A napi webhelyidő továbbítása külön kapcsoló. Android 9-től a rendszer visszamenőleg is átadja a kijelző és zárolás eseményeit; Android 8-on a lezárás körüli mérés kevésbé pontos lehet.
+A telefon alapból alkalmazásidőként méri a böngészést. A **Beállítások → Brave webhelyidő** alatt bekapcsolhatod az aktív kereteidben szereplő webhelyek mérését a Brave-ben. Az alkalmazás csak a látható címsorból azonosítja a webhelyet, amikor épp nem szerkeszted a címet. A webhelynevek és a napi idők szinkronizálása a kapcsolt számítógépekkel külön beállítás. A teljes címek és a böngészési előzmények nem kerülnek át. Android 9-től a rendszer visszamenőleg is átadja a kijelző és zárolás eseményeit; Android 8-on a lezárás körüli mérés kevésbé pontos lehet.
 
 ## Munkamenetek és szinkron
 
