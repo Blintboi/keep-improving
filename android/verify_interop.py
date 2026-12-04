@@ -32,6 +32,21 @@ def main():
         target.write_text(json.dumps(dict(code=code, authorization=keys(code)[1], entry=entry)), encoding='utf-8')
         print('Generated synthetic desktop fixture')
     else:
+        from gametime.todos import Todos,snapshot_records
+        tasks=json.loads((args.build_dir/'todo-interop.json').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'todos.sqlite3')
+            try:
+                model=Todos(store,'')
+                with store.db:model.merge(snapshot_records(tasks))
+                assert model.history()==tasks['history']
+                assert len(model.items())==3 and all(item['done'] for item in model.items('2026-11-16').values())
+                daily=[item for item in model.items('2026-11-17').values() if item['daily']]
+                assert len(daily)==1 and not daily[0]['done']
+                assert len(model.history('2026-11-15','2026-11-15'))==2
+                assert len(model.history('2026-11-16','2026-11-16'))==2
+            finally:store.close()
+        print('Python/Android task field registers, cascades and dated history interoperate')
         value=json.loads((args.build_dir/'sessions-phone-export.json').read_text(encoding='utf-8'))
         snapshot=unseal(value['entry'],value['code']);validate_snapshot(snapshot,value['code'])
         assert sum(row[3] for row in snapshot['sessions']['rows'])==2
@@ -62,6 +77,24 @@ def main():
             finally:
                 store.close()
         print('Desktop imported the real Android phone store exactly once; imported history was not re-exported')
+        brave=json.loads((args.build_dir/'brave-totals-phone-export.json').read_text(encoding='utf-8'))
+        opted_out=json.loads((args.build_dir/'brave-totals-phone-disabled.json').read_text(encoding='utf-8'))
+        phone_stats=unseal(brave['entry'],brave['code'])
+        without_sites=unseal(opted_out['entry'],brave['code'])
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'brave.sqlite3')
+            try:
+                data=StatisticsData(store)
+                assert data.ingest(phone_stats,brave['code'])
+                day=phone_stats['activity'][0][0]
+                rows=data.activity_history_by_computer(day,day,brave['code'],phone_stats['device'],'websites')
+                assert len(rows)==1 and rows[0][1]=='activity:site:example.com' and rows[0][4]==6
+                assert not data.snapshot(brave['code'],'Desktop').get('activity',[])
+                assert data.ingest(without_sites,brave['code'])
+                assert not data.activity_history_by_computer(day,day,brave['code'],phone_stats['device'],'websites')
+            finally:
+                store.close()
+        print('Desktop shows a phone daily website total; opt-out removes it on next sync')
         value=json.loads((args.build_dir/'shared-phone-export.json').read_text(encoding='utf-8'))
         phone=unseal(value['entry'],value['code'])
         from dataclasses import replace
@@ -78,6 +111,11 @@ def main():
                 assert data.snapshot(value['code'],'PC')['scoped_rules']['usage']==[]
             finally:store.close()
         print('Desktop accepted Android shared rules and groups; remote usage was not echoed or duplicated')
+        from gametime.restriction_policy import validate_plans
+        plan=json.loads((args.build_dir/'shared-plan-export.json').read_text(encoding='utf-8'))
+        validate_plans({'phone':plan})
+        assert plan['steps'][0]['offset']==120
+        print('Desktop accepted phone-edited common action plan with platform options preserved')
 
 if __name__ == '__main__':
     main()

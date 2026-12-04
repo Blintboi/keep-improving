@@ -19,7 +19,21 @@ public class PhoneSharedTest {
     static JSONObject scope(String mode,String value)throws Exception{JSONObject s=new JSONObject().put("mode",mode).put("connection",PhoneShared.connection(CODE)).put("accounting","shared");if(!mode.equals("all"))s.put(mode,value);return s;}
     static JSONObject budget(JSONObject scope)throws Exception{return new JSONObject().put("name","Shared games").put("seconds",3600).put("enabled",true).put("enforce",true).put("usage_limit",true).put("reset_minute",0).put("days",new JSONArray("[0,1,2,3,4,5,6]")).put("devices",scope).put("members",new JSONArray("[{\"kind\":\"category\",\"value\":\"games\"}]"));}
     static JSONObject record(String kind,Object v,long clock)throws Exception{return new JSONObject().put("kind",kind).put("value",v).put("clock",clock).put("device",PC);}
-    static JSONObject incoming(PhoneStore s,JSONObject records,JSONArray usage)throws Exception{return s.snapshot(CODE).put("device",PC).put("name","PC").put("scoped_rules",new JSONObject().put("records",records).put("usage",usage));}
+    static JSONObject withoutV2(JSONObject value){value.remove("scoped_rules_v2");return value;}
+    static JSONObject incoming(PhoneStore s,JSONObject records,JSONArray usage)throws Exception{return withoutV2(s.snapshot(CODE)).put("device",PC).put("name","PC").put("scoped_rules",new JSONObject().put("records",records).put("usage",usage));}
+    @Test public void phoneNameEditPreservesCommonPlanAndExactQuota()throws Exception{
+        try(PhoneStore s=new PhoneStore(context)){
+            JSONObject plan=new SharedPlanTest().plan();plan.getJSONArray("steps").put(new SharedPlanTest().step("warning","notify",60));
+            JSONObject value=budget(scope("all",null)).put("seconds",90.5).put("plan",plan).put("members",new JSONArray("[{\"kind\":\"android\",\"value\":\"com.example.video\"},{\"kind\":\"site\",\"value\":\"example.com\"}]"));
+            JSONObject snapshot=incoming(s,new JSONObject().put(RULE,record("budget",value,3)),new JSONArray());
+            snapshot.put("scoped_rules_v2",snapshot.getJSONObject("scoped_rules"));snapshot.put("scoped_rules",PhoneShared.legacy(snapshot.getJSONObject("scoped_rules_v2")));
+            PhoneShared.merge(s,snapshot,CODE);
+            JSONObject local=s.rules("budget").getJSONObject(0);assertEquals(1,local.getJSONArray("steps").length());local.put("name","Renamed");s.saveRule("budget",local);
+            JSONObject exported=s.snapshot(CODE).getJSONObject("scoped_rules_v2").getJSONObject("records").getJSONObject(RULE).getJSONObject("value");
+            assertEquals(90.5,exported.getDouble("seconds"),0);assertTrue(exported.getBoolean("enforce"));assertEquals(plan.toString(),exported.getJSONObject("plan").toString());assertEquals(value.getJSONArray("members").toString(),exported.getJSONArray("members").toString());
+            String unchanged=PhoneShared.records(s).toString();PhoneShared.observe(s);assertEquals(unchanged,PhoneShared.records(s).toString());
+        }
+    }
     @Test public void sharedConsumptionIsLocalPlusRemoteAndExportDoesNotEcho()throws Exception{
         try(PhoneStore s=new PhoneStore(context)){
             String day=LocalDate.now().toString();s.add(new UsageLedger.Slice(day,"com.game.test",300000),"Game",true);

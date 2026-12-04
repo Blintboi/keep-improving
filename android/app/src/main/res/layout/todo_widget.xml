@@ -1,0 +1,9 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/dialog_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/todo_backdrop" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" android:visibility="gone" />
+    <ImageView android:id="@+id/todo_scrim" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:visibility="gone" />
+    <LinearLayout android:id="@+id/todo_surface" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingLeft="8dp" android:paddingRight="8dp" android:paddingTop="4dp" android:paddingBottom="4dp">
+    <TextView android:id="@+id/todo_heading" android:layout_width="match_parent" android:layout_height="44dp" android:gravity="center_vertical" android:text="@string/tasks" android:textSize="17sp" android:textStyle="bold" android:textColor="#7de5bf" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+    <ListView android:id="@+id/todo_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:divider="#2b3e44" android:dividerHeight="1dp" />
+    <TextView android:id="@+id/todo_empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#9aafb4" android:textSize="14sp" android:padding="8dp" />
+    </LinearLayout>
+</FrameLayout>

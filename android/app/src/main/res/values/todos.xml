@@ -1,0 +1,5 @@
+<resources>
+    <string name="tasks">Tasks</string>
+    <string name="add_task">Add task</string>
+    <string name="todo_widget_description">Check off tasks or tap a title to open the task list.</string>
+</resources>

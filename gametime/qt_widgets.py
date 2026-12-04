@@ -103,8 +103,8 @@ QMenu::separator { height: 1px; background: #33443f; margin: 4px 6px; }
 QToolTip { background: #253c34; color: #edf4f2; border: 1px solid #527b68; padding: 7px; }
 '''
 STYLE += f"""
-QComboBox::down-arrow {{ image: url({Path(__file__).with_name('icons').as_posix()}/chevron.svg); width:16px; height:16px; }}
-QCheckBox::indicator:checked {{ image: url({Path(__file__).with_name('icons').as_posix()}/check.svg); }}
+QComboBox::down-arrow {{ image: url("{Path(__file__).with_name('icons').as_posix()}/chevron.svg"); width:16px; height:16px; }}
+QCheckBox::indicator:checked {{ image: url("{Path(__file__).with_name('icons').as_posix()}/check.svg"); }}
 """
 
 
@@ -268,6 +268,10 @@ def glyph(name, color=ACCENT, size=20):
         for x1,y1,x2,y2 in ((12,2,12,5),(12,19,12,22),(2,12,5,12),(19,12,22,12),(5,5,7,7),(17,17,19,19),(5,19,7,17),(17,7,19,5)): p.drawLine(x1,y1,x2,y2)
     elif name=='back': p.drawLine(19,12,5,12); p.drawLine(5,12,11,6); p.drawLine(5,12,11,18)
     elif name=='plus': p.drawLine(12,5,12,19); p.drawLine(5,12,19,12)
+    elif name=='cross': p.drawLine(6,6,18,18); p.drawLine(18,6,6,18)
+    elif name=='repeat':
+        p.drawArc(QRectF(4,4,16,16),15*16,145*16);p.drawLine(20,4,20,10);p.drawLine(20,10,14,10)
+        p.drawArc(QRectF(4,4,16,16),195*16,145*16);p.drawLine(4,20,4,14);p.drawLine(4,14,10,14)
     elif name=='trash':
         p.drawLine(5,7,19,7); p.drawLine(9,4,15,4); p.drawLine(7,7,8,20); p.drawLine(17,7,16,20)
         p.drawLine(8,20,16,20); p.drawLine(10,10,10,17); p.drawLine(14,10,14,17)

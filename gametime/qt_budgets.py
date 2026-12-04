@@ -40,6 +40,8 @@ class BudgetStack(QWidget):
 class TimeBudgets(QWidget):
     def __init__(self,app,schedule):
         super().__init__(); self.app=app; self.schedule=schedule; self.loading=False; self.current=None
+        from .android_activities import items
+        self.android_names={m['value']:name for m,name in items(app.store,app.settings)}
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Maximum)
         self.rules=deepcopy(app.settings.wellbeing_rules); self.game_limits=dict(app.settings.game_limits); self.original_game_limits=dict(self.game_limits)
         self.restriction_plans=deepcopy(app.settings.restriction_plans); self.restriction_changed=set()
@@ -82,7 +84,6 @@ class TimeBudgets(QWidget):
         self.usage_limit=QCheckBox(app.t('Daily limit (minutes)')); self.usage_limit.setAccessibleName(app.t('Use a daily minute limit')); fields.addWidget(self.usage_limit)
         self.minutes=NoWheelDoubleSpinBox(); self.minutes.setRange(0,1440); self.minutes.setDecimals(2)
         self.minutes.setAccessibleName(app.t('Daily limit (minutes)')); fields.addWidget(self.minutes,1); form.addWidget(self.limit_fields)
-        self.minutes.valueChanged.connect(lambda *_:self.steps.queue_sort() if not self.loading and self.steps.key and self.steps.key not in ('shared-games','computer-window') else None)
         self.zero_limit_note=label(app.t('0 minutes: access is blocked.'),'muted'); self.zero_limit_note.setWordWrap(True); form.addWidget(self.zero_limit_note)
         self.minutes.valueChanged.connect(self.controls)
         self.overlay=QCheckBox(app.t('Show countdown while active')); form.addWidget(self.overlay)
@@ -140,7 +141,7 @@ class TimeBudgets(QWidget):
         appearance.setParent(self); appearance.hide()
 
     def show_shared_appearance(self):
-        self.edit_countdown()
+        self.edit_countdown('shared-games')
 
     def show_editor(self,key=None):
         if self.views.currentIndex()==0 and hasattr(self.app,'budget_scroll'):self._list_scroll=position(self.app.budget_scroll)
@@ -153,7 +154,7 @@ class TimeBudgets(QWidget):
         if self.views.currentIndex()==0 and hasattr(self.app,'budget_scroll'):self._list_scroll=position(self.app.budget_scroll)
         if hasattr(self,'drafts'): self.drafts.remember()
         self.collect()
-        self.current=None; self.refresh(); self.views.setCurrentIndex(0)
+        self.current=None; self.views.setCurrentIndex(0); self.refresh(load_editor=False)
         if hasattr(self,'drafts'): self.drafts.flush()
         if hasattr(self.app,'budget_scroll'): restore(self.app.budget_scroll,getattr(self,'_list_scroll',0))
 
@@ -162,7 +163,7 @@ class TimeBudgets(QWidget):
         key=self.current; settings=self.app.settings
         if hasattr(self,'drafts'): self.drafts.raw.pop(key,None)
         if self.periods.is_extra(key):
-            self.periods.discard(key,settings); self.current=None; self.refresh(); self.views.setCurrentIndex(0)
+            self.periods.discard(key,settings); self.current=None; self.views.setCurrentIndex(0); self.refresh(load_editor=False)
             self.drafts.flush(); return
         self.access.discard(key,settings)
         self.member_overlay_drafts.pop(key,None)
@@ -203,7 +204,7 @@ class TimeBudgets(QWidget):
         self.error.clear(); self.error.hide()
         if self.app.settings_error.text()==self.app.budget_error.text(): self.app.settings_error.clear()
         self.app.budget_error.clear()
-        self.refresh(); self.views.setCurrentIndex(0)
+        self.views.setCurrentIndex(0); self.refresh(load_editor=False)
         restore(self.app.budget_scroll,getattr(self,'_list_scroll',0))
         self.app.set_status('Changes discarded.')
         if hasattr(self,'drafts'): self.drafts.flush()
@@ -243,7 +244,7 @@ class TimeBudgets(QWidget):
             members=', '.join(names[:3])+(str(t(' · {count} more',count=len(names)-3)) if len(names)>3 else '')
             if not names: members=t('Choose what this budget applies to')
             elif len(rule['members'])==1:
-                kind={'app':'Application','site':'Website','game':'Game','category':'Shared budget'}[rule['members'][0]['kind']]
+                kind={'app':'Application','android':'Android','site':'Website','game':'Game','category':'Shared budget'}[rule['members'][0]['kind']]
                 members=t('{kind} · {name}',kind=t(kind),name=members)
             rows.append((rule['id'],t(rule['name']) if rule['id'].startswith('category-') else rule['name'],members,
                          t('{minutes:g} min / day',minutes=rule['seconds']/60),rule['enabled'],rule['overlay']))
@@ -255,7 +256,7 @@ class TimeBudgets(QWidget):
             from .qt_schedule import DAY_SHORT
             day_summary=t('Every day') if len(days)==7 else ', '.join(str(t(DAY_SHORT[day])) for day in days) if days else t('No active days')
             amount=str(amount)+' · '+str(day_summary)
-            adjusted.append((key,name,members,amount,enabled,overlay))
+            adjusted.append((key,name,members,amount,enabled and self.access.switches.get(key,True),overlay))
         return adjusted
 
     @preserving(lambda self:getattr(self.app,'budget_scroll',None))
@@ -274,14 +275,16 @@ class TimeBudgets(QWidget):
             row=QHBoxLayout(card); row.setContentsMargins(20,16,20,16); row.setSpacing(18)
             text=QVBoxLayout(); title=label(name,'section'); title.setWordWrap(True); text.addWidget(title)
             description=label(members,'muted'); description.setWordWrap(True); text.addWidget(description); row.addLayout(text,1)
-            summary=QVBoxLayout(); summary.addWidget(label(amount if enabled else self.app.t('Disabled')))
-            row.addLayout(summary)
+            summary=label(amount); summary.setWordWrap(True)
+            summary.setMinimumWidth(min(200,summary.fontMetrics().horizontalAdvance(amount)+2))
+            summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            row.addWidget(summary)
             pause=button(self.app.t('Break now'),lambda checked=False,k=key:self.start_break(k),'primary')
             pause.setAccessibleName(self.app.t('Break now')+' · '+str(name));row.addWidget(pause)
             self.break_buttons[key]=pause;pause.hide()
-            if not enabled and key not in ('shared-games','computer-window') and not key.startswith('game:'):
-                activate=button(self.app.t('Enable'),lambda checked=False,k=key:self.enable_rule(k))
-                activate.setAccessibleName(self.app.t('Enable {name}',name=name)); row.addWidget(activate)
+            switch=QCheckBox(self.app.t('Enabled')); switch.setChecked(enabled)
+            switch.setAccessibleName(str(name)+' · '+str(self.app.t('Enabled')))
+            switch.toggled.connect(lambda on,k=key:self.toggle_budget(k,on));row.addWidget(switch)
             edit=button(self.app.t('Edit'),lambda checked=False,k=key:self.show_editor(k))
             edit.setAccessibleName(self.app.t('Edit {name}',name=name)); row.addWidget(edit)
             delete=button('',lambda checked=False,k=key,n=str(name):self.confirm_remove(k,n),'quiet')
@@ -308,13 +311,19 @@ class TimeBudgets(QWidget):
             self.app.set_status('This break is no longer available.')
         self.refresh_breaks()
 
-    def enable_rule(self,key):
-        if self.periods.is_extra(key):
-            next(p for p in self.periods.items if p['id']==key)['values']['bedtime_enabled']=True
-            self.refresh(key); return
+    def toggle_budget(self,key,enabled):
+        from .budget_access import set_switch
+        self.drafts.flush()
+        apply_now=not self.drafts.last
         rule=self.rule(key)
-        if rule:
-            rule['enabled']=True; self.refresh(key)
+        if self.periods.is_extra(key):
+            next(p for p in self.periods.items if p['id']==key)['values']['bedtime_enabled']=enabled
+        elif rule is not None:rule['enabled']=enabled
+        else:
+            set_switch(self.access.switches,key,enabled)
+            self.access.changed_switches.add(key)
+        self.refresh_rows(); self.drafts.flush()
+        if apply_now:self.app.request_budget_save()
 
     def rename(self,text):
         if not self.loading and self.current and not self.current.startswith(('game:','category-')):
@@ -328,6 +337,7 @@ class TimeBudgets(QWidget):
         kind,value=member['kind'],member['value']
         if kind=='category': return self.app.t({'games':'All games','apps':'All applications','sites':'All websites'}[value])
         if kind=='game': return self.game_name(value)
+        if kind=='android': return getattr(self,'android_names',{}).get(value,value)
         return ntpath.basename(value) if kind=='app' else value
 
     def rule(self,key):
@@ -348,7 +358,7 @@ class TimeBudgets(QWidget):
                 rule.update(name=name,seconds=self.minutes.value()*60)
                 if rule not in self.rules and rule['enabled']: self.rules.append(rule)
 
-    def refresh(self,selected=None):
+    def refresh(self,selected=None,*,load_editor=True):
         if hasattr(self,'drafts'): self.drafts.remember()
         chosen=selected or self.current or 'shared-games'
         self.loading=True; blocked=self.selector.blockSignals(True); self.selector.clear()
@@ -360,7 +370,10 @@ class TimeBudgets(QWidget):
         for rule in self.rules:
             self.selector.addItem(rule['name'],rule['id'])
         self.selector.setCurrentIndex(max(0,self.selector.findData(chosen)) if self.selector.count() else -1); self.selector.blockSignals(blocked)
-        self.current=None; self.loading=False; self.choose(); self.refresh_rows()
+        self.current=None; self.loading=False
+        if load_editor:self.choose()
+        else:self.steps.set_budget(None)
+        self.refresh_rows()
 
     def choose(self,*args):
         if hasattr(self,'drafts'): self.drafts.remember()
@@ -402,6 +415,11 @@ class TimeBudgets(QWidget):
                 if rule['id'].startswith('games-') and rule['members']==[target('category','games')]:
                     used=sum(self.app.tracker.quota_totals(datetime.now().astimezone(),rule['id']).values())
             self.usage.setText(self.app.t('Used in this budget: {time}',time=duration(used)))
+        rule=self.rule(self.current)
+        if rule and any(m['kind']=='android' for m in rule['members']) and not self.access.device_scopes.get(self.current) and self.app.settings.statistics_sync_enabled:
+            from .device_scopes import normalize
+            self.access.device_scopes[self.current]=normalize({'mode':'all'},self.app.settings,budget=True)
+            self.access.changed_scopes.add(self.current)
         self.access.choose(self.current)
         self.periods.place_days()
         self.loading=False; self.steps.set_budget(None if self.periods.is_computer(self.current) else self.current); self.controls(); self.error.hide()
@@ -415,21 +433,25 @@ class TimeBudgets(QWidget):
         self.schedule.zero_limit_note.setVisible(usage and any(self.schedule._plans[d]['limit_seconds']==0 for d in self.schedule._selected))
         for widget in (self.limit_fields,self.usage): widget.show()
         rule=self.rule(self.current)
-        self.overlay.hide(); self.appearance.setVisible(bool(self.current and (self.current.startswith('game:') or rule and rule['members'])))
+        self.overlay.hide(); self.appearance.setVisible(bool(self.current and (self.current.startswith('game:') or rule and any(m['kind']!='android' for m in rule['members']))))
         self.tracking.setVisible(bool(rule and not self.app.focus.settings.tracking and any(
             m['kind'] in ('app','site') or m['kind']=='category' and m['value'] in ('apps','sites') for m in rule['members'])))
 
-    def edit_countdown(self):
+    def edit_countdown(self,key=None):
         self.collect()
+        key=key if isinstance(key,str) else self.current
+        if not key:return
         from .qt_personalization import game_overlay_dialog
         from .qt_countdown_targets import BudgetCountdownTargets
-        game_overlay_dialog(self.app,self.current,targets=BudgetCountdownTargets(self,self.current))
+        game_overlay_dialog(self.app,key,targets=BudgetCountdownTargets(self,key))
 
     def enable_tracking(self):
         self.app.focus.configure(replace(self.app.focus.settings,tracking=True)); self.app.update_focus_policy()
         self.app.activity_tracking.setChecked(True); self.controls()
 
-    def saved(self,settings):
+    def saved(self,settings,*,show_list=False):
+        from .android_activities import items
+        self.android_names={m['value']:name for m,name in items(self.app.store,settings)}
         from .computer_periods import split_weekly
         source=settings; settings=split_weekly(settings)
         self.schedule.saved(settings)
@@ -451,12 +473,13 @@ class TimeBudgets(QWidget):
             self.restriction_changed.update(set(source.restriction_plans)|set(settings.restriction_plans))
             self.reset_changed.update(settings.budget_reset_overrides)
             self.access.changed_days.update(settings.budget_active_days); self.access.changed_limits.update(settings.budget_usage_limits)
-        self.refresh()
+        if show_list:self.views.setCurrentIndex(0)
+        self.refresh(load_editor=not show_list)
         if hasattr(self,'drafts'): self.drafts.saved()
         self.periods.migrated=settings!=source
 
     def remap(self,aliases):
-        for values,changed in ((self.access.active_days,self.access.changed_days),(self.access.usage_limits,self.access.changed_limits)):
+        for values,changed in ((self.access.active_days,self.access.changed_days),(self.access.usage_limits,self.access.changed_limits),(self.access.switches,self.access.changed_switches)):
             for old,new in aliases.items():
                 if 'game:'+old in values: values.setdefault('game:'+new,values.pop('game:'+old))
                 if 'game:'+old in changed: changed.discard('game:'+old); changed.add('game:'+new)
@@ -582,6 +605,10 @@ class TimeBudgets(QWidget):
             self.rules.remove(rule); self.current=None
             self.create_computer(); return
         rule['members']=members
+        if any(m['kind']=='android' for m in members) and not self.access.device_scopes.get(rule['id']) and self.app.settings.statistics_sync_enabled:
+            from .device_scopes import normalize
+            self.access.device_scopes[rule['id']]=normalize({'mode':'all'},self.app.settings,budget=True)
+            self.access.changed_scopes.add(rule['id'])
         if rule['name']==str(self.app.t('New budget')):
             rule['name']=str(self.member_name(members[0])) if len(members)==1 else str(self.app.t('Shared budget'))
         self.refresh(rule['id'])
@@ -623,7 +650,7 @@ class TimeBudgets(QWidget):
         elif key.startswith('game:'):
             self.game_limits.pop(key[5:],None); self.draft_games.discard(key[5:])
         else: self.rules=[rule for rule in self.rules if rule['id']!=key]
-        self.refresh('shared-games'); self.views.setCurrentIndex(0)
+        self.views.setCurrentIndex(0); self.refresh('shared-games',load_editor=False)
 
     def pick_members(self,initial,accept,individual=False):
         app=self.app; window=app._dialog(app.t('Choose budget members'),820); window.resize(820,650)
@@ -664,6 +691,9 @@ class TimeBudgets(QWidget):
         for game in sorted(app.store.games(),key=lambda value:value.name.casefold()): add(target('game',game.id),game.name+' · '+str(app.t('Game')))
         for member,name in known_activities(app.store,app.settings,app.catalog):
             add(member,name+' · '+str(app.t('Application' if member['kind']=='app' else 'Website')))
+        from .android_activities import items
+        self.android_names={m['value']:name for m,name in items(app.store,app.settings)}
+        for package,name in self.android_names.items():add(target('android',package),name+' · Android')
         for member in initial: add(member)
         if individual:
             def select_one(changed):

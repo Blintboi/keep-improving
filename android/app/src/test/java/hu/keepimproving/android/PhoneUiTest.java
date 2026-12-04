@@ -37,6 +37,47 @@ public class PhoneUiTest {
     private void capture(MainActivity activity,String name) throws Exception {
         captureView(activity,activity.getWindow().getDecorView(),name);
     }
+    @Test @Config(shadows={PhoneSharedTest.Usage.class}) public void todayNavigationBudgetShortcutAndSearchInBothLanguages()throws Exception {
+        Context c=RuntimeEnvironment.getApplication();
+        JSONObject time=PhoneRules.budget().put("name","Társas játék").put("category","games");
+        JSONObject blocked=PhoneRules.budget().put("name","Always blocked").put("category","games").put("minutes",0);
+        JSONObject unlimited=PhoneRules.budget().put("name","No cap").put("category","games").put("limit",false);
+        for(String language:new String[]{"hu","en"}){
+            c.getSharedPreferences("ui",0).edit().putString("language",language).commit();
+            RuntimeEnvironment.setQualifiers(language.equals("hu")?"w393dp-h851dp-port-xxhdpi":"w320dp-h640dp-port-xhdpi");
+            try(PhoneStore s=new PhoneStore(c)){
+                s.put("enabled","true");s.saveRule("budget",time);s.saveRule("budget",blocked);s.saveRule("budget",unlimited);
+            }
+            try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+                MainActivity a=controller.get();settle();
+                View shortcut=a.root.findViewWithTag("today-budget:"+time.optString("id"));
+                assertNotNull(shortcut);assertNull(a.root.findViewWithTag("today-budget:"+blocked.optString("id")));
+                assertNull(a.root.findViewWithTag("today-budget:"+unlimited.optString("id")));
+                View sync=a.root.findViewWithTag("today-sync");assertNotNull(sync);
+                var syncShortcut=find(sync,a.t("Set up sync","Szinkron beállítása"));assertNotNull(syncShortcut);
+                assertTrue(syncShortcut.performClick());assertNotNull(a.root.findViewWithTag("synchronization"));
+                a.showPage(0);shortcut=a.root.findViewWithTag("today-budget:"+time.optString("id"));
+                assertTrue(a.root.findViewWithTag("nav:0").isSelected());
+                capture(a,"today-navigation-"+language);
+                assertTrue(shortcut.performClick());assertTrue(a.root.findViewWithTag("nav:2").isSelected());
+                var first=a.content.findViewWithTag("rule:phone:"+time.optString("id"));
+                var other=a.content.findViewWithTag("rule:phone:"+blocked.optString("id"));
+                assertNotNull(first);assertNotNull(other);assertTrue(a.content.indexOfChild(first)<a.content.indexOfChild(other));
+                assertNotNull(a.root.findViewWithTag("budget-clock:"+time.optString("id")));
+                assertNull(a.root.findViewWithTag("budget-clock:"+blocked.optString("id")));
+                assertNotNull(find(other,a.t("Always blocked while active","Aktív állapotban tiltva")));
+                a.budgetQuery="tarsas";a.render();
+                assertNotNull(a.content.findViewWithTag("rule:phone:"+time.optString("id")));
+                assertNull(a.content.findViewWithTag("rule:phone:"+blocked.optString("id")));
+                assertTrue(a.root.findViewWithTag("nav:4").performClick());assertTrue(a.root.findViewWithTag("nav:4").isSelected());
+                assertTrue(a.root.findViewWithTag("nav:7").performClick());assertTrue(a.root.findViewWithTag("nav:7").isSelected());
+                a.openSettingsAt("brave-measurement");assertNotNull(a.root.findViewWithTag("brave-measurement"));
+                a.onNewIntent(new android.content.Intent(a,MainActivity.class).putExtra("page",2).putExtra("budgetId",time.optString("id")));
+                assertEquals(time.optString("id"),a.focusedBudget);assertEquals("",a.budgetQuery);
+            }
+        }
+    }
+
     @Test public void companionNavigationAndFormsInBothLanguages()throws Exception {
         Context c=RuntimeEnvironment.getApplication();JSONObject companion;
         try(PhoneStore s=new PhoneStore(c)){s.saveRule("budget",PhoneRules.budget().put("name","Phone games").put("category","games"));s.saveRule("reminder",PhoneRules.reminder().put("title","Phone reminder"));JSONObject snap=PhoneCompanionTest.snapshot(s);snap.getJSONObject("companion").getJSONArray("notifications").put(PhoneRules.object("{\"id\":\"pc-reminder\",\"title\":\"PC reminder\",\"text\":\"Take a break\",\"trigger\":\"time\",\"minute\":720,\"enabled\":true}"));PhoneCompanion.accept(s,snap);companion=PhoneCompanion.devices(s).get(0);}
@@ -45,7 +86,10 @@ public class PhoneUiTest {
             try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
                 MainActivity a=controller.get();settle();a.showPage(5);assertNull(find(a.getWindow().getDecorView(),a.getString(R.string.read_error)));assertNotNull(find(a.getWindow().getDecorView(),"Asztali PC"));capture(a,"linked-settings-"+language);
                 a.showMenu(((ViewGroup)a.root.getChildAt(0)).getChildAt(0));assertTrue(a.navigationMenu.isShowing());assertNull(find(a.navigationMenu.getContentView(),a.getString(R.string.pc_devices)));captureView(a,a.navigationMenu.getContentView(),"hamburger-"+language);a.navigationMenu.dismiss();
-                a.showPage(2);assertNotNull(find(a.root,"Asztali PC"));assertNotNull(find(a.root,"Phone games"));capture(a,"unified-budgets-"+language);a.showPage(3);assertNotNull(find(a.root,"PC reminder"));assertNotNull(find(a.root,"Phone reminder"));capture(a,"unified-notifications-"+language);
+                assertNotNull(find(a.root,"Keep Improving · Android "+BuildConfig.VERSION_NAME));
+                a.showPage(2);TextView add=find(a.root,a.t("New budget","Új keret"));assertNotNull(add);
+                assertNotNull(add.getCompoundDrawablesRelative()[0]);assertEquals(android.view.Gravity.START,add.getGravity()&android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK);
+                assertNotNull(find(a.root,"Asztali PC"));assertNotNull(find(a.root,"Phone games"));capture(a,"unified-budgets-"+language);a.showPage(3);assertNotNull(find(a.root,"PC reminder"));assertNotNull(find(a.root,"Phone reminder"));capture(a,"unified-notifications-"+language);
                 a.showPage(1);assertNotNull(find(a.getWindow().getDecorView(),"Example game\nAsztali PC · "+a.t("Game","Játék")));capture(a,"all-activities-"+language);
                 RemoteScreens.budget(a,companion,companion.getJSONArray("budgets").getJSONObject(0));android.app.AlertDialog editor=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertTrue(editor.isShowing());captureView(a,editor.getWindow().getDecorView(),"pc-budget-"+language);editor.dismiss();
                 RemoteScreens.settings(a,companion);editor=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();captureView(a,editor.getWindow().getDecorView(),"pc-settings-"+language);editor.dismiss();

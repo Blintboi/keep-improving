@@ -9,6 +9,7 @@ import org.json.*;
 final class PhoneNotifications {
     private static String timerSignature="";
     private static String budgetSignature="";
+    private static String lastActiveBudget="";
     static boolean allowed(Context context) {return context.getSystemService(NotificationManager.class).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED);}
     static String t(Context c,String en,String hu){return PhoneLocale.text(c,en,hu);}
     static void channels(Context base) {
@@ -21,7 +22,28 @@ final class PhoneNotifications {
     static int identifier(String id){return 1000+(id.hashCode()&0x3fffffff);}
     static void cancel(Context context,String id){context.getSystemService(NotificationManager.class).cancel(identifier(id));}
     static PendingIntent open(Context context,int page,String identity) {return PendingIntent.getActivity(context,identifier(identity),new Intent(context,MainActivity.class).setData(android.net.Uri.parse("keepimproving://open/"+identity)).putExtra("page",page).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    private static PendingIntent openBudget(Context context,String id) {
+        return PendingIntent.getActivity(context,101,new Intent(context,MainActivity.class)
+                .setData(android.net.Uri.parse("keepimproving://open/budget-counter"))
+                .putExtra("page",2).putExtra("budgetId",id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+    }
     private static PendingIntent action(Context context,String command,String token,String notice) {return PendingIntent.getBroadcast(context,identifier(command+token+notice),new Intent(context,ReminderReceiver.class).setAction(command).putExtra("token",token).putExtra("notice",notice),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    private static boolean currentDailyExpiryNotice(Context context,PhoneStore store,String id,long now) {
+        String[] parts=id.split(":",3);
+        if(parts.length!=3)return false;
+        JSONArray rules=store.rules("budget");
+        for(int i=0;i<rules.length();i++){
+            JSONObject rule=rules.optJSONObject(i);
+            if(rule==null||!rule.optString("id").equals(parts[1]))continue;
+            if(BraveSiteTracker.hasSites(rule)&&!BraveSiteTracker.active(context,store)){
+                rule=PhoneRules.copy(rule);rule.remove("_braveSites");
+            }
+            String day=PhoneRules.day(now,rule.optInt("renewal",(int)store.number("day_start",0)),java.time.ZoneId.systemDefault());
+            return day.equals(parts[2])&&PhoneRules.active(rule,day)&&PhoneRules.dailyExpiryNoticeEnabled(rule)&&PhoneShared.applies(store,rule.optJSONObject("devices"));
+        }
+        return false;
+    }
     static void deliver(Context base,PhoneStore store) {
         channels(base);if(!allowed(base))return;Context c=PhoneLocale.context(base);NotificationManager manager=c.getSystemService(NotificationManager.class);
         try(Cursor cursor=store.getReadableDatabase().rawQuery("SELECT id,value,at FROM notices WHERE delivered=0 ORDER BY at LIMIT 30",null)) {
@@ -29,7 +51,9 @@ final class PhoneNotifications {
                 String id=cursor.getString(0);JSONObject row=PhoneRules.object(cursor.getString(1)),details=row.optJSONObject("details");if(details==null)details=new JSONObject();
                 // Mark before display. Repeating the same persisted event cannot ring again.
                 store.getWritableDatabase().execSQL("UPDATE notices SET delivered=1 WHERE id=?",new Object[]{id});
-                if(System.currentTimeMillis()-cursor.getLong(2)>86400000L)continue;
+                long now=System.currentTimeMillis();
+                if(now-cursor.getLong(2)>86400000L)continue;
+                if(id.startsWith("budget_end:")&&!currentDailyExpiryNotice(c,store,id,now))continue;
                 String title=row.optString("title"),text=row.optString("text");
                 if(id.startsWith("focus_")||id.startsWith("break_done:")) {
                     title=t(c,"Focus mode","Fókusz mód");text=switch(text){case "focus_break"->t(c,"Focus complete. Time for a break.","Fókusz kész. Ideje szünetet tartani.");case "break_done"->t(c,"Break complete. Start the next focus session when ready.","A szünet véget ért. Indítsd a következő fókuszt, amikor készen állsz.");default->t(c,"Focus session complete.","Fókuszszakasz befejezve.");};
@@ -67,15 +91,26 @@ final class PhoneNotifications {
         try{manager.notify(100,b.build());}catch(SecurityException ignored){}
     }
     static void budget(Context base,PhoneStore store,PhoneRuntime.State state,String pkg,boolean game,long now){
+        budget(base,store,state,pkg,game,"",now,false);
+    }
+    static void budget(Context base,PhoneStore store,PhoneRuntime.State state,String pkg,boolean game,String braveHost,long now,boolean systemPanel){
         NotificationManager manager=base.getSystemService(NotificationManager.class);PhoneRuntime.BudgetView selected=null;boolean matches=false;long remaining=Long.MAX_VALUE;
         if(store.get("budget_counter","true").equals("true")&&store.get("enabled","false").equals("true"))for(var view:state.budgets()){
             JSONObject rule=view.rule();String day=PhoneRules.day(now,rule.optInt("renewal",(int)store.number("day_start",0)),java.time.ZoneId.systemDefault());
-            if(!rule.optBoolean("limit")||!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))continue;
+            if(!rule.optBoolean("limit")||PhoneRules.limit(rule)<=0||!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))continue;
+            // Preserve the last active card while Android's panel interrupts the foreground.
+            // Retention is presentation-only: the number is frozen, not charged by this UI.
+            boolean appTarget=PhoneRules.hasAppBudgetTarget(rule);
+            boolean keep=systemPanel&&lastActiveBudget.equals(rule.optString("id"))
+                    &&(appTarget||BraveSiteTracker.hasSites(rule)&&BraveSiteTracker.active(base,store));
+            if(keep){selected=view;matches=false;remaining=Math.max(0,PhoneRules.limit(rule)-view.used());break;}
             // Rules covering only remote executables do not become a phone counter.
-            if(rule.optString("category").isEmpty()&&(rule.optJSONArray("apps")==null||rule.optJSONArray("apps").length()==0))continue;
-            boolean active=PhoneRules.matches(rule,pkg,game);long left=Math.max(0,rule.optLong("minutes")*60000-view.used());
+            if(!appTarget&&!BraveSiteTracker.matches(rule,braveHost))continue;
+            boolean active=!systemPanel&&(PhoneRules.matches(rule,pkg,game)||BraveSiteTracker.matches(rule,braveHost));long left=Math.max(0,PhoneRules.limit(rule)-view.used());
             if(selected==null||active&&!matches||active==matches&&left<remaining){selected=view;matches=active;remaining=left;}
         }
+        if(!systemPanel&&(!BraveSiteTracker.PACKAGE.equals(pkg)||matches||!braveHost.isEmpty()))
+            lastActiveBudget=matches&&selected!=null?selected.rule().optString("id"):"";
         if(selected==null){manager.cancel(101);budgetSignature="";return;}
         if(!allowed(base)){budgetSignature="";return;}channels(base);Context c=PhoneLocale.context(base);
         boolean running=remaining>0&&matches&&ShieldService.connected()&&!state.decision().blocked()&&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&PhoneUsage.allowed(base);
@@ -87,7 +122,7 @@ final class PhoneNotifications {
         String clock=String.format(java.util.Locale.ROOT,"%d:%02d:%02d",remaining/3600000,(remaining/60000)%60,(remaining/1000)%60);
         Notification.Builder b=new Notification.Builder(c,"budget_counter").setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(name)
             .setSubText(t(c,"Time remaining","Hátralévő idő")).setContentText((running?"":clock+" · ")+status).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS)
-            .setContentIntent(open(c,2,"budget-counter")).setShowWhen(running).setUsesChronometer(running).setChronometerCountDown(true).setWhen(end);
+            .setContentIntent(openBudget(c,id)).setShowWhen(running).setUsesChronometer(running).setChronometerCountDown(true).setWhen(end);
         try{manager.notify(101,b.build());budgetSignature=signature;}catch(SecurityException ignored){}
     }
 }

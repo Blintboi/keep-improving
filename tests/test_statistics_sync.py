@@ -41,6 +41,30 @@ class StatisticsSyncTests(unittest.TestCase):
     def total(self, index, scope='all', group=GROUP):
         return summarize(self.data[index].history(DAY, DAY, group, scope), DAY, DAY).total
 
+    def test_phone_websites_are_not_truncated_in_everything_when_brave_app_time_is_missing_or_short(self):
+        group='0123456789abcdef0123456789abcdef'
+        phone=self.snapshot(1,group)
+        phone.update(android_apps=[['com.brave.browser','Brave',False,False]],
+                     activity_started=DAY,
+                     activity=[[DAY,'site','example.com','Example',60],
+                               [DAY,'site','example.org','Example org',30]])
+        self.assertTrue(self.data[0].ingest(phone,group))
+        read=lambda category:self.data[0].activity_history_by_computer(DAY,DAY,group,phone['device'],category)
+        expected={'activity:site:example.com':60,'activity:site:example.org':30}
+        self.assertEqual({row[1]:row[4] for row in read('all')},expected)
+        self.assertEqual({row[1]:row[4] for row in read('websites')},expected)
+
+        phone['revision']+=1
+        phone['activity'].append([DAY,'app','android:com.brave.browser','Brave',45])
+        self.assertTrue(self.data[0].ingest(phone,group))
+        self.assertEqual({row[1]:row[4] for row in read('all')},expected)
+        self.assertEqual(sum(row[4] for row in read('apps')),45)
+
+        phone['revision']+=1
+        phone['activity'][-1][-1]=120
+        self.assertTrue(self.data[0].ingest(phone,group))
+        self.assertEqual({row[1]:row[4] for row in read('all')},{**expected,'activity:browser:other':30})
+
     def test_two_computers_converge_and_repeated_sync_never_adds_imports_to_exports(self):
         self.stores[0].add_usage({(DAY, 'steam:42'): 60})
         self.stores[1].add_usage({(DAY, 'steam:42'): 120})

@@ -29,6 +29,27 @@ class BrowserControlTests(unittest.TestCase):
         raw=json.dumps(value); self.assertNotIn('fixture-secret',raw); self.assertNotIn('access_token',raw)
         self.assertEqual(len(value['games']),3); self.assertEqual(len(value['notifications']),4)
         self.assertTrue(value['icons']); self.assertTrue(value['triggers'])
+
+    def test_budget_member_picker_includes_linked_phone_apps_only_for_budget_selection(self):
+        mobile=dict(kind='android',value='org.example.reader')
+        with patch('gametime.notification_applications.choices',return_value=[(str(self.exe),'PC reader')]),patch('gametime.android_activities.items',return_value=[(mobile,'Phone reader')]):
+            desktop=self.ok('applications');both=self.ok('applications',dict(budget_members=True))
+            self.assertEqual(desktop,[dict(path=str(self.exe),name='PC reader')])
+            self.assertEqual(both,desktop+[dict(member=mobile,name='Phone reader')])
+
+    def test_quick_switch_preserves_members_schedule_and_other_budgets(self):
+        self.ok('budget.save',self.budget())
+        before=self.store.settings()
+        for enabled in (False,True):
+            self.ok('budget.toggle',dict(key='web-fixture',enabled=enabled))
+            entry=next(b for b in self.ok('state')['budgets'] if b['key']=='web-fixture')
+            self.assertIs(entry['enabled'],enabled)
+            saved=self.store.settings()
+            self.assertEqual(saved.wellbeing_rules,[dict(r,enabled=enabled) for r in before.wellbeing_rules])
+            self.assertEqual(saved.budget_active_days,before.budget_active_days)
+            self.assertEqual(saved.restriction_plans,before.restriction_plans)
+            self.assertEqual(saved.game_budget_enabled,before.game_budget_enabled)
+        self.assertFalse(self.request('budget.toggle',dict(key='missing',enabled=False))['ok'])
     def test_library_summary_uses_game_quota_not_bedtime_and_keeps_usage(self):
         self.app.settings=replace(self.app.settings,limit_seconds=3600,bedtime_enabled=True,bedtime_minute=0)
         gid=self.games[0].id

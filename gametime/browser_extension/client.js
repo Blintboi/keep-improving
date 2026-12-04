@@ -81,6 +81,7 @@ const hu = {
   Time: "Idő",
   "No activity yet": "Még nincs tevékenység",
   "Search…": "Keresés…",
+  "Search or paste a website address…": "Keresés vagy webcím beillesztése…",
   "No matches.": "Nincs találat.",
   "Show hidden games": "Rejtett játékok megjelenítése",
   "Show excluded": "Kizártak megjelenítése",

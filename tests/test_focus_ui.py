@@ -417,7 +417,7 @@ class FocusInterfaceTests(unittest.TestCase):
         current = Sample(datetime.now().astimezone(), 100, r'C:\Brave\brave.exe', '12:345')
         with patch('gametime.qt_ui.win32.minimize_game') as minimize, patch.object(self.app, 'minimization_allowed', return_value=True):
             self.app.focus_tick(current); minimize.assert_not_called()
-            fake = SimpleNamespace(port=47853,website=lambda path: 'docs.example.com', update=lambda _: None,close=lambda:None)
+            fake = SimpleNamespace(port=47853,website=lambda path: 'docs.example.com',observe_foreground=lambda sample:None, update=lambda _: None,close=lambda:None)
             self.app.browser_bridge = fake
             self.app.focus_tick(current); minimize.assert_not_called()
             self.app.browser_bridge = None

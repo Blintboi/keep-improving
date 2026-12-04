@@ -41,6 +41,8 @@ class Store:
         self.tracking_started_on()
         from .activity_sessions import initialize
         with self.db:initialize(self.db)
+        from .todos import schema as todo_schema
+        with self.db:todo_schema(self.db)
 
     def tracking_started_on(self):
         """Preserve the profile's first installation day, including legacy history."""
@@ -262,7 +264,7 @@ class Store:
             resets=config.get('budget_reset_overrides',{})
             if 'game:'+old_id in resets:
                 resets.setdefault('game:'+new_id,resets.pop('game:'+old_id)); changed=True
-            for field in ('budget_active_days','budget_usage_limits'):
+            for field in ('budget_active_days','budget_usage_limits','budget_switches'):
                 values=config.get(field,{})
                 if 'game:'+old_id in values:
                     values.setdefault('game:'+new_id,values.pop('game:'+old_id)); changed=True
@@ -280,15 +282,16 @@ class Store:
                                 'DO UPDATE SET seconds=seconds+excluded.seconds',[(day,new_id,app,site,seconds) for day,app,site,seconds in rows])
             self.db.execute('DELETE FROM wellbeing_usage WHERE game_id=?',(old_id,))
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='independent_budget_usage'").fetchone():
-            old_key='quota:game:'+old_id; new_key='quota:game:'+new_id
-            clock=self.db.execute('SELECT minute FROM independent_budget_clock WHERE budget=?',(old_key,)).fetchone()
-            if clock:
-                self.db.execute('INSERT OR IGNORE INTO independent_budget_clock VALUES (?,?)',(new_key,clock[0]))
-                self.db.execute('DELETE FROM independent_budget_clock WHERE budget=?',(old_key,))
+            remapped={prefix+old_id:prefix+new_id for prefix in ('quota:game:','unmetered:game:')}
+            for old_key,new_key in remapped.items():
+                clock=self.db.execute('SELECT minute FROM independent_budget_clock WHERE budget=?',(old_key,)).fetchone()
+                if clock:
+                    self.db.execute('INSERT OR IGNORE INTO independent_budget_clock VALUES (?,?)',(new_key,clock[0]))
+                    self.db.execute('DELETE FROM independent_budget_clock WHERE budget=?',(old_key,))
             rows=list(self.db.execute('SELECT budget,day,item,seconds FROM independent_budget_usage'))
             for budget,day,item,seconds in rows:
-                new_budget=new_key if budget==old_key else budget
-                if budget.startswith('quota:'): new_item=new_id if item==old_id else item
+                new_budget=remapped.get(budget,budget)
+                if budget.startswith(('quota:','unmetered:')): new_item=new_id if item==old_id else item
                 else:
                     from .media_history import remap_item
                     new_item=remap_item(item,old_id,new_id)
@@ -327,6 +330,10 @@ class Store:
     def launch_executable(self, game_id):
         row = self.db.execute("SELECT value FROM settings WHERE key=?", ('launch_exe:' + game_id,)).fetchone()
         return row[0] if row else ""
+
+    def launch_executables(self):
+        return {key[len('launch_exe:'):]:value for key,value in
+                self.db.execute("SELECT key,value FROM settings WHERE key GLOB 'launch_exe:*'")}
 
     def set_launch_executable(self, game_id, path):
         # Callers also record the exact tracking rule; never interpret command text.

@@ -30,10 +30,13 @@ def target(kind,value):
         if value not in CATEGORIES: raise ValueError('Choose a valid budget member.')
     elif kind=='game':
         if len(value)>2048: raise ValueError('Choose a valid budget member.')
+    elif kind=='android':
+        if len(value)>255 or not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+',value):
+            raise ValueError('Choose a valid budget member.')
     elif kind=='app':
+        from .activity_identity import valid_app_path
         value=app_key(value)
-        if (not ntpath.isabs(value) and (ntpath.basename(value)!=value or ':' in value)
-                or not value.endswith('.exe') or len(value)>2048):
+        if not valid_app_path(value):
             raise ValueError('Choose an application executable (.exe).')
     elif kind=='site': value=domain(value)
     else: raise ValueError('Choose a valid budget member.')
@@ -73,8 +76,8 @@ def applies(members,atom,*,budget=''):
         return not applies(members,atom.get('foreground'),budget=budget) and any(applies(members,item,budget=budget) for item in atom.get('media',()))
     game,app,site=atom
     if '\0' in site:
-        site,excluded=site.split('\0',1)
-        if budget and budget==excluded: return False
+        site,*excluded=site.split('\0')
+        if budget and budget in excluded: return False
     for member in members:
         kind,value=member['kind'],member['value']
         if kind=='game' and game==value: return True
@@ -83,6 +86,12 @@ def applies(members,atom,*,budget=''):
         if kind=='category' and ((value=='games' and game) or (value=='apps' and app and not game) or (value=='sites' and site)):
             return True
     return False
+
+
+def tagged_atom(atom, redirect, exemptions):
+    if not atom:return atom
+    excluded=dict.fromkeys(k for k in (redirect,*exemptions) if isinstance(k,str) and k and '\0' not in k)
+    return (atom[0],atom[1],'\0'.join((atom[2],*excluded))) if excluded else atom
 
 
 def remap_rules(rules,aliases):
@@ -234,9 +243,7 @@ class Wellbeing:
         from .idle_tracking import allows_interval,timeout
         if self.day_start_minute!=self.catalog.settings.budget_reset_minute: self.configure(sample.wall)
         atom=self.atom(sample,website); previous=self.previous
-        tagged=atom
-        if atom and isinstance(redirect_budget,str) and redirect_budget and '\0' not in redirect_budget:
-            tagged=(atom[0],atom[1],atom[2]+'\0'+redirect_budget)
+        tagged=tagged_atom(atom,redirect_budget,sample.exempt_budgets)
         self.previous=(sample,tagged); self.current=(sample,atom); self.current_redirect=redirect_budget
         if previous:
             prev,old=previous; delta=sample.awake-prev.awake; wall=sample.wall.timestamp()-prev.wall.timestamp()
@@ -276,7 +283,8 @@ class Wellbeing:
     def active(self):
         if not self.current or not self.current[1]: return []
         sample,atom=self.current
-        return self.states(sample.wall,atom,exclude=self.current_redirect)
+        return [state for state in self.states(sample.wall,atom,exclude=self.current_redirect)
+                if state.rule['id'] not in sample.exempt_budgets]
 
     def remap(self,aliases):
         # The caller flushes before Store migrates the ledger atomically.

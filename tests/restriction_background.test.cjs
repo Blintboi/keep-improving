@@ -16,7 +16,8 @@ async function fixture(options={}) {
     language:'hu',restriction_version:1,extension_version:'2.39.23',restrictions:[{key:'budget',name:'Fixture',domains:['example.com'],all:false,
       kind:'cover',minutes:3,grant:null}]},rules:[],removed:[],fetches:[]};
   if (options.policy) state.policy=copy(options.policy);
-  const chrome={storage:{session:{async get(key){return {[key]:storage[key]};},async set(data){Object.assign(storage,copy(data));}},
+  state.blockedWrites=0;
+  const chrome={storage:{session:{async get(key){return {[key]:storage[key]};},async set(data){if('blockedTabs' in data)state.blockedWrites++;Object.assign(storage,copy(data));}},
     local:{async get(){return {pairing:{port:12345,token:'fixture'},browser:'brave',...local};},async set(data){Object.assign(local,copy(data));}},onChanged:event()},
     windows:{async getLastFocused(){return {id:1,focused:true};},onFocusChanged:event()},
     tabs:{async query(query){return [...tabs.values()].filter(t=>!query.active||t.active).map(copy);},
@@ -105,6 +106,26 @@ test('expired live covers return without requiring a button click',async()=>{
   const f=await fixture(); f.state.policy.restrictions=[];
   await vm.runInContext('sync()',f.context);
   assert.equal(f.tabs.get(1).url,'https://example.com/watch?id=private');
+});
+
+test('an unchanged covered tab does not rewrite storage on each background sync',async()=>{
+  const f=await fixture(),before=f.state.blockedWrites;
+  await vm.runInContext('sync()',f.context);await vm.runInContext('sync()',f.context);
+  assert.equal(f.state.blockedWrites,before);
+});
+
+test('reapplying a cover restores the latest same-site page after release',async()=>{
+  const f=await fixture(),restriction=copy(f.state.policy.restrictions);
+  f.state.policy.restrictions=[];
+  await vm.runInContext('sync()',f.context);
+  const latest='https://example.com/next?part=2#chapter';
+  f.tabs.get(1).url=latest;
+  f.state.policy.restrictions=restriction;
+  await vm.runInContext('sync()',f.context);
+  assert.match(f.tabs.get(1).url,/blocked.html/);
+  f.state.policy.restrictions=[];
+  await vm.runInContext('sync()',f.context);
+  assert.equal(f.tabs.get(1).url,latest);
 });
 
 test('old session records migrate to durable storage before a cover is rewritten',async()=>{

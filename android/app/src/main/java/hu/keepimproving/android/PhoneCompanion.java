@@ -46,7 +46,7 @@ final class PhoneCompanion {
             db.execSQL("INSERT INTO commands VALUES (?,?,?,?,?,'pending','')",new Object[]{id,device.getString("device"),kind,key,item.toString()});db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    static void clear(PhoneStore store){var db=store.getWritableDatabase();db.beginTransaction();try{PhoneShared.clear(store);db.delete("remote",null,null);db.delete("companions",null,null);db.delete("commands",null,null);store.put("companion_revision",Long.toString(store.number("companion_revision",0)+1));db.setTransactionSuccessful();}finally{db.endTransaction();}}
+    static void clear(PhoneStore store){var db=store.getWritableDatabase();db.beginTransaction();try{PhoneShared.clear(store);BraveSiteTracker.setSharesDailyTotals(store,"",false);db.delete("remote",null,null);db.delete("companions",null,null);db.delete("commands",null,null);store.put("companion_revision",Long.toString(store.number("companion_revision",0)+1));db.setTransactionSuccessful();}finally{db.endTransaction();}}
     static long notices(PhoneStore store,long now,List<PhoneRules.Notice> out){
         if(!store.get("pc_notifications","true").equals("true"))return Long.MAX_VALUE;long next=Long.MAX_VALUE;
         for(JSONObject device:devices(store)){

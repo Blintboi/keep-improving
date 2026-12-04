@@ -19,6 +19,22 @@ import static org.junit.Assert.*;
 public class UnifiedRulesTest {
     void settle()throws Exception{CollectionJob.LOAD.submit(()->{}).get(20,TimeUnit.SECONDS);CollectionJob.WORK.submit(()->{}).get(15,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
     TextView find(View view,String text){if(view instanceof TextView t&&t.getText().toString().equals(text))return t;if(view instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++){TextView t=find(g.getChildAt(i),text);if(t!=null)return t;}return null;}
+    @Test public void pcBudgetSwitchQueuesOnlyTheSwitchAndShowsPendingState()throws Exception{
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){PhoneCompanion.accept(s,PhoneCompanionTest.snapshot(s));}
+        try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=controller.get();settle();a.showPage(2);
+            String tag="rule:pc:"+PhoneCompanionTest.DEVICE+":shared-games";
+            android.widget.Switch control=(android.widget.Switch)find(a.root.findViewWithTag(tag),a.t("Enabled","Bekapcsolva"));
+            assertTrue(control.isChecked());control.performClick();settle();settle();
+            try(PhoneStore store=new PhoneStore(a)){
+                JSONObject original=PhoneCompanion.devices(store).get(0).getJSONArray("budgets").getJSONObject(0);
+                JSONObject value=PhoneCompanion.commands(store).getJSONObject(0).getJSONObject("value");
+                assertFalse(value.getBoolean("enabled"));assertEquals(original.toString(),value.put("enabled",true).toString());
+                assertEquals(0,store.rules("budget").length());
+            }
+            a.render();assertFalse(find(a.root.findViewWithTag(tag),a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek.")).isEnabled());
+        }
+    }
     @Test public void unifiedListEditsThePcWithoutCreatingAPhoneCopy()throws Exception{
         try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){s.saveRule("budget",PhoneRules.budget().put("name","Phone games").put("category","games"));PhoneCompanion.accept(s,PhoneCompanionTest.snapshot(s));}
         try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){

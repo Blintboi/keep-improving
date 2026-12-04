@@ -3,6 +3,13 @@ import ntpath
 import re
 
 
+def valid_app_path(value):
+    """Accept executable identities without probing the filesystem."""
+    return (isinstance(value,str) and 0<len(value)<=2048 and '\0' not in value
+            and value.casefold().endswith('.exe')
+            and (ntpath.isabs(value) or ntpath.basename(value)==value and ':' not in value))
+
+
 def is_idle_app(value):
     """Explorer represents the desktop/file shell, not tracked active time."""
     return bool(value) and ntpath.basename(ntpath.normpath(str(value))).casefold()=='explorer.exe'

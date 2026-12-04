@@ -2,7 +2,7 @@
 from datetime import datetime
 import re
 from .focus import BROWSERS,domain,matches
-from .session_choices import allowance_activity
+from .session_choices import OpeningQuestion,allowance_activity,counts_time
 
 
 def rules(runtime):
@@ -26,8 +26,9 @@ def request(app,data,choose=False):
     base=app.wellbeing.policy(app.focus.policy(app.settings.wellbeing_rules),datetime.now().astimezone(),runtime.delegated_website_rules())
     blocked=base['active'] and (any(matches(host,h) for h in base['block']) or base['mode']=='allowlist' and not any(matches(host,h) for h in base['allow']))
     if blocked or any(runtime.state.action(key,'site:'+host) for key in keys):
+        runtime.choices.web_visits.pop(data['browser'],None)
         return dict(accepted=False,choice=None,blocked=True)
-    pending=[];accepted=False
+    pending=[];selected=None;accepted=False;unmetered=set()
     for key in keys:
         budget=runtime.state.budgets[key]
         activity=allowance_activity(budget.members,atom,'site')
@@ -35,12 +36,26 @@ def request(app,data,choose=False):
         for step in runtime.state.plans[key]['steps']:
             value=step.get('session_choice')
             if not value or not step.get('targets',{}).get('site',{}).get('enabled',True): continue
-            existing=ledger.db.execute('SELECT choice FROM session_choices WHERE budget=? AND step=? AND visit=?',(key,step['id'],visit)).fetchone()
-            recalled=None if existing else ledger.recalled(key,step['id'],budget.day,visit,value,runtime.state.now,activity)
+            lock=runtime.state.choice_lock(key,'site:'+host,value)
+            q=OpeningQuestion(key,step['id'],budget.day,visit,value,activity,budget.name,lock)
+            q,answer=ledger.resolve(q,runtime.state.now)
+            if answer is not None and not counts_time(value,answer):unmetered.add(key)
             if choose and key==data['budget'] and step['id']==data['step']:
-                accepted=recalled==data['choice'] if recalled else ledger.choose(key,step['id'],budget.day,visit,value,data['choice'],runtime.state.now,activity)
-                if accepted:existing=True
-            if not existing and not recalled:
-                pending.append(dict(budget=key,step=step['id'],name=budget.name,question=value['question'],
-                    allocation=value.get('allocation','shared'),options=ledger.options(key,step['id'],budget.day,value,activity)))
-    return dict(accepted=accepted,choice=pending[0] if pending else None,blocked=False)
+                if answer is None:selected=q
+                else:accepted=answer==data['choice']
+            if answer is None:pending.append(q)
+    if selected is not None:
+        group=selected.matching(pending)
+        accepted=ledger.choose_group(group,data['choice'],runtime.state.now)
+        if accepted:
+            pending=[q for q in pending if q not in group]
+            unmetered.update(q.budget for q in group if not counts_time(q.value,ledger.recorded(q)))
+    choice=None
+    if pending:
+        first=pending[0];group=first.matching(pending)
+        choice=dict(budget=first.budget,step=first.step,name=' · '.join(dict.fromkeys(q.name for q in group)),
+                    question=first.value['question'],allocation=first.value.get('allocation','shared'),grouped=len(group)>1,
+                    options=ledger.group_options(group))
+    exemptions=sorted(unmetered) if not choice else []
+    runtime.choices.web_visits[data['browser']]=(host,token,tuple(exemptions))
+    return dict(accepted=accepted,choice=choice,blocked=False,unmetered=exemptions)

@@ -109,7 +109,7 @@ class FocusGroupInterfaceTests(TestCase):
         self.assertTrue(policy['active']); self.assertEqual(policy['mode'],'allowlist'); self.assertEqual(policy['allow'],[])
 
     def test_sidebar_focus_header_lifetime_count_and_language_are_consistent(self):
-        self.assertEqual(list(self.app.nav),[1,0,5,6,4,2])
+        self.assertEqual(list(self.app.nav),[1,7,0,5,6,4,2])
         self.app.focus.completed_rounds=12
         for language in ('hu','en'):
             self.app.set_language(language); page=self.app.focus_page; page.refresh()

@@ -9,8 +9,8 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
     async evaluate(expression){const r=await api.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;}};return api;}
 (async()=>{
   const [browserPath,pythonPath,reportArg]=process.argv.slice(2),report=path.resolve(reportArg||'test-reports/member-selection/web');await fs.mkdir(report,{recursive:true});
-  for(const name of ['stop-fixture','fixture.json'])await fs.rm(path.join(report,name),{force:true});
-  const fixture=spawn(pythonPath,['tests/website_choices_fixture.py',report],{windowsHide:true,stdio:['ignore','ignore','inherit']});
+  for(const name of ['stop-fixture','fixture.json','begin-break','finish-break'])await fs.rm(path.join(report,name),{force:true});
+  const fixture=spawn(pythonPath,['tests/website_choices_fixture.py',report,'choice.example.com','overlap','selective'],{windowsHide:true,stdio:['ignore','ignore','inherit']});
   const pairing=await until(async()=>JSON.parse(await fs.readFile(path.join(report,'fixture.json'),'utf8')),'desktop');
   const server=http.createServer((req,res)=>{res.setHeader('content-type','text/html; charset=utf-8');res.end('<!doctype html><title>Choice fixture</title><style>body{margin:0;font:20px sans-serif}input{display:block;margin:20px}div{height:2400px;background:linear-gradient(#e8f0eb,#a9ccc0)}</style><input id="draft" value="unsaved"><div>Local website fixture</div>');});
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
@@ -32,6 +32,9 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
     await worker.evaluate('sync()');
     const visible=()=>page.evaluate("!!document.querySelector('#keep-improving-opening-choice')");
     await until(visible,'website overlay');
+    assert.equal(await worker.evaluate('websiteChoices.pending?.value.grouped'),true);
+    const accounting=async()=>JSON.parse(await fs.readFile(path.join(report,'accounting.json'),'utf8'));
+    await until(async()=>(await accounting()).covered,'live desktop suspends covered use');
     async function buttons(){const {root}=await page.call('DOM.getDocument',{depth:-1,pierce:true});const found=[];function walk(n){if(n.nodeName==='BUTTON')found.push(n);for(const c of [...n.children||[],...n.shadowRoots||[]])walk(c);}walk(root);return found;}
     async function click(index){const list=await buttons(),node=list[index];assert.ok(node);const {object}=await page.call('DOM.resolveNode',{nodeId:node.nodeId});await page.call('Runtime.callFunctionOn',{objectId:object.objectId,functionDeclaration:'function(){this.click();}'});await until(async()=>!await visible(),'choice accepted');}
     const during=await page.evaluate("({w:innerWidth,h:innerHeight,scroll:scrollY})");assert.deepEqual(during,{w:before.w,h:before.h,scroll:before.scroll});
@@ -51,6 +54,12 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
       const tabId=await worker.evaluate("[...websiteChoices.showing.keys()][0]");
       await worker.evaluate(`(async()=>{const t=await chrome.tabs.get(${tabId});const r=await websiteChoices.call((await chrome.storage.local.get('pairing')).pairing,'choices.status',{browser:'brave',domain:publicHost(t),visit:'${'a'.repeat(32)}'});await websiteChoices.send(t.id,{...r.choice,visit:'${'a'.repeat(32)}',language:'${language}'});})()`);
       await checkCovered();
+      const [firstButton]=await buttons();
+      const {object}=await page.call('DOM.resolveNode',{nodeId:firstButton.nodeId});
+      const margins=await page.call('Runtime.callFunctionOn',{objectId:object.objectId,returnByValue:true,
+        functionDeclaration:'function(){const r=this.closest("main").getBoundingClientRect();return [r.left,document.documentElement.clientWidth-r.right];}'});
+      const [left,right]=margins.result.value;
+      assert.ok(left>=12 && Math.abs(left-right)<=1,`Uneven dialog margins at ${width}px: ${left}, ${right}`);
       await fs.writeFile(path.join(report,`parked-${language}-${width}.png`),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
     }
     await page.call('Emulation.clearDeviceMetricsOverride');
@@ -61,6 +70,17 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
     parked.client.close();await connection.call('Target.closeTarget',{targetId:parked.id});
     await connection.call('Target.activateTarget',{targetId:website.id});await worker.evaluate('sync()');await until(()=>worker.evaluate('!!websiteChoices.pending'),'returned from unrelated tab');
     await click(1);
+    await until(async()=>!(await accounting()).covered,'live desktop resumes after the answer');
+    await fs.writeFile(path.join(report,'begin-break'),'');
+    await until(async()=>{await worker.evaluate('sync()');return await visible() && await worker.evaluate('websiteChoices.pending?.value.options.some(o=>o.locked_until>0)');},'break returns the same page to its purpose chooser');
+    const [work,leisure]=await buttons();
+    assert.ok(!work.attributes.includes('disabled'));assert.ok(leisure.attributes.includes('disabled'));
+    assert.equal(await worker.evaluate('websiteChoices.pending.value.options[1].remaining'),1);
+    assert.equal(await page.evaluate('location.href'),before.url);
+    await fs.writeFile(path.join(report,'selective-break.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await click(0);
+    assert.deepEqual(await worker.evaluate('websiteChoices.visit.unmetered'),['web-choices']);
+    await fs.writeFile(path.join(report,'finish-break'),'');
     assert.deepEqual(await page.evaluate("({url:location.href,w:innerWidth,h:innerHeight,scroll:scrollY,draft:document.querySelector('#draft').value})"),before);
     const other=await open('about:blank');
     async function revisit(){await connection.call('Target.activateTarget',{targetId:other.id});await worker.evaluate('sync()');await until(()=>worker.evaluate('websiteChoices.visit===null'),'leave visit');await connection.call('Target.activateTarget',{targetId:website.id});await worker.evaluate('sync()');await until(visible,'next visit');}

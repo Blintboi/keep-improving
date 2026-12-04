@@ -30,7 +30,11 @@ public final class MainActivity extends Activity {
     static final int BG=Color.rgb(15,23,26),CARD=Color.rgb(25,35,40),TEXT=Color.rgb(237,244,242),MUTED=Color.rgb(154,175,180),ACCENT=Color.rgb(125,229,191);
     LinearLayout root,content; private TextView status;
     String activityDevice="all",activityQuery="";int activityCategory=0,activityLimit=40;
-    String budgetDevice="",reminderDevice="";int budgetLimit=40,reminderLimit=40;
+    String todoDraft="",todoStart=LocalDate.now().minusDays(29).toString(),todoEnd=LocalDate.now().toString(); boolean todoCompleted=true,todoHistory; int todoHistoryLimit=100;
+    final TodoList.State todoInline=new TodoList.State();
+    String budgetDevice="",reminderDevice="",focusedBudget="",budgetQuery="";int budgetLimit=40,reminderLimit=40;
+    private LinearLayout primaryNav;
+    private String pendingSection="";
     ScrollView pageScroll;private int renderedPage=-1;private boolean restoringScroll;
     private final Map<Integer,ScrollPosition> scrollPositions=new HashMap<>();
     PhoneRuntime.State state; List<AppCatalog.Item> apps=List.of(); TextView countdown; private boolean visible;
@@ -41,7 +45,8 @@ public final class MainActivity extends Activity {
     void syncChanged(){try(PhoneStore s=new PhoneStore(this)){PhoneSync.dirty(s);SyncJob.soon(this,Math.max(1000,s.number("sync_after",0)-System.currentTimeMillis()));}syncPending=true;handler.removeCallbacks(syncChanges);handler.post(syncChanges);}
     private boolean refreshingLocal;private LocalDate renderedDate=LocalDate.now();
     private final Runnable refreshVisible=new Runnable(){public void run(){if(!visible)return;refreshVisibleStats();handler.postDelayed(this,15000);}};
-    private final Runnable tick=new Runnable(){public void run(){if(!visible)return;if(countdown!=null&&state!=null){long left=PhoneFocus.remaining(state.focus(),PhoneRuntime.now(MainActivity.this));countdown.setText(PhoneLocale.timer(left));if(left==0&&state.focus().optBoolean("running"))load(false,null);}handler.postDelayed(this,1000);}};
+    long todoResetAt=Long.MAX_VALUE;
+    private final Runnable tick=new Runnable(){public void run(){if(!visible)return;if(page==7&&System.currentTimeMillis()>=todoResetAt){todoResetAt=Long.MAX_VALUE;render();}if(countdown!=null&&state!=null){long left=PhoneFocus.remaining(state.focus(),PhoneRuntime.now(MainActivity.this));countdown.setText(PhoneLocale.timer(left));if(left==0&&state.focus().optBoolean("running"))load(false,null);}handler.postDelayed(this,1000);}};
     private final android.content.BroadcastReceiver changes=new android.content.BroadcastReceiver(){public void onReceive(Context c,Intent i){if(visible)load(false,null);}};
     private int page=0,days=7,deviceIndex=0,categoryIndex=0,rowLimit=50;
     private String rangeStart="",rangeEnd="";
@@ -55,14 +60,41 @@ public final class MainActivity extends Activity {
         Configuration config=new Configuration(base.getResources().getConfiguration()); config.setLocale(Locale.forLanguageTag(language));
         super.attachBaseContext(base.createConfigurationContext(config));
     }
-    @Override public void onCreate(Bundle saved) { super.onCreate(saved); if(saved!=null) { page=Math.max(0,Math.min(5,saved.getInt("page")));budgetDevice=saved.getString("budgetDevice","");reminderDevice=saved.getString("reminderDevice","");budgetLimit=saved.getInt("budgetLimit",40);reminderLimit=saved.getInt("reminderLimit",40); days=saved.getInt("days",7);rangeStart=saved.getString("rangeStart","");rangeEnd=saved.getString("rangeEnd","");activityDevice=saved.getString("activityDevice","all");activityQuery=saved.getString("activityQuery","");activityCategory=saved.getInt("activityCategory");activityLimit=saved.getInt("activityLimit",40);deviceIndex=saved.getInt("deviceIndex");categoryIndex=saved.getInt("categoryIndex");chartDevices=saved.getBoolean("chartDevices");rowLimit=saved.getInt("rowLimit",50);for(int i=0;i<6;i++){Bundle position=saved.getBundle("scroll:"+i);if(position!=null)scrollPositions.put(i,ScrollPosition.read(position));} }else page=Math.max(0,Math.min(5,getIntent().getIntExtra("page",0))); render(); }
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);rememberScroll();state.putInt("page",page);state.putString("budgetDevice",budgetDevice);state.putString("reminderDevice",reminderDevice);state.putInt("budgetLimit",budgetLimit);state.putInt("reminderLimit",reminderLimit);state.putInt("days",days);state.putString("rangeStart",rangeStart);state.putString("rangeEnd",rangeEnd);state.putString("activityDevice",activityDevice);state.putString("activityQuery",activityQuery);state.putInt("activityCategory",activityCategory);state.putInt("activityLimit",activityLimit);state.putInt("deviceIndex",deviceIndex);state.putInt("categoryIndex",categoryIndex);state.putBoolean("chartDevices",chartDevices);state.putInt("rowLimit",rowLimit);for(var entry:scrollPositions.entrySet())state.putBundle("scroll:"+entry.getKey(),entry.getValue().save()); }
-    @Override protected void onResume() { super.onResume();visible=true; boolean sync=!opened; if(!UsbTransfer.receive(this,getIntent()))load(sync,null);opened=true;handler.post(tick);handler.postDelayed(refreshVisible,15000);handler.postDelayed(syncVisible,30000); }
+    @Override public void onCreate(Bundle saved) { super.onCreate(saved); todoInline.restore(saved); todoDraft=getPreferences(0).getString("todoDraft",""); if(saved!=null) { page=Math.max(0,Math.min(7,saved.getInt("page")));focusedBudget=saved.getString("focusedBudget","");budgetQuery=saved.getString("budgetQuery","");budgetDevice=saved.getString("budgetDevice","");reminderDevice=saved.getString("reminderDevice","");budgetLimit=saved.getInt("budgetLimit",40);reminderLimit=saved.getInt("reminderLimit",40); days=saved.getInt("days",7);rangeStart=saved.getString("rangeStart","");rangeEnd=saved.getString("rangeEnd","");activityDevice=saved.getString("activityDevice","all");activityQuery=saved.getString("activityQuery","");activityCategory=saved.getInt("activityCategory");activityLimit=saved.getInt("activityLimit",40);deviceIndex=saved.getInt("deviceIndex");categoryIndex=saved.getInt("categoryIndex");chartDevices=saved.getBoolean("chartDevices");rowLimit=saved.getInt("rowLimit",50);for(int i=0;i<8;i++){Bundle position=saved.getBundle("scroll:"+i);if(position!=null)scrollPositions.put(i,ScrollPosition.read(position));} }else {page=Math.max(0,Math.min(7,getIntent().getIntExtra("page",0)));if(page==2)focusedBudget=budgetId(getIntent().getStringExtra("budgetId"));}if(page==6)page=5; render(); }
+    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);TodoList.rememberFocus(this);todoInline.save(state);rememberScroll();state.putInt("page",page);state.putString("focusedBudget",focusedBudget);state.putString("budgetQuery",budgetQuery);state.putString("budgetDevice",budgetDevice);state.putString("reminderDevice",reminderDevice);state.putInt("budgetLimit",budgetLimit);state.putInt("reminderLimit",reminderLimit);state.putInt("days",days);state.putString("rangeStart",rangeStart);state.putString("rangeEnd",rangeEnd);state.putString("activityDevice",activityDevice);state.putString("activityQuery",activityQuery);state.putInt("activityCategory",activityCategory);state.putInt("activityLimit",activityLimit);state.putInt("deviceIndex",deviceIndex);state.putInt("categoryIndex",categoryIndex);state.putBoolean("chartDevices",chartDevices);state.putInt("rowLimit",rowLimit);for(var entry:scrollPositions.entrySet())state.putBundle("scroll:"+entry.getKey(),entry.getValue().save()); }
+    @Override protected void onResume() { super.onResume();visible=true;openTodoIntent(); boolean sync=!opened; if(!UsbTransfer.receive(this,getIntent()))load(sync,null);opened=true;handler.post(tick);handler.postDelayed(refreshVisible,15000);handler.postDelayed(syncVisible,30000); }
     @Override protected void onPause(){visible=false;handler.removeCallbacks(tick);handler.removeCallbacks(refreshVisible);handler.removeCallbacks(syncVisible);super.onPause();}
     @Override protected void onStart(){super.onStart();registerReceiver(changes,new android.content.IntentFilter(PhoneRuntime.CHANGED),getPackageName()+".INTERNAL",null,android.os.Build.VERSION.SDK_INT>=33?Context.RECEIVER_NOT_EXPORTED:0);}
     @Override protected void onStop(){unregisterReceiver(changes);super.onStop();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(UsbTransfer.receive(this,intent))return;showPage(intent.getIntExtra("page",0));}
-    void showPage(int value){page=Math.max(0,Math.min(5,value));rowLimit=50;render();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(UsbTransfer.receive(this,intent))return;String id=budgetId(intent.getStringExtra("budgetId"));if(intent.getIntExtra("page",0)==2&&!id.isEmpty())openBudget(id);else showPage(intent.getIntExtra("page",0));openTodoIntent();}
+    private void openTodoIntent(){if(getIntent().getBooleanExtra("addTodo",false)){getIntent().removeExtra("addTodo");TodoList.addFromWidget(this);}}
+    void showPage(int value){
+        page=value==6?5:Math.max(0,Math.min(7,value));focusedBudget="";pendingSection="";rowLimit=50;render();
+    }
+
+    private static String budgetId(String value){return value!=null&&value.matches("[a-zA-Z0-9_-]{1,128}")?value:"";}
+
+    void openBudget(String id){
+        focusedBudget=budgetId(id);budgetDevice="";budgetQuery="";page=2;pendingSection="page-title";render();
+    }
+
+    void openSettingsAt(String section){page=5;focusedBudget="";pendingSection=section;render();}
+
+    boolean trackingReady(){return tracking&&PhoneUsage.allowed(this);}
+
+    String budgetTime(long millis) {
+        long seconds=Math.max(0,(millis+999)/1000);
+        return String.format(Locale.ROOT,"%d:%02d:%02d",seconds/3600,(seconds/60)%60,seconds%60);
+    }
+
+    void homeSync() {
+        if(state==null)return;
+        LinearLayout box=card();box.setTag("today-sync");heading(box,R.string.devices_sync);
+        box.addView(text(connected?syncCaption():t("This phone is not linked to another device.",
+                "Ez a telefon nincs másik eszközhöz kapcsolva."),14,MUTED));
+        box.addView(button(connected?t("Open sync settings","Szinkron megnyitása"):t("Set up sync","Szinkron beállítása"),
+                ()->openSettingsAt("synchronization")));
+    }
     // Legacy button navigation; API 33+ gestures use pageBack below.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){if(!backToOverview())super.onBackPressed();}
@@ -91,7 +123,8 @@ public final class MainActivity extends Activity {
         LinearLayout view=column(); view.setPadding(dp(18),dp(14),dp(18),dp(14)); view.setBackground(background(CARD));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2); params.bottomMargin=dp(14); content.addView(view,params); return view;
     }
-    Button button(String label,Runnable action){Button b=button(R.string.save,action);b.setCompoundDrawablesRelative(null,null,null,null);b.setText(label);String s=label.toLowerCase(Locale.ROOT),kind=label.startsWith("+")?"plus":s.equals("delete")||s.equals("törlés")?"trash":s.startsWith("edit ")||s.contains("szerkesztése")?"edit":s.contains("export")?"export":s.startsWith("start")||s.startsWith("indítás")?"play":s.equals("pause")||s.equals("szüneteltetés")?"pause":s.startsWith("stop")||s.startsWith("leállítás")?"stop":"";if(!kind.isEmpty())icon(b,kind,ACCENT);return b;}
+    Button button(String label,Runnable action){Button b=button(R.string.save,action);b.setCompoundDrawablesRelative(null,null,null,null);b.setText(label);String s=label.toLowerCase(Locale.ROOT),kind=s.equals("delete")||s.equals("törlés")?"trash":s.startsWith("edit ")||s.contains("szerkesztése")?"edit":s.contains("export")?"export":s.startsWith("start")||s.startsWith("indítás")?"play":s.equals("pause")||s.equals("szüneteltetés")?"pause":s.startsWith("stop")||s.startsWith("leállítás")?"stop":"";if(!kind.isEmpty())icon(b,kind,ACCENT);return b;}
+    Button addButton(String label,Runnable action){Button b=button(label,action);icon(b,"plus",ACCENT);return b;}
     Button button(int label,Runnable action) {
         Button view=new Button(this); view.setText(label); view.setAllCaps(false); view.setTextColor(ACCENT); view.setMinHeight(dp(48));
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(50,125,229,191)),background(Color.rgb(32,48,54)),null));
@@ -105,6 +138,7 @@ public final class MainActivity extends Activity {
     }
     void rememberScroll(){if(pageScroll!=null&&pageScroll.isLaidOut()&&!restoringScroll)scrollPositions.put(renderedPage,ScrollPosition.capture(pageScroll));}
     void render() {
+        TodoList.rememberFocus(this);
         updateBackNavigation();
         boolean pageChanged=renderedPage!=page;
         rememberScroll();ScrollPosition position=scrollPositions.get(page);renderedPage=page;restoringScroll=true;
@@ -118,24 +152,50 @@ public final class MainActivity extends Activity {
         ImageButton menu=new ImageButton(this);menu.setImageDrawable(new PhoneIcons("menu",ACCENT));menu.setContentDescription(t("Navigation menu","Navigációs menü"));menu.setBackground(background(BG));menu.setPadding(dp(10),dp(10),dp(10),dp(10));menu.setOnClickListener(v->showMenu(menu));header.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView brand=text("Keep Improving",20,TEXT); brand.setTypeface(null,Typeface.BOLD);brand.setGravity(Gravity.CENTER_VERTICAL);brand.setIncludeFontPadding(false);brand.setMaxLines(1);brand.setAutoSizeTextTypeUniformWithConfiguration(14,20,1,android.util.TypedValue.COMPLEX_UNIT_SP); brand.setPadding(dp(12),0,0,0); header.addView(brand,new LinearLayout.LayoutParams(0,dp(48),1));ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_launcher);logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);header.addView(logo,new LinearLayout.LayoutParams(dp(32),dp(32)));root.addView(header);
         pageScroll=new ScrollView(this);pageScroll.setFocusableInTouchMode(true);pageScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);root.addView(pageScroll,new LinearLayout.LayoutParams(-1,0,1));
+        primaryNav=new LinearLayout(this);primaryNav.setTag("primary-nav");primaryNav.setPadding(dp(8),dp(5),dp(8),dp(5));
+        primaryNav.setBackgroundColor(CARD);root.addView(primaryNav,new LinearLayout.LayoutParams(-1,-2));
+        int[] pages={0,2,4,7};String[] labels={t("Today","Ma"),getString(R.string.budgets),getString(R.string.focus),getString(R.string.tasks)};
+        for(int i=0;i<pages.length;i++){
+            int next=pages[i];Button nav=button(labels[i],()->{if(page!=next)showPage(next);});
+            nav.setTag("nav:"+next);nav.setTextSize(13);nav.setGravity(Gravity.CENTER);nav.setPadding(dp(3),dp(7),dp(3),dp(7));
+            nav.setMinHeight(dp(52));nav.setMinimumWidth(0);nav.setMinWidth(0);
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-1,1);size.leftMargin=dp(2);size.rightMargin=dp(2);
+            primaryNav.addView(nav,size);
+        }
+        }
+        for(int i=0;i<primaryNav.getChildCount();i++){
+            Button nav=(Button)primaryNav.getChildAt(i);boolean selected=("nav:"+page).equals(nav.getTag());
+            nav.setSelected(selected);nav.setTextColor(selected?BG:TEXT);
+            nav.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(65,125,229,191)),
+                    background(selected?ACCENT:CARD),null));
         }
         ScrollView scroll=pageScroll;content=column();content.setPadding(dp(20),dp(8),dp(20),dp(16));scroll.removeAllViews();scroll.addView(content);
-        int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings};
+        int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings,R.string.settings,R.string.tasks};
         TextView title=text(getString(titles[page]),28,TEXT);title.setTag("page-title"); title.setTypeface(null,Typeface.BOLD); content.addView(title);
         status=text(busy?getString(R.string.loading):message,14,ACCENT);status.setTag("page-status");status.setVisibility(!busy&&(message.isEmpty()||syncMessage&&page!=5)?View.GONE:View.VISIBLE); status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); content.addView(status);
-        try { if(page==0) {PhoneScreens.overview(this);statistics();} else if(page==1) RemoteScreens.activities(this); else if(page==2) PhoneScreens.budgets(this);else if(page==3)PhoneScreens.reminders(this);else if(page==4)PhoneScreens.focus(this);else {synchronization();settings();RemoteScreens.linkedSettings(this);PhoneScreens.settings(this);PhoneScreens.permissions(this);} }
+        try { if(page==0) {PhoneHome.budgets(this);PhoneScreens.overview(this);homeSync();TodoScreens.history(this);statistics();} else if(page==1) RemoteScreens.activities(this); else if(page==2) PhoneScreens.budgets(this);else if(page==3)PhoneScreens.reminders(this);else if(page==4)PhoneScreens.focus(this);else if(page==7)TodoScreens.show(this);else {synchronization();PhoneScreens.brave(this);settings();PhoneScreens.permissions(this);RemoteScreens.linkedSettings(this);PhoneScreens.settings(this);} }
         catch(Exception e) { content.addView(text(getString(R.string.read_error),15,MUTED)); }
         root.requestApplyInsets();
         if(pageChanged)scroll.requestFocus();
-        (position==null?new ScrollPosition(0,-1,0):position).restore(scroll,()->{if(pageScroll==scroll)restoringScroll=false;});
+        String section=pendingSection;pendingSection="";
+
+        (section.isEmpty()&&position!=null?position:new ScrollPosition(0,-1,0)).restore(scroll,()->{
+            if(pageScroll==scroll) {
+                restoringScroll=false;
+                if(!section.isEmpty()){
+                    View anchor=content.findViewWithTag(section);
+                    if(anchor!=null&&anchor.getParent()==content)scroll.scrollTo(0,anchor.getTop());
+                }
+            }
+        });
     }
-    void showMenu(View anchor){LinearLayout box=column();box.setPadding(dp(12),dp(10),dp(12),dp(10));box.setBackground(background(CARD));ScrollView scroll=new ScrollView(this);scroll.addView(box);navigationMenu=new PopupWindow(scroll,Math.min(dp(320),getResources().getDisplayMetrics().widthPixels-dp(32)),ViewGroup.LayoutParams.WRAP_CONTENT,true);navigationMenu.setBackgroundDrawable(background(CARD));navigationMenu.setOutsideTouchable(true);navigationMenu.setElevation(dp(16));int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings};String[] icons={"chart","apps","budget","bell","focus","settings"};for(int i=0;i<titles.length;i++){int next=i;Button b=button(titles[i],()->{navigationMenu.dismiss();showPage(next);});b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);icon(b,icons[i],ACCENT);b.setSelected(page==i);if(page==i)b.setBackground(background(Color.rgb(30,60,51)));box.addView(b);}navigationMenu.showAsDropDown(anchor,0,dp(4));}
-    void icon(TextView view,String kind,int color){PhoneIcons icon=new PhoneIcons(kind,color);icon.setBounds(0,0,dp(24),dp(24));view.setCompoundDrawablesRelative(icon,null,null,null);view.setCompoundDrawablePadding(dp(10));}
+    void showMenu(View anchor){LinearLayout box=column();box.setPadding(dp(12),dp(10),dp(12),dp(10));box.setBackground(background(CARD));ScrollView scroll=new ScrollView(this);scroll.addView(box);navigationMenu=new PopupWindow(scroll,Math.min(dp(320),getResources().getDisplayMetrics().widthPixels-dp(32)),ViewGroup.LayoutParams.WRAP_CONTENT,true);navigationMenu.setBackgroundDrawable(background(CARD));navigationMenu.setOutsideTouchable(true);navigationMenu.setElevation(dp(16));int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings,R.string.settings,R.string.tasks};String[] icons={"chart","apps","budget","bell","focus","settings","settings","check"};for(int i:new int[]{0,7,1,2,3,4,5}){int next=i;Button b=button(titles[i],()->{navigationMenu.dismiss();showPage(next);});b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);icon(b,icons[i],ACCENT);b.setSelected(page==i);if(page==i)b.setBackground(background(Color.rgb(30,60,51)));box.addView(b);}navigationMenu.showAsDropDown(anchor,0,dp(4));}
+    void icon(TextView view,String kind,int color){if(view instanceof Button)view.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);PhoneIcons icon=new PhoneIcons(kind,color);icon.setBounds(0,0,dp(24),dp(24));view.setCompoundDrawablesRelative(icon,null,null,null);view.setCompoundDrawablePadding(dp(10));}
     void edit(Runnable action){CollectionJob.WORK.execute(()->{try{action.run();PhoneRuntime.refresh(this,false);PhoneRuntime.changed(this);runOnUiThread(()->{load(false,null);syncChanged();});}catch(Exception e){runOnUiThread(()->Toast.makeText(this,t("Could not save changes. Please try again.","Nem sikerült menteni. Próbáld újra."),Toast.LENGTH_LONG).show());}});}
     void export(){startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Keep-Improving-"+LocalDate.now()+".csv"),301);}
     static String csv(String value){if(value.matches("^[=+@\\-\\t\\r].*"))value="'"+value;return "\""+value.replace("\"","\"\"")+"\"";}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=301||result!=RESULT_OK||data==null||data.getData()==null)return;Uri target=data.getData();CollectionJob.WORK.execute(()->{try(PhoneStore store=new PhoneStore(this)){
-        PhoneUsage.collect(this,store);String code=Vault.read(this);JSONArray all=store.remotes(code);all.put(store.snapshot(code.isEmpty()?"00000000000000000000000000000000":code));StringBuilder out=new StringBuilder("\ufeffdate,device,category,name,activity,seconds\r\n");
+        PhoneUsage.collect(this,store);String code=Vault.read(this);JSONArray all=store.remotes(code);all.put(store.localSnapshot(code.isEmpty()?"00000000000000000000000000000000":code));StringBuilder out=new StringBuilder("\ufeffdate,device,category,name,activity,seconds\r\n");
         for(int i=0;i<all.length();i++){JSONObject device=all.getJSONObject(i);for(var row:Statistics.rows(device,"all"))out.append(csv(row.day())).append(',').append(csv(device.optString("name"))).append(',').append(csv(row.kind())).append(',').append(csv(row.name())).append(',').append(csv(row.key())).append(',').append(row.seconds()).append("\r\n");}
         try(var stream=getContentResolver().openOutputStream(target,"wt")){if(stream==null)throw new java.io.IOException();stream.write(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}runOnUiThread(()->Toast.makeText(this,t("Statistics exported.","Statisztikák exportálva."),Toast.LENGTH_LONG).show());
     }catch(Exception e){runOnUiThread(()->Toast.makeText(this,t("Could not export this file.","Nem sikerült exportálni a fájlt."),Toast.LENGTH_LONG).show());}});}
@@ -238,20 +298,29 @@ public final class MainActivity extends Activity {
         }
         if(keys.size()>rowLimit)box.addView(button(R.string.show_more,()->{rowLimit+=50;render();}));
     }
+    private String syncCaption() {
+        return lastSync==0?getString(R.string.never_synced):getString(R.string.last_sync,
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,
+                getResources().getConfiguration().getLocales().get(0)).format(new Date(lastSync)));
+    }
     private void synchronization() {
         LinearLayout sync=card();sync.setTag("synchronization");heading(sync,R.string.devices_sync);
-        sync.addView(text(lastSync==0?getString(R.string.never_synced):getString(R.string.last_sync,java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,getResources().getConfiguration().getLocales().get(0)).format(new Date(lastSync))),13,MUTED));
+        if(connected)sync.addView(text(t("Linked","Kapcsolva"),14,ACCENT));
+        sync.addView(text(syncCaption(),14,MUTED));
         Button connect=button(connected?R.string.sync_now:R.string.connect,()->{if(connected) syncChanged();else connectDialog();}); connect.setEnabled(!busy); sync.addView(connect);
-        if(connected) { sync.addView(button(R.string.disconnect,this::disconnect)); }
+        if(connected) { sync.addView(button(t("Connection options","Kapcsolat beállításai"),()->
+                new AlertDialog.Builder(this).setTitle(R.string.devices_sync)
+                    .setItems(new String[]{getString(R.string.disconnect)},(dialog,which)->disconnect())
+                    .setNegativeButton(R.string.cancel,null).show())); }
         else sync.addView(text(getString(R.string.sync_explainer),13,MUTED));
         sync.addView(button(t("Device groups…","Eszközcsoportok…"),()->PhoneScopeEditor.groups(this,this::render)));
         PhoneScreens.details(this,sync,t("Details","Részletek"),"Changes appear after both devices sync. Sync can be delayed; local measurement continues. Keep Improving must be running on the PC to receive changes.","A módosítások mindkét eszköz szinkronizálása után jelennek meg. A szinkron késhet, a helyi mérés közben folytatódik. Az átvételhez a PC-n futnia kell a Keep Improvingnak.");
     }
     private void settings() {
-        LinearLayout measurement=card(); Switch enabled=new Switch(this); enabled.setText(R.string.tracking); enabled.setTextColor(TEXT); enabled.setMinHeight(dp(48)); enabled.setChecked(tracking);
+        LinearLayout measurement=card();measurement.setTag("measurement"); Switch enabled=new Switch(this); enabled.setText(R.string.tracking); enabled.setTextColor(TEXT); enabled.setMinHeight(dp(48)); enabled.setChecked(tracking);
         enabled.setOnCheckedChangeListener((button,on)->{ if(on) grant(); else edit(()->{try(PhoneStore store=new PhoneStore(this)) {PhoneUsage.collect(this,store);store.put("enabled","false");store.resetCursor(System.currentTimeMillis());} CollectionJob.schedule(this);}); });
         measurement.addView(enabled);
-        PhoneScreens.details(this,measurement,t("What is measured?","Mit mérünk?"),"Time spent using apps. Keep Improving, the home screen and system screens are excluded. Browsers count as apps; website details come from linked computers.","Az alkalmazások használati idejét. A Keep Improving, a kezdőképernyő és a rendszerfelületek kimaradnak. A böngészők alkalmazásként számítanak; webhelyenkénti adatok a kapcsolt PC-kről érkeznek.");
+        PhoneScreens.details(this,measurement,t("What is measured?","Mit mérünk?"),"Time spent using apps. Keep Improving, the home screen and system screens are excluded. Optional Brave measurement adds time for domains in your linked website budgets.","Az alkalmazások használati idejét. A Keep Improving, a kezdőképernyő és a rendszerfelületek kimaradnak. A Brave külön engedéllyel méri a kapcsolt webhelykeretekben szereplő domainek idejét.");
         if(tracking&&!PhoneUsage.allowed(this)) {measurement.addView(text(getString(R.string.access_missing),14,MUTED));measurement.addView(button(R.string.grant_access,this::grant));}
         LinearLayout name=card(); heading(name,R.string.device_name); name.addView(text(deviceName,16,TEXT)); name.addView(button(R.string.device_name,this::nameDialog));
         LinearLayout language=card(); heading(language,R.string.language); boolean hu=getResources().getConfiguration().getLocales().get(0).getLanguage().equals("hu");
@@ -281,7 +350,7 @@ public final class MainActivity extends Activity {
             JSONObject snapshot=null;PhoneRuntime.State latest=null;
             try(PhoneStore store=new PhoneStore(this)){
                 latest=PhoneRuntime.refresh(this,false);String code=Vault.read(this);
-                snapshot=store.snapshot(code.isEmpty()?"00000000000000000000000000000000":code);
+                snapshot=store.localSnapshot(code.isEmpty()?"00000000000000000000000000000000":code);
             }catch(Exception ignored){/* Keep the last good view; later visible events retry. */}
             final JSONObject fresh=snapshot;final PhoneRuntime.State runtime=latest;
             runOnUiThread(()->{refreshingLocal=false;if(!visible||isDestroyed()||busy||fresh==null||devices.isEmpty())return;
@@ -308,9 +377,9 @@ public final class MainActivity extends Activity {
                     if(outcome==PhoneSync.Result.WAIT) {syncPending=true;long seconds=Math.max(1,(store.number("sync_after",0)-System.currentTimeMillis()+999)/1000);result=t("Next sync in ","Következő szinkron: ")+duration(seconds)+t(""," múlva");}
                 }
                 if(sync)runtime=CollectionJob.WORK.submit(()->PhoneRuntime.refresh(this,false)).get();catalog=AppCatalog.list(this,store);
-                loaded.add(store.snapshot(code.isEmpty()?"00000000000000000000000000000000":code)); JSONArray remote=store.remotes(code);
+                loaded.add(store.localSnapshot(code.isEmpty()?"00000000000000000000000000000000":code)); JSONArray remote=store.remotes(code);
                 for(int i=0;i<remote.length();i++)loaded.add(remote.getJSONObject(i));
-                id=store.device();name=store.name();enabled=store.get("enabled","false").equals("true");missing=store.get("history_gap","false").equals("true");last=store.number("last_sync",0);after=store.number("sync_after",0);
+                TodoWidget.update(this);id=store.device();name=store.name();enabled=store.get("enabled","false").equals("true");missing=store.get("history_gap","false").equals("true");last=store.number("last_sync",0);after=store.number("sync_after",0);
             } catch(Exception e) {result=getString(R.string.read_error);syncNotice=false;}
             final String text=result,identity=id,label=name;final boolean isConnected=paired,isEnabled=enabled,hasGap=missing,isSyncNotice=syncNotice;final long syncTime=last,next=after;
             final PhoneRuntime.State loadedState=runtime;final List<AppCatalog.Item> loadedApps=catalog;

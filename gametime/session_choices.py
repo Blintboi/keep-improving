@@ -1,6 +1,7 @@
 """Per-purpose opening allowances, separate from measured activity sessions."""
 import re
 import uuid
+from dataclasses import dataclass, replace
 
 
 def defaults(t=lambda text: text):
@@ -22,7 +23,8 @@ def validate(value):
         raise ValueError('Add between 2 and 8 choices.')
     seen = set()
     for option in options:
-        if not isinstance(option, dict) or set(option) != {'id', 'label', 'limit'}:
+        if (not isinstance(option, dict) or set(option)-{'count_time'} != {'id', 'label', 'limit'}
+                or type(option.get('count_time', True)) is not bool):
             raise ValueError('Invalid opening choices.')
         identity, label, limit = option['id'], option['label'], option['limit']
         if (not isinstance(identity, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', identity) or identity in seen
@@ -32,6 +34,17 @@ def validate(value):
             raise ValueError('Choose a session limit between 1 and 10000.')
         seen.add(identity)
     return value
+
+
+def counts_time(value, choice):
+    return next((o.get('count_time', True) for o in value['options'] if o['id']==choice), True)
+
+
+def selective(plan, subject):
+    scope = subject.partition(':')[0]
+    return any(step.get('targets', {}).get(scope, {}).get('enabled', True)
+               and any(not o.get('count_time', True) for o in step.get('session_choice', {}).get('options', ()))
+               for step in plan.get('steps', ()))
 
 
 def allowance_activity(members, atom, scope):
@@ -46,6 +59,28 @@ def allowance_activity(members, atom, scope):
     if game and any(m['kind']=='game' and m['value']==game or m=={'kind':'category','value':'games'} for m in members):
         return 'game:' + game
     return 'app:' + app_identity(app)
+
+
+@dataclass(frozen=True)
+class OpeningQuestion:
+    budget: str
+    step: str
+    day: str
+    visit: str
+    value: dict
+    activity: str
+    name: str = ''
+    locked_until: float = 0  # Unix timestamp for a break, -1 for the daily allowance.
+
+    def signature(self):
+        labels=sorted(option['label'].strip() for option in self.value['options'])
+        # Repeated labels can denote different choices within a single rule.
+        if len(labels)!=len(set(labels)):return (self.budget,self.step)
+        return (self.value['question'].strip(),tuple(labels))
+
+    def matching(self,questions):
+        signature=self.signature()
+        return [self,*(q for q in questions if q is not self and q.signature()==signature)]
 
 
 class ChoiceLedger:
@@ -96,21 +131,81 @@ class ChoiceLedger:
                      remaining=None if option['limit'] is None else max(0, option['limit']-counts.get(option['id'], 0)))
                 for option in value['options']]
 
-    def choose(self, budget, step, day, visit, value, choice, now, activity=''):
-        validate(value)
-        option = next((item for item in value['options'] if item['id'] == choice), None)
-        if option is None: return False
-        with self.db:
-            existing = self.db.execute('SELECT choice FROM session_choices WHERE budget=? AND step=? AND visit=?',
-                                       (budget, step, visit)).fetchone()
-            if existing: return existing[0] == choice
-            separate=value.get('allocation')=='activity'
-            used = self.db.execute('SELECT COUNT(*) FROM session_choices WHERE budget=? AND step=? AND day=? AND choice=?'+(' AND activity=?' if separate else ''),
-                                   (budget, step, day, choice, activity) if separate else (budget, step, day, choice)).fetchone()[0]
-            if option['limit'] is not None and used >= option['limit']: return False
-            self.db.execute('INSERT INTO session_choices VALUES (?,?,?,?,?,?,?)', (budget, step, day, visit, choice, now, activity))
-        self.cache = {k:v for k,v in self.cache.items() if k[:3] != (budget,step,day)}
-        self.recent.pop((budget,step,day,activity),None)
+    def recorded(self,q):
+        row=self.db.execute('SELECT choice FROM session_choices WHERE budget=? AND step=? AND visit=?',
+                            (q.budget,q.step,q.visit)).fetchone()
+        return row[0] if row else None
+
+    def resolve(self, q, now):
+        """A settled visit may switch purpose when its metered option enters a break."""
+        answer=self.recorded(q)
+        alternative=replace(q,visit=q.visit+':switch')
+        switched=self.recorded(alternative)
+        while switched is not None:
+            q,answer=alternative,switched
+            alternative=replace(q,visit=q.visit+':switch')
+            switched=self.recorded(alternative)
+        if answer is None:
+            answer=self.recalled(q.budget,q.step,q.day,q.visit,q.value,now,q.activity)
+        if answer is not None and (not any(o['id']==answer for o in q.value['options'])
+                                    or q.locked_until and counts_time(q.value,answer)):
+            return alternative,None
+        return q,answer
+
+    def group_options(self,questions):
+        first,*others=questions
+        options=self.options(first.budget,first.step,first.day,first.value,first.activity)
+        def lock(option, peer, q):
+            if q.locked_until and peer.get('count_time', True):
+                current = option.get('locked_until', 0)
+                option['locked_until'] = -1 if -1 in (current,q.locked_until) else max(current,q.locked_until)
+        for option in options: lock(option,option,first)
+        for q in others:
+            peers={o['label'].strip():o for o in self.options(q.budget,q.step,q.day,q.value,q.activity)}
+            for option in options:
+                peer=peers[option['label'].strip()]
+                lock(option,peer,q)
+                if peer['remaining'] is not None and (option['remaining'] is None or peer['remaining']<option['remaining']):
+                    option.update((key,peer[key]) for key in ('used','limit','remaining'))
+        return options
+
+    def choose(self,budget,step,day,visit,value,choice,now,activity=''):
+        return self.choose_group([OpeningQuestion(budget,step,day,visit,value,activity)],choice,now)
+
+    def choose_group(self,questions,choice,now):
+        first=questions[0]
+        for q in questions:validate(q.value)
+        selected=next((o for o in first.value['options'] if o['id']==choice),None)
+        if selected is None:return False
+        # One click is a single transaction across all applicable allowances.
+        # Check each real balance in this transaction, including on a retry.
+        rows=[]
+        self.db.execute('SAVEPOINT opening_choice')
+        try:
+            for q in questions:
+                option=selected if q is first else next(o for o in q.value['options'] if o['label'].strip()==selected['label'].strip())
+                identity=option['id']
+                if q.locked_until and option.get('count_time',True):return False
+                existing=self.recorded(q)
+                if existing is not None:
+                    if existing!=identity:return False
+                    continue
+                if option['limit'] is not None:
+                    sql='SELECT COUNT(*) FROM session_choices WHERE budget=? AND step=? AND day=? AND choice=?'
+                    args=(q.budget,q.step,q.day,identity)
+                    if q.value.get('allocation')=='activity':
+                        sql+=' AND activity=?';args+= (q.activity,)
+                    if self.db.execute(sql,args).fetchone()[0]>=option['limit']:return False
+                rows.append((q.budget,q.step,q.day,q.visit,identity,now,q.activity))
+            self.db.executemany('INSERT INTO session_choices VALUES (?,?,?,?,?,?,?)',rows)
+        except BaseException:
+            self.db.execute('ROLLBACK TO opening_choice')
+            raise
+        finally:
+            self.db.execute('RELEASE opening_choice')
+        changed={r[:3] for r in rows}
+        self.cache={k:v for k,v in self.cache.items() if k[:3] not in changed}
+        for q in questions:self.recent.pop((q.budget,q.step,q.day,q.activity),None)
         return True
 
 
@@ -122,7 +217,8 @@ class Visits:
         self.current = {key: value for key, value in self.current.items()
                         if subjects.get(key) == value['subject']}
         for key, subject in subjects.items():
-            self.current.setdefault(key, dict(subject=subject, token=uuid.uuid4().hex, choice=None))
+            if key not in self.current:
+                self.current[key]=dict(subject=subject, token=uuid.uuid4().hex, choice=None)
         return self.current
 
     def clear(self): self.current.clear()

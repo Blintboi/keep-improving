@@ -199,8 +199,13 @@ class AudioDetectionTests(TestCase):
 
     def test_read_only_windows_audio_scan(self):
         from gametime.restriction_audio import Mutes
-        reader=Mutes()
-        try:
-            rows=AudioSampler().scan(reader,10000)
-            self.assertIsInstance(rows,tuple);self.assertEqual(reader.owned,{})
-        finally:reader.close()
+        from concurrent.futures import ThreadPoolExecutor
+        def scan():
+            # Production reads Core Audio on its dedicated COM thread. Qt's
+            # GUI thread may already use a different COM apartment model.
+            reader=Mutes()
+            try:return AudioSampler().scan(reader,10000),dict(reader.owned)
+            finally:reader.close()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            rows,owned=worker.submit(scan).result(timeout=10)
+        self.assertIsInstance(rows,tuple);self.assertEqual(owned,{})

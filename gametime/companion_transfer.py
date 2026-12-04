@@ -17,6 +17,9 @@ def receive(app,data):
     if set(data)!={'entry'}:raise ValueError('Invalid local transfer.')
     snapshot=unseal(data['entry'],app.settings.statistics_sync_group)
     changed=app.statistics_data.ingest(snapshot,app.settings.statistics_sync_group)
+    if snapshot.get('todos'):
+        from .qt_todos import refresh_views
+        refresh_views(app,True)
     if snapshot.get('remote_commands') or snapshot.get('preferences') or snapshot.get('scoped_rules',{}).get('records'):
         app._preferences_pending=True;app.apply_synchronized_preferences()
     return dict(imported=changed)

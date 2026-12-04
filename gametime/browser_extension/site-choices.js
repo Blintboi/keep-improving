@@ -1,10 +1,18 @@
 /* Active-tab visits and authenticated desktop choices. No page URLs leave the extension. */
 class WebsiteChoices {
-  constructor() { this.visit=null; this.loaded=false; this.pending=null; this.showing=new Map(); }
-  async load() {
-    if(this.loaded) return;
-    this.loaded=true; this.visit=(await chrome.storage.session.get('websiteChoiceVisit')).websiteChoiceVisit || null;
-    this.showing=new Map((await chrome.storage.session.get('websiteChoiceShowing')).websiteChoiceShowing || []);
+  constructor() { this.visit=null; this.loading=null; this.pending=null; this.showing=new Map(); this.cleaned=new Set(); this.queue=Promise.resolve(); }
+  load() {
+    if(!this.loading)this.loading=Promise.all([
+      chrome.storage.session.get('websiteChoiceVisit'),chrome.storage.session.get('websiteChoiceShowing')
+    ]).then(([visit,showing])=>{
+      this.visit=visit.websiteChoiceVisit || null;this.showing=new Map(showing.websiteChoiceShowing || []);
+    }).catch(error=>{this.loading=null;throw error;});
+    return this.loading;
+  }
+  run(action) {
+    const result=this.queue.then(action);
+    this.queue=result.catch(()=>{});
+    return result;
   }
   async call(pairing,action,data) {
     const response=await fetch(`http://127.0.0.1:${pairing.port}/control`,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(4000),
@@ -16,7 +24,12 @@ class WebsiteChoices {
     const message={action:'choice.overlay',value};
     try {return await chrome.tabs.sendMessage(tabId,message,{frameId:0});}
     catch {
-      if(!value) return;
+      if(!value) {
+        // An extension upgrade invalidates old listeners, but its owned DOM
+        // surface may remain. Remove only that surface, without page navigation.
+        await chrome.scripting.executeScript({target:{tabId},func:()=>document.getElementById('keep-improving-opening-choice')?.remove()});
+        return;
+      }
       await chrome.scripting.executeScript({target:{tabId},files:['site-choice-overlay.js']});
       return chrome.tabs.sendMessage(tabId,message,{frameId:0});
     }
@@ -24,21 +37,46 @@ class WebsiteChoices {
   rule(host,policy) {
     return host && (policy.choice_rules || []).find(r=>r.all || r.domains.some(h=>host===h || host.endsWith('.'+h)));
   }
-  async hide(tabId) {
-    if(!this.showing.has(tabId))return;
-    await this.send(tabId,null).catch(()=>{});this.showing.delete(tabId);
+  async hide(tabId,force=false) {
+    if(!this.showing.has(tabId) && (!force || this.cleaned.has(tabId)))return;
+    await this.send(tabId,null).catch(()=>{});this.showing.delete(tabId);this.cleaned.add(tabId);
     await chrome.storage.session.set({websiteChoiceShowing:[...this.showing]});
   }
-  async sync(tab,host,policy,pairing,browser) {
+  forget(tabId) {
+    return this.run(async()=>{
+      await this.load();
+      this.cleaned.delete(tabId);
+      if(this.pending?.tabId===tabId)this.pending=null;
+      if(this.showing.delete(tabId))await chrome.storage.session.set({websiteChoiceShowing:[...this.showing]});
+    });
+  }
+  async defer(tabId) {
+    // A transport failure must never take the current page away. Reconnection
+    // may retry silently, but only a later visit can ask another opening question.
+    if(this.visit) {this.visit.deferred=true;await chrome.storage.session.set({websiteChoiceVisit:this.visit});}
+    this.pending=null;
+    for(const tabId of [...this.showing.keys()]) await this.hide(tabId);
+    if(tabId!=null)await this.hide(tabId,true);
+  }
+  async setUnmetered(result) {
+    const keys=result.unmetered || [];
+    if(JSON.stringify(this.visit.unmetered || [])===JSON.stringify(keys))return;
+    this.visit.unmetered=keys;
+    await chrome.storage.session.set({websiteChoiceVisit:this.visit});
+  }
+  sync(tab,host,policy,pairing,browser) {
+    return this.run(()=>this.refresh(tab,host,policy,pairing,browser));
+  }
+  async refresh(tab,host,policy,pairing,browser) {
     await this.load();
     // A parked document stays covered when another tab, extension popup or
     // application takes focus. Only a removed rule or this tab's own release
     // may dismiss its question; foreground visit accounting stays separate.
-    for(const [tabId,coveredHost] of this.showing) if(!this.rule(coveredHost,policy))await this.hide(tabId);
+    for(const [tabId,coveredHost] of this.showing) if(!this.rule(coveredHost,policy) || this.rule(coveredHost,policy).requires_desktop)await this.hide(tabId);
     // Like desktop site sessions, tabs on the same domain share the current
     // uninterrupted visit; a different domain or application ends it.
     const key=tab && host && !tab.incognito ? `${browser}:${host}` : '';
-    if(this.visit?.key!==key) {
+    if((this.visit?.key || '')!==key) {
       this.visit=key?{key,token:crypto.randomUUID().replaceAll('-','')}:null;
       await chrome.storage.session.set({websiteChoiceVisit:this.visit});
     }
@@ -46,34 +84,66 @@ class WebsiteChoices {
     const regular=host && siteDecision(host,policy,blockedTabs[tab?.id]?.token || '').kind;
     this.pending=null;
     if(!relevant || regular) {if(tab)await this.hide(tab.id);return;}
+    if(relevant.requires_desktop) {await this.defer(tab.id);return;}
+    if(this.visit.deferred) {await this.hide(tab.id,true);return;}
     const data={browser,domain:host,visit:this.visit.token};
     let result;
-    // Choice/control failures do not mean the entire restriction connection
-    // failed. Keep its valid policy and wait in this document without spending
-    // an allowance or replacing the accepted visit token.
-    try {if(!relevant.requires_desktop) result=await this.call(pairing,'choices.status',data);}
-    catch { /* Retry on the next normal choice tick. */ }
+    try {result=await this.call(pairing,'choices.status',data);}
+    catch {await this.defer(tab.id);return;}
+    if(!result || !Object.hasOwn(result,'choice')) {await this.defer(tab.id);return;}
     const current=await activeTab();
     if(!current || current.id!==tab.id || publicHost(current)!==host) return;
-    if(result && !result.choice) {await this.hide(tab.id);return;}
-    const value={...(result?.choice || {offline:true,name:relevant.name || '',options:[]}),visit:this.visit.token,language:policy.language || 'en'};
+    await this.setUnmetered(result);
+    if(result && !result.choice) {await this.hide(tab.id,true);return;}
+    const value={...result.choice,visit:this.visit.token,language:policy.language || 'en'};
     this.pending={tabId:tab.id,host,data,value};
     // A content script caches unchanged renders; this also heals a full page navigation.
     // A closing/navigating tab or a protected document may reject injection.
     // That is local to this tab; it must never trigger global offline blocking.
-    await this.send(tab.id,value).catch(()=>{});
+    try {await this.send(tab.id,value);}
+    catch {
+      // A replacement document may not accept the overlay. Retry on sync,
+      // counting its media normally until a content script displays the question.
+      if(this.showing.delete(tab.id))await chrome.storage.session.set({websiteChoiceShowing:[...this.showing]});
+      return;
+    }
+    this.cleaned.delete(tab.id);
     if(this.showing.get(tab.id)!==host){this.showing.set(tab.id,host);await chrome.storage.session.set({websiteChoiceShowing:[...this.showing]});}
   }
-  async choose(message,sender,pairing) {
-    const pending=this.pending,tab=await activeTab();
-    if(!pending || pending.value.offline || sender.id!==chrome.runtime.id || sender.frameId!==0 || sender.tab?.incognito ||
-      sender.tab?.id!==pending.tabId || tab?.id!==pending.tabId || publicHost(tab)!==pending.host ||
-      publicHost({url:sender.url})!==pending.host || message.visit!==pending.data.visit ||
+  choose(message,sender,pairing) {
+    return this.run(()=>this.accept(message,sender,pairing));
+  }
+  async accept(message,sender,pairing) {
+    await this.load();
+    let pending=this.pending;
+    const tab=await activeTab();
+    if(!tab || tab.incognito || sender.id!==chrome.runtime.id || sender.frameId!==0 ||
+       sender.tab?.id!==tab.id || sender.tab.incognito || publicHost({url:sender.url})!==publicHost(tab))return {ok:false};
+    // A suspended worker loses its in-memory prompt while the document keeps
+    // displaying it. Recover only the saved, still-active visit and rule.
+    if(!pending && pairing && this.visit && !this.visit.deferred && message.visit===this.visit.token){
+      const host=publicHost(tab),browser=this.visit.key.split(':')[0];
+      if(this.showing.get(tab.id)===host && this.visit.key===browser+':'+host){
+        const data={browser,domain:host,visit:message.visit};
+        let status;
+        try {status=await this.call(pairing,'choices.status',data);}
+        catch {await this.defer(tab.id);return {ok:false,offline:true};}
+        if(!status?.choice){await this.hide(tab.id);return {ok:false};}
+        const active=await activeTab();
+        if(active?.id!==tab.id || publicHost(active)!==host)return {ok:false};
+        pending=this.pending={tabId:tab.id,host,data,value:{...status.choice,language:message.language || 'en'}};
+      }
+    }
+    if(!pending || pending.value.offline || tab.id!==pending.tabId || publicHost(tab)!==pending.host || message.visit!==pending.data.visit ||
       message.budget!==pending.value.budget || message.step!==pending.value.step) return {ok:false};
-    const result=await this.call(pairing,'choices.choose',{...pending.data,budget:message.budget,step:message.step,choice:message.choice});
+    let result;
+    try {result=await this.call(pairing,'choices.choose',{...pending.data,budget:message.budget,step:message.step,choice:message.choice});}
+    catch {await this.defer(pending.tabId);return {ok:false,offline:true};}
     if(!result.accepted) return {ok:false};
     // Apply only if the response still belongs to the foreground visit.
-    if(this.pending===pending) {
+    const current=await activeTab();
+    if(current?.id===pending.tabId && publicHost(current)===pending.host) {
+      await this.setUnmetered(result);
       if(result.choice) {
         const value={...result.choice,visit:pending.data.visit,language:pending.value.language};
         this.pending={...pending,value};await this.send(pending.tabId,value);

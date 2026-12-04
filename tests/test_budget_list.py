@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 import unittest
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QPushButton,QLabel
+from PySide6.QtWidgets import QPushButton,QLabel,QCheckBox
 import test_qt_ui as fixture
 from gametime.qt_budgets import new_rule
 from gametime.wellbeing import target
@@ -44,6 +44,43 @@ class BudgetListTests(unittest.TestCase):
         self.assertEqual([r['seconds'] for r in self.store.settings().wellbeing_rules],[1200,1800])
         self.assertEqual(self.store.settings().game_limits[self.games[0].id],2400)
         self.assertEqual(editor.views.currentIndex(),0)
+
+    def test_shared_switch_applies_from_list_and_preserves_schedule_on_reopen(self):
+        from datetime import datetime
+        from gametime.budget_access import active
+        self.app.open_budget()
+        editor=self.app.budget_editor
+        def switch():
+            return next(editor.rows_layout.itemAt(i).widget() for i in range(editor.rows_layout.count())
+                        if editor.rows_layout.itemAt(i).widget().property('budgetKey')=='shared-games').findChild(QCheckBox)
+        before=self.store.settings()
+        self.assertTrue(switch().isChecked());switch().click();self.pump(.3)
+        saved=self.store.settings()
+        self.assertFalse(active(saved,'shared-games'))
+        self.assertFalse(any(b.key=='shared-games' for b in self.app.restrictions.budgets(datetime.now().astimezone())))
+        self.assertEqual(saved.limit_seconds,before.limit_seconds)
+        self.assertEqual(saved.budget_active_days,before.budget_active_days)
+        self.app.switch_page(1);self.app.open_budget()
+        self.assertFalse(switch().isChecked());switch().click();self.pump(.3)
+        self.assertTrue(active(self.store.settings(),'shared-games'))
+
+    def test_list_switches_align_and_checked_indicator_contains_the_check_mark(self):
+        from PySide6.QtWidgets import QStyle,QStyleOptionButton
+        self.app.open_budget(member=target('site','example.com'))
+        editor=self.app.budget_editor
+        editor.minutes.setValue(45);self.assertTrue(self.app.save_budgets())
+        self.app.open_budget();self.app.show();self.pump(.05)
+        for width in (1000,1280):
+            self.app.resize(width,760);self.pump(.03)
+            switches=[editor.rows_layout.itemAt(i).widget().findChild(QCheckBox) for i in range(editor.rows_layout.count())]
+            self.assertEqual(len(switches),2)
+            self.assertEqual(switches[0].mapTo(editor,QPoint()).x(),switches[1].mapTo(editor,QPoint()).x())
+            self.assertEqual(self.app.budget_scroll.horizontalScrollBar().maximum(),0)
+        switch=switches[0];option=QStyleOptionButton();switch.initStyleOption(option)
+        indicator=switch.style().subElementRect(QStyle.SE_CheckBoxIndicator,option,switch)
+        picture=switch.grab(indicator).toImage()
+        self.assertTrue(any(picture.pixelColor(x,y).green()<100 for x in range(picture.width()//4,3*picture.width()//4)
+                            for y in range(picture.height()//4,3*picture.height()//4)))
 
     def test_one_new_form_accepts_single_or_mixed_members_and_requires_selection(self):
         self.app.open_budget(); editor=self.app.budget_editor; before=self.store.settings()
@@ -120,7 +157,7 @@ class BudgetListTests(unittest.TestCase):
         editor.show_editor('long'); editor.minutes.setValue(22); self.app.save_budgets()
         self.assertFalse(self.store.settings().wellbeing_rules[0]['enabled'])
         row=next(editor.rows_layout.itemAt(i).widget() for i in range(editor.rows_layout.count()) if editor.rows_layout.itemAt(i).widget().property('budgetKey')=='long')
-        next(b for b in row.findChildren(QPushButton) if b.text()==self.app.t('Enable')).click()
+        row.findChild(QCheckBox).click()
         self.app.save_budgets(); self.assertTrue(self.store.settings().wellbeing_rules[0]['enabled'])
 
     def test_each_row_deletes_only_its_budget_and_preserves_history_until_saved(self):

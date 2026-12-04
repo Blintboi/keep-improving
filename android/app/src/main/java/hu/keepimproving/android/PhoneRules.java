@@ -65,7 +65,8 @@ final class PhoneRules {
             for(int i=0;i<steps.length();i++) {
                 JSONObject s=steps.optJSONObject(i);if(s==null||!s.optString("id").matches("[a-f0-9]{32}")||!ids.add(s.optString("id"))||!Set.of("notify","break","block").contains(s.optString("kind"))||!Set.of("usage","clock","relative","sessions").contains(s.optString("mode")))throw new IllegalArgumentException("step");
                 if(s.optString("mode").equals("sessions"))bounded(s,"sessions",1,10000);
-                if(!s.optString("mode").equals("sessions"))bounded(s,"minutes",s.optString("mode").equals("relative")?-10080:1,10080);bounded(s,"clock",0,1439);bounded(s,"duration",1,180);
+                if(s.has("seconds")){double seconds=s.optDouble("seconds",Double.NaN);if(!Double.isFinite(seconds)||seconds< -86400||seconds>86400||!s.optString("mode").equals("relative")&&seconds<0)throw new IllegalArgumentException("seconds");}
+                else if(!s.optString("mode").equals("sessions"))bounded(s,"minutes",s.optString("mode").equals("relative")?-10080:1,10080);bounded(s,"clock",0,1439);bounded(s,"duration",1,1440);
                 if(s.optString("mode").equals("relative")&&(!rule.optBoolean("limit")||s.optString("kind").equals("break")))throw new IllegalArgumentException("relative");
             }
         }
@@ -78,6 +79,18 @@ final class PhoneRules {
     static boolean sessionSteps(JSONObject b) {
         JSONArray steps=b.optJSONArray("steps");if(steps!=null)for(int i=0;i<steps.length();i++)if(steps.optJSONObject(i).optString("mode").equals("sessions"))return true;return false;
     }
+    static boolean hasPhoneBudgetTarget(JSONObject b) {
+        return hasAppBudgetTarget(b)||BraveSiteTracker.hasSites(b);
+    }
+    static boolean hasAppBudgetTarget(JSONObject b) {
+        JSONArray apps=b.optJSONArray("apps");
+        return !b.optString("category").isEmpty()||apps!=null&&apps.length()>0;
+    }
+    static boolean dailyExpiryNoticeEnabled(JSONObject b) {
+        JSONObject plan=b.optJSONObject("_sharedPlan");
+        return b.optBoolean("limit",true)&&limit(b)>0&&hasPhoneBudgetTarget(b)&&(plan==null||plan.optBoolean("legacy")&&plan.optBoolean("legacy_warning",true));
+    }
+    static long limit(JSONObject b){return Math.round(b.optDouble("seconds",b.optDouble("minutes",60)*60)*1000);}
     static Result evaluate(JSONObject b,JSONObject state,long used,long sessions,long now,int renewal,ZoneId zone,boolean consuming,List<Notice> notices) {
         String day=day(now,renewal,zone);long next=nextDay(now,renewal,zone);
         if(!state.optString("day").equals(day)) {
@@ -88,22 +101,30 @@ final class PhoneRules {
             set(state,"day",day);set(state,"breaks",carried);if(grant>now){set(state,"grantUntil",grant);set(state,"grantPackage",pkg);}
         }
         if(!active(b,day))return new Result(false,false,0,next,false);
-        long limit=b.optBoolean("limit",true)?b.optLong("minutes",60)*60000:Long.MAX_VALUE;
+        JSONObject plan=b.optJSONObject("_sharedPlan");boolean legacy=plan==null||plan.optBoolean("legacy");
+        long limit=b.optBoolean("limit",true)?limit(b):Long.MAX_VALUE;
         if(used<limit)state.remove("expired");
-        if(used>=limit&&!state.has("expired")){set(state,"expired",now);notices.add(new Notice("budget_end:"+b.optString("id")+":"+day,b.optString("name"),"budget_end",true,"none",new JSONObject()));}
-        boolean blocked=used>=limit&&(b.optBoolean("block",true)||limit==0),pause=false;long until=0;
+        if(used>=limit&&!state.has("expired")){set(state,"expired",now);if(dailyExpiryNoticeEnabled(b))notices.add(new Notice("budget_end:"+b.optString("id")+":"+day,b.optString("name"),"budget_end",true,"none",new JSONObject()));}
+        boolean blocked=used>=limit&&(legacy&&b.optBoolean("block",true)&&(plan==null||plan.optBoolean("legacy_enforce",true))||limit==0),pause=false;long until=0;
         JSONArray delivered=state.optJSONArray("delivered");if(delivered==null){delivered=new JSONArray();set(state,"delivered",delivered);}
         JSONObject breaks=state.optJSONObject("breaks");if(breaks==null){breaks=new JSONObject();set(state,"breaks",breaks);}
         JSONArray steps=b.optJSONArray("steps");if(steps==null)steps=new JSONArray();
         for(int i=0;i<steps.length();i++) {
             JSONObject s=steps.optJSONObject(i);if(s==null)continue;String id=s.optString("id"),mode=s.optString("mode"),kind=s.optString("kind");
             boolean sessionMode=mode.equals("sessions");long measured=sessionMode?sessions:used;
-            long threshold=sessionMode?s.optLong("sessions",5):s.optLong("minutes")*60000,at=0;
+            long threshold=sessionMode?s.optLong("sessions",5):Math.round(s.optDouble("seconds",s.optDouble("minutes")*60)*1000),at=0;
             if(mode.equals("clock"))at=clock(day,s.optInt("clock"),renewal,zone);
             if(mode.equals("relative")) {if(threshold<=0)threshold=Math.max(0,limit+threshold);else at=state.has("expired")?state.optLong("expired")+threshold:Long.MAX_VALUE;}
             boolean due=sessionMode?sessions>threshold:at!=0?now>=at:used>=threshold;
             if(kind.equals("break")) {
-                JSONObject item=breaks.optJSONObject(id);String spec=s.toString();if(item==null||!item.optString("spec").isEmpty()&&!item.optString("spec").equals(spec)){item=new JSONObject();set(item,"next",threshold);set(breaks,id,item);}set(item,"spec",spec);
+                JSONObject item=breaks.optJSONObject(id);String spec=s.toString();
+                if(item==null){item=new JSONObject();set(item,"next",threshold);set(breaks,id,item);}
+                else if(!item.optString("spec").isEmpty()&&!item.optString("spec").equals(spec)){
+                    JSONObject old=object(item.optString("spec"));long interval=old.optString("mode").equals("sessions")?old.optLong("sessions",5):Math.round(old.optDouble("seconds",old.optDouble("minutes")*60)*1000);
+                    long baseline=mode.equals(old.optString("mode"))?Math.max(0,item.optLong("next",interval)-interval):measured;
+                    set(item,"next",baseline+threshold);
+                }
+                set(item,"spec",spec);
                 long end=item.optLong("until");
                 if(end>0&&now>=end){item.remove("until");set(item,"next",measured+threshold);end=0;}
                 if(mode.equals("clock")) {

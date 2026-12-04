@@ -259,3 +259,26 @@ test('audible media optionally prevents idle and stopping starts the timeout, in
   worker.model.value.snapshot.media_prevents_idle=false;state='idle';const before=queries;now++;await worker.sample({},'example.com','');
   assert.equal(worker.model.value.checkpoint.active,false);assert.equal(queries,before);
 });
+
+test('offline budget renewal does not move on the spring transition or backtrack in the repeated autumn hour',()=>{
+  const {spawnSync}=require('node:child_process');
+  const run=spawnSync(process.execPath,['-e',`
+    const assert=require('node:assert/strict');
+    const {BrowserJournal,localDay,localClock}=require('./gametime/browser_extension/continuity.js');
+    const at=value=>Date.parse(value)/1000;
+    assert.equal(localDay(at('2026-03-29T03:15:00+02:00'),150),'2026-03-28');
+    assert.equal(localDay(at('2026-03-29T03:30:00+02:00'),150),'2026-03-29');
+    assert.equal(localDay(at('2026-10-25T02:15:00+01:00'),150),'2026-10-25');
+    // A clock action before the renewal runs on the next civil date, not
+    // one elapsed day from a DST-normalized clock on the preceding date.
+    assert.equal(localClock('2026-03-29',150,240),at('2026-03-30T02:30:00+02:00'));
+    const start=at('2026-03-30T02:29:30+02:00'),end=start+40;
+    const budget={id:'a',name:'Web',members:[{kind:'site',value:'example.com'}],seconds:1000,usage:true,
+      used:80,renewal:150,day:'2026-03-29',days:[0,1,2,3,4,5,6],steps:[],runtime:{}};
+    const m=new BrowserJournal({snapshot:{at:start,tracking:true,path:'brave.exe',focus:{token:'untouched'},budgets:[budget]}},()=>'id');
+    m.advance({start,end,active:true,host:'example.com'});
+    assert.equal(m.value.snapshot.budgets[0].day,'2026-03-30');
+    assert.equal(m.value.snapshot.budgets[0].used,10);
+  `],{env:{...process.env,TZ:'Europe/Budapest'},encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});

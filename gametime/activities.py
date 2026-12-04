@@ -22,11 +22,20 @@ def has_budget(settings,member):
                 or matching_rules(settings,member))
 
 
+def countdown_rule(member,rules):
+    """Keep appearance tied to the most specific budget, not its next deadline."""
+    atom=tuple(member['value'] if member['kind']==kind else '' for kind in ('game','app','site'))
+    def priority(rule):
+        direct=[m for m in rule['members'] if m['kind']!='category' and applies([m],atom)]
+        specificity=max((len(site_identity(m['value'])) for m in direct if m['kind']=='site'),default=0)
+        return (not direct,-specificity,len(rule['members']),rule['id'])
+    return min(rules,key=priority,default=None)
+
+
 def activity_settings(settings,member,rule=None):
     # Old budget styles remain the fallback until this activity is customized.
     if rule is None:
-        rules=matching_rules(settings,member)
-        rule=min(rules,key=lambda r:r['seconds']) if rules else None
+        rule=countdown_rule(member,matching_rules(settings,member))
     effective=counter_settings(settings,rule) if rule else settings
     profiles=settings.game_overlays if member['kind']=='game' else settings.activity_overlays
     key=member['value'] if member['kind']=='game' else activity_key(member)

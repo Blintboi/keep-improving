@@ -22,6 +22,9 @@ class QtInterfaceTests(unittest.TestCase):
         timer_render=patch('gametime.rtss_timer.countdown',wraps=rtss_timer.countdown)
         self.rtss_renderer=timer_render.start(); self.addCleanup(timer_render.stop)
         from gametime.qt_ui import App
+        # A private desktop has no Explorer notification state. The ordinary UI
+        # fixture represents an available desktop; fullscreen tests set their own state.
+        self.enterContext(patch('gametime.win32.desktop_overlay_available', return_value=True))
         from gametime.discovery import Discovery
         from gametime.store import Store
         from gametime.model import Game,Settings
@@ -72,7 +75,8 @@ class QtInterfaceTests(unittest.TestCase):
         code='d'*32
         self.app.settings=replace(self.app.settings,statistics_sync_enabled=True,statistics_sync_group=code)
         self.app.pages.setCurrentIndex(1)
-        with patch('gametime.qt_ui.time.monotonic',return_value=100000),patch.object(self.app.statistics_sync,'request',return_value=True) as request:
+        clock=time.monotonic()+1
+        with patch('gametime.qt_ui.time.monotonic',return_value=clock),patch.object(self.app.statistics_sync,'request',return_value=True) as request:
             self.app.request_statistics_sync()
             self.app._sync_busy=False
             self.app.request_statistics_sync()
@@ -85,7 +89,7 @@ class QtInterfaceTests(unittest.TestCase):
             self.app.settings=replace(self.app.settings,statistics_sync_group='f'*32)
             self.app.request_statistics_sync()
             self.assertEqual(request.call_count,1)
-        with patch('gametime.qt_ui.time.monotonic',return_value=100601),patch.object(self.app.statistics_sync,'request',return_value=True) as request:
+        with patch('gametime.qt_ui.time.monotonic',return_value=clock+601),patch.object(self.app.statistics_sync,'request',return_value=True) as request:
             self.app.update_statistics_sync_controls()
             self.assertTrue(self.app.statistics.sync_now.isEnabled())
             self.app.request_statistics_sync(); request.assert_called_once()
@@ -119,7 +123,7 @@ class QtInterfaceTests(unittest.TestCase):
         start=datetime.now().astimezone()
         self.app.update_focus_policy()
         # Activity tracking has its own event test; isolate game start/stop here.
-        with patch.object(self.app,'schedule_statistics_event') as schedule,patch.object(self.app,'focus_tick'):
+        with patch.object(self.app,'schedule_statistics_event') as schedule,patch.object(self.app,'focus_tick',side_effect=lambda sample:sample):
             with patch('gametime.controller.win32.sample',return_value=Sample(start,100,str(self.exe),'fixture:1')):
                 self.app.tick()
             with patch('gametime.controller.win32.sample',return_value=Sample(start+timedelta(seconds=1),101)):

@@ -19,12 +19,44 @@ class ChoiceTests(unittest.TestCase):
     def choose(self,visit,choice=None,day='2026-11-11',budget='web',step_id='why'):
         return self.ledger.choose(budget,step_id,day,visit,self.value,choice or self.casual,1000)
 
+    def test_matching_labels_use_separate_receipts_and_roll_back_a_partial_write(self):
+        import sqlite3
+        from dataclasses import replace
+        from gametime.session_choices import OpeningQuestion
+        first=OpeningQuestion('a','why','2026-11-11','visit',self.value,'site:example.com')
+        second=replace(first,budget='b',value=defaults())
+        ambiguous=deepcopy(self.value)
+        ambiguous['options'][1]['label']=ambiguous['options'][0]['label']
+        a=replace(first,value=ambiguous);b=replace(second,value=ambiguous)
+        self.assertEqual(a.matching([a,b]),[a])
+        group=first.matching([first,second])
+        self.store.db.execute("CREATE TRIGGER fail_second BEFORE INSERT ON session_choices WHEN NEW.budget='b' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.ledger.choose_group(group,self.casual,1000)
+        self.assertIsNone(self.ledger.recorded(first));self.assertIsNone(self.ledger.recorded(second))
+        self.store.db.execute('DROP TRIGGER fail_second')
+        self.assertTrue(self.ledger.choose_group(group,self.casual,1000))
+        self.assertEqual(self.ledger.recorded(second),second.value['options'][1]['id'])
+
     def test_two_allowed_third_disabled_unlimited_independent(self):
         self.assertTrue(self.choose('1'));self.assertTrue(self.choose('2'));self.assertFalse(self.choose('3'))
         for n in range(10):self.assertTrue(self.choose('work'+str(n),self.work))
         options=self.ledger.options('web','why','2026-11-11',self.value)
         self.assertEqual([o['remaining'] for o in options],[None,0])
         self.assertEqual([o['used'] for o in options],[10,2])
+
+    def test_break_blocks_only_metered_answers_even_on_retry_and_grouped_click(self):
+        from dataclasses import replace
+        from gametime.session_choices import OpeningQuestion
+        self.value['options'][0]['count_time']=False
+        validate(self.value)
+        ordinary=OpeningQuestion('other','why','2026-11-11','visit',defaults(),'site:example.com')
+        paused=replace(ordinary,budget='paused',value=self.value,locked_until=1060)
+        group=[ordinary,paused]
+        self.assertEqual([o.get('locked_until') for o in self.ledger.group_options(group)],[None,1060])
+        self.assertFalse(self.ledger.choose_group(group,ordinary.value['options'][1]['id'],1000))
+        self.assertIsNone(self.ledger.recorded(ordinary))
+        self.assertTrue(self.ledger.choose_group(group,ordinary.value['options'][0]['id'],1000))
+        self.assertEqual(self.ledger.recorded(paused),self.work)
 
     def test_duplicate_click_retries_are_idempotent_and_restart_retains_counts(self):
         self.assertTrue(self.choose('one'));self.assertTrue(self.choose('one'))

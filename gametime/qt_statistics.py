@@ -286,6 +286,7 @@ class StatisticsPage(QWidget):
         self.computers_button=button(t('Computers & sync'),self.toggle_computers,'quiet')
         self.computers_button.setCheckable(True); header.addWidget(self.computers_button)
         header.addWidget(button(t('What is measured?'),self.explain,'quiet')); layout.addLayout(header)
+
         self.computer_panel=panel(); computer_box=QVBoxLayout(self.computer_panel); computer_box.setContentsMargins(18,14,18,14)
         self.sync_label=label(app.statistics_sync_status(),'muted'); self.sync_label.setWordWrap(True); computer_box.addWidget(self.sync_label)
         actions=QHBoxLayout(); actions.addWidget(button(t('Link computers'),app.statistics_sync_dialog))
@@ -342,6 +343,8 @@ class StatisticsPage(QWidget):
         chart_box=panel(); chart_layout=QVBoxLayout(chart_box); chart_layout.setContentsMargins(18,15,18,14); chart_layout.setSpacing(8)
         self.chart_title=label(t('Time by day'),'section'); chart_layout.addWidget(self.chart_title)
         self.chart_summary=label('','muted'); self.chart_summary.setWordWrap(True); chart_layout.addWidget(self.chart_summary)
+        self.device_time_summary=label('','muted');self.device_time_summary.setWordWrap(True)
+        chart_layout.addWidget(self.device_time_summary);self.device_time_summary.hide()
         self.chart=DailyChart(t); self.chart.axis_format=self.friendly_time
         self.chart.empty_text='No time recorded for this selection.'
         self.chart.setMinimumHeight(210); self.chart.day_clicked.connect(self.choose_day); chart_layout.addWidget(self.chart)
@@ -534,6 +537,7 @@ class StatisticsPage(QWidget):
         else: self.period.setCurrentIndex(index)
 
     def refresh(self,live=False):
+
         self.last_refresh=time.monotonic()
         if live and self.period.currentData()!='custom' and self._relative_day!=current_day(self.app.settings):
             self._relative_day=current_day(self.app.settings); self._range=self.period_dates(self.period.currentData())
@@ -678,6 +682,13 @@ class StatisticsPage(QWidget):
                             day_sessions=day_sessions,activity_sessions=activity_sessions,metric=self.chart_metric,time_days=self.report.days,time_computers=time_computers)
         self.computer_legend.setAccessibleName(self.app.t('Computer colors'))
         self.computer_legend.set_computers(identities,self.computer_names,self.colors)
+        device_times=Counter()
+        for per_day in time_computers.values():
+            for identity,entries in per_day.items(): device_times[identity]+=sum(entries.values())
+        totals_text=' · '.join(self.computer_names.get(identity,identity)+': '+self.friendly_time(device_times[identity])
+                               for identity in identities if device_times[identity]>0)
+        self.device_time_summary.setText(totals_text)
+        self.device_time_summary.setVisible(bool(totals_text) and not session_mode)
         self.chart_hint.setText(self.app.t('The side color identifies the computer. Spaces separate computers; activity colors match the list below.' if multi else
                                           'Each color is one activity. Click a day to see its details.')+' '+self.chart_measure_hint())
 

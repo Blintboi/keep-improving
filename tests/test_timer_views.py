@@ -159,7 +159,7 @@ class TimerInterfaceTests(unittest.TestCase):
         self.assertIn('<LI=',markup); self.assertTrue(markup.isascii())
         atlas=next(atlas for key,atlas in rtss_timer._cache.items() if key[-2:] == ('Szünetig','Napi keretből: '))
         self.assertGreater(atlas.height,atlas.small)
-        self.assertEqual(markup.count('<I='),18)
+        self.assertEqual(markup.count('<I='),19)  # Includes the transparent fixed bounds.
         self.assertEqual(len(present.call_args.args[3]),6)
 
     def test_rtss_digits_tick_without_rebuilding_unicode_atlas(self):

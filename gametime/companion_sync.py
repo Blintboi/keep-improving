@@ -12,7 +12,7 @@ import time
 
 FORMAT='KeepImproving.companion.v1'
 PRIVATE={'statistics_sync_group','games_root','steam_roots','epic_manifest_dirs','ubisoft_roots',
-         'notification_sound_path','overlay_rtss_paths','overlay_screen','scope_device'}
+         'notification_sound_path','overlay_rtss_paths','overlay_screen','scope_device','budget_switches'}
 
 def initialize(store):
     store.db.execute('CREATE TABLE IF NOT EXISTS companion_alerts (id TEXT PRIMARY KEY,at INTEGER NOT NULL,value TEXT NOT NULL)')

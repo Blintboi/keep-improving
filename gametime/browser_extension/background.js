@@ -2,9 +2,12 @@ importScripts('sites.js','media.js','policy.js', 'dashboard_update.js', 'local_u
 const continuity = new BrowserContinuityWorker();
 const websiteChoices = new WebsiteChoices();
 let timer, busy = false, rerun = false, signature = '', leaseUntil = 0, mediaPlaying=false;
+let activityEpoch = 0;
+function activityChanged() { activityEpoch++; sync(); }
 let policy = {active: false, tracking: true, allow: [], block: [], mode: 'blocklist'};
+let reportsChoiceCover=false,reportsChoiceTime=false;
 let blockedTabs = {};
-let returnPages = {}, savedReturns = '';
+let returnPages = {}, savedReturns = '', savedBlocked;
 function validRecord(record) {
   return record && typeof record.host==='string' && record.host && /^[a-f0-9]{32}$/.test(record.token || '') && typeof record.url === 'string' &&
     record.url.length <= 32768 && publicHost({url:record.url}) === record.host;
@@ -17,6 +20,7 @@ function blockKey(url) {
   } catch { return null; }
 }
 const restored = Promise.all([chrome.storage.session.get('blockedTabs'),chrome.storage.local.get('returnPages')]).then(([session,local]) => {
+  savedBlocked=JSON.stringify(session.blockedTabs);
   blockedTabs=Object.fromEntries(Object.entries(session.blockedTabs || {}).filter(([,record])=>validRecord(record)));
   returnPages=Object.fromEntries(Object.entries(local.returnPages || {}).filter(([token,record])=>validRecord(record) && token===record.token));
   savedReturns=JSON.stringify(returnPages);
@@ -24,7 +28,11 @@ const restored = Promise.all([chrome.storage.session.get('blockedTabs'),chrome.s
 let saving=Promise.resolve();
 function saveBlocked() { saving=saving.catch(()=>{}).then(persistBlocked); return saving; }
 async function persistBlocked() {
-  await chrome.storage.session.set({blockedTabs});
+  const sessionState=JSON.stringify(blockedTabs);
+  if(sessionState!==savedBlocked){
+    await chrome.storage.session.set({blockedTabs});
+    savedBlocked=sessionState;
+  }
   for (const record of Object.values(blockedTabs)) {
     if (!validRecord(record)) continue;
     const old=returnPages[record.token];
@@ -55,12 +63,21 @@ async function recoverTabs() {
   }
   await saveBlocked(); return tabs;
 }
+async function changeTab(id, url) {
+  // A tab can close or move after tabs.get succeeds. This is local to that
+  // tab, not evidence that the desktop connection or other rules failed.
+  try {
+    if(url===undefined) await chrome.tabs.remove(id);
+    else await chrome.tabs.update(id,{url});
+    return true;
+  } catch { return false; }
+}
 async function restoreReleasedTabs() {
   for (const tab of await recoverTabs()) {
     const record=blockedTabs[tab.id];
     if (blockKey(tab.url)===null || !validRecord(record) || tab.incognito || siteDecision(record.host,policy,record.token).kind) continue;
     const current=await chrome.tabs.get(tab.id).catch(()=>null);
-    if (current && !current.incognito && current.url===tab.url) await chrome.tabs.update(tab.id,{url:record.url});
+    if (current && !current.incognito && current.url===tab.url) await changeTab(tab.id,record.url);
   }
 }
 function grantTabs() { return Object.entries(blockedTabs).map(([id, r]) => ({tabId: Number(id), host: r.host, token: r.token})); }
@@ -127,12 +144,13 @@ async function applyPolicyTabs(tab) {
       if ((!blockKey(candidate.url) || candidate.url.startsWith('http://127.0.0.1:')) && validRecord(record)) {
         const current=await chrome.tabs.get(candidate.id).catch(()=>null);
         if (current && current.url===candidate.url && !current.incognito)
-          await chrome.tabs.update(current.id,{url:chrome.runtime.getURL('blocked.html')+'?key='+record.token});
+          await changeTab(current.id,chrome.runtime.getURL('blocked.html')+'?key='+record.token);
       }
       continue;
     }
     const current = await chrome.tabs.get(candidate.id).catch(() => null);
     if (!current || current.url !== candidate.url || current.incognito) continue;
+    if (!blockedPage && !fromRedirect) record.url=current.url;
     let target='';
     if (decision.kind === 'redirect') {
       target=redirectTarget({host:record.host,token:record.token,url:decision.redirect_url},policy);
@@ -140,12 +158,11 @@ async function applyPolicyTabs(tab) {
       else delete record.redirect_url;
     } else delete record.redirect_url;
     blockedTabs[current.id] = record; await saveBlocked();
-    if (decision.kind === 'close') await chrome.tabs.remove(current.id);
+    if (decision.kind === 'close') await changeTab(current.id);
     else if (target) {
       await setPolicy(policy);
-      await chrome.tabs.update(current.id, {url: target});
-      if (current.id === tab?.id) rerun = true;
-    } else if (!blockedPage) await chrome.tabs.update(current.id, {url: chrome.runtime.getURL('blocked.html') + '?key=' + record.token});
+      if (await changeTab(current.id,target) && current.id === tab?.id) rerun = true;
+    } else if (!blockedPage) await changeTab(current.id,chrome.runtime.getURL('blocked.html')+'?key='+record.token);
   }
   await restoreReleasedTabs();
 }
@@ -167,14 +184,17 @@ async function sync() {
       await websiteChoices.sync(null,'',policy,pairing,browser);
       return;
     }
+    const observationEpoch=activityEpoch;
     const tab = await activeTab();
+    const observedAt=Date.now()/1000;
     const host = trackedHost(tab);
     const landing=tab && blockedTabs[tab.id];
     const redirectBudget=isRedirectLanding(landing,tab?.url) ? siteDecision(landing.host,policy,landing.token).redirect_key : '';
     // A full journal must still be able to reconnect and drain its durable
     // records. sample rolls back unsaved mutations before this recovery path.
-    const choosing=websiteChoices.showing.get(tab?.id)===host;
-    try {await continuity.sample(tab,choosing?'':host,redirectBudget || '');}
+    const choosing=!!host && websiteChoices.showing.get(tab?.id)===host;
+    const visit=host && websiteChoices.visit?.key===browser+':'+host ? websiteChoices.visit : null;
+    try {await continuity.sample(choosing?null:tab,choosing?'':host,choosing?'':redirectBudget || '',!choosing && visit?.unmetered || []);}
     catch {continuity.error='Browser storage is full. Reconnect the desktop application.';}
     const audibleTabs=policy.tracking && policy.background_media_sites?.length ? await chrome.tabs.query({audible:true}) : [];
     const media=BackgroundMediaTabs.select(audibleTabs.filter(tab=>websiteChoices.showing.get(tab.id)!==publicHost(tab)),policy.background_media_sites)
@@ -184,16 +204,24 @@ async function sync() {
         return {domain:item.domain,redirect_budget:redirect || ''};
       });
     mediaPlaying=media.length>0;
+    // Persistence and journal work may outlive the active tab/window. A queued
+    // event schedules a fresh pass; never publish its superseded observation.
+    if (observationEpoch!==activityEpoch) { rerun=true; return; }
     const response = await fetch(`http://127.0.0.1:${pairing.port}/activity`, {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(3000),
       headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pairing.token},
-      body: JSON.stringify({browser, media, restriction_version: 1, choice_version:1, local_version:1, domain: policy.tracking ? host : '', focused: !!tab, private: !!tab?.incognito,
+      body: JSON.stringify({browser, media, observed_at:observedAt, restriction_version: 1, choice_version:1, local_version:1, domain: policy.tracking ? host : '', focused: !!tab, private: !!tab?.incognito,
+        ...(reportsChoiceCover && choosing ? {choice_covered:true} : {}),
+        ...(reportsChoiceTime && policy.tracking && visit && !tab?.incognito ? {choice_visit:visit.token} : {}),
         idle: braveNewTab(tab, browser), redirect_budget: policy.tracking ? redirectBudget || '' : ''})
     });
     if ([401,403].includes(response.status)) {continuity.model.value.snapshot=null;await continuity.save();}
     if (!response.ok) throw new Error('Connection unavailable');
     const next=await response.json();
-    if(next.continuity_version===1) await continuity.exchange(pairing);
+    if(choosing && !reportsChoiceCover && next.choice_cover_version===1)rerun=true;
+    reportsChoiceCover=next.choice_cover_version===1;
+    reportsChoiceTime=next.choice_time_version===1;
+    if(next.continuity_version===1) await continuity.exchange(pairing,reportsChoiceTime);
     const selected=next.continuity_version===1 && continuity.model.value.snapshot ?
       (continuity.connected ? continuity.policy || next : offlinePolicy(continuity.model.value.snapshot)) : next;
     await setPolicy(selected);
@@ -201,6 +229,7 @@ async function sync() {
     if (redirectBudget && !isRedirectLanding(landing,tab?.url)) rerun = true;
     await applyPolicyTabs(tab);
     await websiteChoices.sync(tab,host,selected,pairing,browser);
+    if(choosing!==(!!host && websiteChoices.showing.get(tab?.id)===host))rerun=true;
     await chrome.storage.session.set({connected: next.continuity_version===1 ? continuity.connected : true, lastContact: Date.now()});
     await saving;
     await checkLocalExtensionUpdate(next.extension_version);
@@ -222,16 +251,20 @@ async function sync() {
     if (rerun) { rerun = false; clearTimeout(timer); timer = setTimeout(sync, 0); }
   }
 }
-chrome.tabs.onActivated.addListener(sync);
-chrome.tabs.onUpdated.addListener((id, change, tab) => { if (tab.active && (change.url || change.status === 'complete') || policy.background_media_sites?.length && ('audible' in change || 'mutedInfo' in change)) sync(); });
+chrome.tabs.onActivated.addListener(activityChanged);
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (tab.active && (change.url || change.status === 'complete')) activityChanged();
+  else if (policy.background_media_sites?.length && ('audible' in change || 'mutedInfo' in change)) sync();
+});
 chrome.tabs.onRemoved.addListener(async (id,info) => {
+  activityEpoch++;
   await restored;
-  await websiteChoices.load();await websiteChoices.hide(id);
+  await websiteChoices.forget(id);
   const record=blockedTabs[id]; delete blockedTabs[id];
   if (record && !info?.isWindowClosing && !Object.values(blockedTabs).some(other=>other.token===record.token)) delete returnPages[record.token];
   await saveBlocked(); sync();
 });
-chrome.windows.onFocusChanged.addListener(sync);
+chrome.windows.onFocusChanged.addListener(activityChanged);
 chrome.idle?.onStateChanged.addListener(sync);
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.pairing || changes.browser)) sync(); });
 chrome.alarms.onAlarm.addListener(sync);
@@ -302,7 +335,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   (async()=>{
     const {pairing}=await chrome.storage.local.get('pairing');
     const result=await websiteChoices.choose(message,sender,pairing);
-    if(result.ok) sync();
+    if(result.ok) activityChanged();
     return result;
   })().then(sendResponse,()=>sendResponse({ok:false}));
   return true;

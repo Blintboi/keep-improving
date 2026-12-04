@@ -27,6 +27,8 @@ A számláló csendes, folyamatos értesítés. Bekapcsolt védelemnél követi 
 
 A telefon a saját böngészőjét alkalmazásként méri. Weboldal-előzmények a kapcsolt PC-kről érkezhetnek; a telefon böngészőlapjait nem méri és tiltja külön. A Windows megnyitási célválasztója, válaszonkénti kerete és **Szünet most** művelete Androidon még nem érhető el.
 
+A **Beállítások → Brave webhelyidő** opcionálisan méri a keretekben szereplő webhelyeket a látható, épp nem szerkesztett címsor alapján. A napi webhelyidő továbbítása külön kapcsoló. Android 9-től a rendszer visszamenőleg is átadja a kijelző és zárolás eseményeit; Android 8-on a lezárás körüli mérés kevésbé pontos lehet.
+
 ## Munkamenetek és szinkron
 
 Egy munkamenet folyamatos, mért előtérbeli használat, a kezdőnapjára számítva. Egy app belső képernyői közötti váltás nem hoz létre új munkamenetet. A régebbi előzmények csak a ténylegesen mérhető adatot tartalmazzák.

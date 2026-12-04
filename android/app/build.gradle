@@ -3,13 +3,14 @@ plugins { id 'com.android.application' }
 android {
     namespace 'hu.keepimproving.android'
     compileSdk 36
+    buildFeatures { buildConfig = true }
     bundle { language { enableSplit = false } }
     defaultConfig {
         applicationId 'hu.keepimproving.android'
         minSdk 26
         targetSdk 36
-        versionCode 14
-        versionName '0.6.0'
+        versionCode 32
+        versionName '0.7.17'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
     }
     signingConfigs {

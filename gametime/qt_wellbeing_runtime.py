@@ -8,7 +8,7 @@ from .overlay import choose_screen,foreground_screen_name
 from .overlay_consent import display_reason as overlay_reason
 from .quota import current_day,budget_day
 from .wellbeing import applies,counter_settings
-from .activities import activity_settings,foreground_target
+from .activities import activity_settings,countdown_rule,foreground_target
 from .restriction_policy import legacy_active
 
 log=logging.getLogger(__name__)
@@ -68,7 +68,8 @@ class WellbeingActions:
             current_atom=self.wellbeing.atom(current,website)
             if not current_atom: self.hide_countdown(); self.overlay_timer.stop(); return
             member=foreground_target(self.settings,current_atom)
-            states=[state for state in self.wellbeing_states(current) if activity_settings(self.settings,member,state.rule).overlay_enabled]
+            states=[state for state in self.wellbeing_states(current) if state.rule['id'] not in self.wellbeing.current[0].exempt_budgets
+                    and activity_settings(self.settings,member,state.rule).overlay_enabled]
             if not states:
                 self.overlay_timer.stop(); self.hide_countdown(); return
             if overlay_reason(self.catalog,current.path,self.catalog.resolve(current.path)):
@@ -93,7 +94,8 @@ class WellbeingActions:
             if not self.overlay: return
             if self._rtss_publishing or self.rtss.identity: self.rtss.hide(); self._rtss_publishing=False
             if not self.rtss.desktop_ready: self.overlay.hide(); return
-            settings=activity_settings(self.settings,member,state.rule)
+            appearance=countdown_rule(member,(value.rule for value in states))
+            settings=activity_settings(self.settings,member,appearance)
             self.overlay.present(remaining,state.used,settings,choose_screen(settings.overlay_screen,foreground_screen_name()),
                                  warning=state.warning,timer=timer_view)
             self._overlay_backend='desktop'; self._overlay_identity=current.identity; self._overlay_updated=time.monotonic()

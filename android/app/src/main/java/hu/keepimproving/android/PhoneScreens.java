@@ -29,7 +29,7 @@ final class PhoneScreens {
         if(!protection)note(a,box,"App covering is off. You can enable it separately in Accessibility settings.","Az eltakarás kikapcsolva. Külön engedélyezheted a Kisegítő lehetőségeknél.");
         if(!notifications)note(a,box,"Notifications are off.","Az értesítések ki vannak kapcsolva.");
         if(!exact)note(a,box,"Allow alarms and reminders for timely background alerts.","A pontos háttérjelzésekhez engedélyezd az ébresztőket és emlékeztetőket.");
-        box.addView(a.button(a.t("Review permissions","Engedélyek beállítása"),()->a.showPage(5)));
+        box.addView(a.button(a.t("Review permissions","Engedélyek beállítása"),()->a.openSettingsAt("permissions")));
     }
     static void focus(MainActivity a){
         RemoteFocus.show(a);
@@ -43,11 +43,40 @@ final class PhoneScreens {
     static void command(MainActivity a,String command){String token=a.state.focus().optString("token");a.edit(()->PhoneRuntime.command(a,command,token));}
     static void budgets(MainActivity a){UnifiedRules.show(a,"budget");}
     static void budgetCard(MainActivity a,PhoneRuntime.BudgetView item,UnifiedRules.Labels labels){
-            JSONObject b=item.rule();LinearLayout box=a.card();box.setTag("rule:phone:"+b.optString("id"));a.heading(box,b.optString("name"));labels.badge(a,box,b,labels.local);String label=!b.optBoolean("enabled")?a.t("Disabled","Kikapcsolva"):!PhoneRules.active(b,java.time.LocalDate.now().toString())?a.t("Rest day","Ma nem aktív"):item.result().pause()?a.t("Break until ","Szünet eddig: ")+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date(item.result().until())):item.result().blocked()?a.t("Time reached","Keret elérve"):a.t("Available","Felhasználható");box.addView(a.text(label,14,MainActivity.ACCENT));
-            long limit=b.optLong("minutes")*60000;box.addView(a.text(b.optBoolean("limit")?a.duration(Math.max(0,limit-item.used())/1000):a.duration(item.used()/1000),30,MainActivity.TEXT));box.addView(a.text(a.t("Used: ","Felhasználva: ")+a.duration(item.used()/1000)+(b.optBoolean("limit")?" / "+a.duration(limit/1000):a.t(" · no daily time limit"," · napi időkorlát nélkül")),14,MainActivity.MUTED));
-            if(PhoneRules.sessionSteps(b))box.addView(a.text(a.t("Sessions today: ","Mai munkamenetek: ")+item.sessions(),18,MainActivity.TEXT));
-            if(b.optBoolean("limit")&&limit>0){ProgressBar bar=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);bar.setProgress((int)Math.min(100,item.used()*100/limit));box.addView(bar);}
-            switchRule(a,box,"budget",b);box.addView(a.button(a.t("Edit budget","Keret szerkesztése"),()->PhoneEditor.budget(a,b)));delete(a,box,"budget",b);
+        JSONObject b=item.rule();String id=b.optString("id");
+        LinearLayout box=a.card();box.setTag("rule:phone:"+id);
+        a.heading(box,b.optString("name"));labels.badge(a,box,b,labels.local);
+        var scope=PhoneHome.scope(b);
+        boolean applies, canMeasure;int renewal;
+        try(PhoneStore store=new PhoneStore(a)) {
+            applies=PhoneShared.applies(store,b.optJSONObject("devices"));
+            canMeasure=PhoneRules.hasAppBudgetTarget(b)||BraveSiteTracker.hasSites(b)&&BraveSiteTracker.active(a,store);
+            renewal=b.optInt("renewal",(int)store.number("day_start",0));
+        }
+        String status=!applies?a.t("Does not apply to this phone","Nem vonatkozik erre a telefonra")
+                :!canMeasure&&BraveSiteTracker.hasSites(b)?a.t("Brave measurement is off","A Brave-mérés ki van kapcsolva")
+                :!canMeasure?a.t("Measured on the computer","A számítógépen méri az app")
+                :PhoneHome.budgetStatus(a,b,item,System.currentTimeMillis(),renewal);
+        box.addView(a.text(status,15,MainActivity.ACCENT));
+        boolean zero=b.optBoolean("limit",true)&&PhoneRules.limit(b)==0;
+        if(applies&&canMeasure&&!zero) {
+            if(PhoneHome.hasTimedLimit(b)){
+                String time=a.budgetTime(PhoneHome.remaining(item));
+                TextView clock=a.text(time,30,MainActivity.TEXT);clock.setTag("budget-clock:"+id);
+                clock.setContentDescription(a.t("Time left: ","Hátralévő idő: ")+time);
+                box.addView(clock);
+                ProgressBar bar=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
+                bar.setProgress((int)Math.min(100,item.used()*100/PhoneRules.limit(b)));box.addView(bar);
+            }
+            box.addView(a.text(a.t("Used: ","Felhasználva: ")+a.budgetTime(item.used())+
+                    (PhoneHome.hasTimedLimit(b)?" / "+a.budgetTime(PhoneRules.limit(b)):""),14,MainActivity.MUTED));
+            if(PhoneRules.sessionSteps(b))box.addView(a.text(a.t("Sessions today: ","Mai munkamenetek: ")+item.sessions(),15,MainActivity.MUTED));
+        }
+        if("shared".equals(scope.optString("accounting")))note(a,box,"Shared usage across linked devices","Közös használati idő a kapcsolt eszközökön");
+        if(applies&&!canMeasure&&BraveSiteTracker.hasSites(b)&&!BraveSiteService.enabled(a))
+            box.addView(a.button(a.t("Set up Brave measurement","Brave-mérés beállítása"),()->a.openSettingsAt("brave-measurement")));
+        switchRule(a,box,"budget",b);box.addView(a.button(a.t("Edit budget","Keret szerkesztése"),()->PhoneEditor.budget(a,b)));
+        delete(a,box,"budget",b);
     }
     static void switchRule(MainActivity a,LinearLayout box,String kind,JSONObject value){Switch on=new Switch(a);on.setText(a.t("Enabled","Bekapcsolva"));on.setTextColor(MainActivity.TEXT);on.setMinHeight(a.dp(48));on.setChecked(value.optBoolean("enabled"));on.setOnCheckedChangeListener((button,enabled)->{JSONObject saved=PhoneRules.copy(value);PhoneRules.set(saved,"enabled",enabled);a.edit(()->{try(PhoneStore store=new PhoneStore(a)){store.saveRule(kind,saved);}});});box.addView(on);}
     static void delete(MainActivity a,LinearLayout box,String kind,JSONObject value){box.addView(a.button(a.t("Delete","Törlés"),()->new AlertDialog.Builder(a).setTitle(a.t("Delete this rule?","Törlöd ezt a szabályt?")).setMessage(value.optString(kind.equals("budget")?"name":"title")).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Delete","Törlés"),(d,w)->a.edit(()->{try(PhoneStore store=new PhoneStore(a)){store.deleteRule(kind,value.optString("id"));}a.getSharedPreferences("drafts",0).edit().remove(kind+":"+value.optString("id")).apply();})).show()));}
@@ -70,15 +99,40 @@ final class PhoneScreens {
     static JSONArray membership(JSONArray old,String id,boolean add){LinkedHashSet<String> values=new LinkedHashSet<>();if(old!=null)for(int i=0;i<old.length();i++)values.add(old.optString(i));if(add)values.add(id);else values.remove(id);return new JSONArray(values);}
     static void open(MainActivity a,Intent intent){try{a.startActivity(intent);}catch(ActivityNotFoundException e){Toast.makeText(a,a.t("Open this permission in Android Settings.","Nyisd meg ezt az engedélyt az Android beállításaiban."),Toast.LENGTH_LONG).show();}}
     static void permissions(MainActivity a){
-        LinearLayout box=a.card();a.heading(box,a.t("Permissions and protection","Engedélyek és védelem"));
+        LinearLayout box=a.card();box.setTag("permissions");a.heading(box,a.t("Permissions and protection","Engedélyek és védelem"));
         box.addView(a.button((PhoneUsage.allowed(a)?"✓ ":"○ ")+a.t("Usage access","Használati hozzáférés"),()->open(a,new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:"+a.getPackageName())))));
         box.addView(a.button((PhoneNotifications.allowed(a)?"✓ ":"○ ")+a.t("Notifications","Értesítések"),()->{if(Build.VERSION.SDK_INT>=33&&!PhoneNotifications.allowed(a))a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},201);else open(a,new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName()));}));
         if(Build.VERSION.SDK_INT>=31)box.addView(a.button((PhoneAlarms.exact(a)?"✓ ":"○ ")+a.t("Alarms and reminders","Ébresztők és emlékeztetők"),()->open(a,new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+a.getPackageName())))));
         box.addView(a.button((ShieldService.connected()?"✓ ":"○ ")+a.t("App covering","Alkalmazások eltakarása"),()->new AlertDialog.Builder(a).setTitle(R.string.protection_label).setMessage(R.string.protection_description).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Open settings","Beállítások megnyitása"),(d,w)->open(a,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show()));
     }
+    private static String readLinkedCode(MainActivity a) {
+        try{return Vault.read(a);}catch(Exception unavailable){return "";}
+    }
+
+    static void brave(MainActivity a){
+        LinearLayout brave=a.card();brave.setTag("brave-measurement");a.heading(brave,a.getString(R.string.brave_site_label));
+        note(a,brave,"Measures only domains explicitly listed in linked website budgets. Enable the separate Brave service in Android settings.","Csak a kapcsolt webhelykeretekben megadott domaineket méri. Ehhez külön Brave-szolgáltatást kell engedélyezni az Android beállításaiban.");
+        brave.addView(a.button(BraveSiteService.enabled(a)?a.t("Brave measurement is on","Brave-mérés bekapcsolva"):a.t("Set up Brave measurement","Brave-mérés beállítása"),()->new AlertDialog.Builder(a).setTitle(R.string.brave_site_label).setMessage(R.string.brave_site_description).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Open settings","Beállítások megnyitása"),(d,w)->open(a,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show()));
+        final String code=readLinkedCode(a);
+        Switch share=new Switch(a);
+        share.setText(a.t("Sync website totals","Webhelyidő szinkronizálása"));
+        share.setTextColor(MainActivity.TEXT);share.setMinHeight(a.dp(48));share.setEnabled(!code.isEmpty());
+        try(PhoneStore store=new PhoneStore(a)){share.setChecked(BraveSiteTracker.sharesDailyTotals(store,code));}
+        share.setOnCheckedChangeListener((view,on)->a.edit(()->{
+            try(PhoneStore store=new PhoneStore(a)){
+                if(!code.equals(readLinkedCode(a)))throw new IllegalStateException("Connection changed");
+                BraveSiteTracker.setSharesDailyTotals(store,code,on);
+            }
+        }));
+        brave.addView(share);
+        note(a,brave,"Linked devices receive only the names and daily totals of configured budget sites. No full addresses or visit times.",
+                "A kapcsolt eszközök csak a keretbe tett webhelyek nevét és napi összidejét kapják meg. Teljes címek és látogatási időpontok nem kerülnek át.");
+        if(code.isEmpty())note(a,brave,"Link a computer to turn on syncing.","A szinkronhoz előbb kapcsolj össze egy számítógépet.");
+    }
+
     static void settings(MainActivity a){
         LinearLayout counter=a.card();a.heading(counter,a.t("Budget counter","Keret számlálója"));Switch enabled=new Switch(a);enabled.setText(a.t("Show the counter in a notification","Számláló megjelenítése értesítésben"));enabled.setTextColor(MainActivity.TEXT);enabled.setMinHeight(a.dp(48));try(PhoneStore s=new PhoneStore(a)){enabled.setChecked(s.get("budget_counter","true").equals("true"));}enabled.setOnCheckedChangeListener((b,on)->a.edit(()->{try(PhoneStore s=new PhoneStore(a)){s.put("budget_counter",Boolean.toString(on));}}));counter.addView(enabled);note(a,counter,"Shows the active budget silently.","Az aktív keretet mutatja, hangjelzés nélkül.");
         LinearLayout box=a.card();a.heading(box,a.t("Daily reset","Napi megújulás"));int minute;try(PhoneStore store=new PhoneStore(a)){minute=(int)store.number("day_start",0);}box.addView(a.button(String.format(Locale.ROOT,"%02d:%02d",minute/60,minute%60),()->new TimePickerDialog(a,(picker,h,m)->a.edit(()->{try(PhoneStore store=new PhoneStore(a)){PhoneUsage.collect(a,store);store.put("day_start",Integer.toString(h*60+m));}}),minute/60,minute%60,true).show()));note(a,box,"Phone budgets renew at this time.","Ekkor újulnak meg a telefon keretei.");
-        LinearLayout data=a.card();a.heading(data,a.t("Data and privacy","Adatok és adatvédelem"));details(a,data,a.t("Privacy","Adatvédelem"),"Shared usage and rules are encrypted. App exclusions and protection permissions stay on each device.","A megosztott használati adatok és szabályok titkosítottak. A kizárások és a védelmi engedélyek az adott eszközön maradnak.");data.addView(a.button(a.t("Export statistics (CSV)","Statisztikák exportálása (CSV)"),a::export));a.content.addView(a.text("Keep Improving · Android 0.4.2",13,MainActivity.MUTED));
+        LinearLayout data=a.card();a.heading(data,a.t("Data and privacy","Adatok és adatvédelem"));details(a,data,a.t("Privacy","Adatvédelem"),"Shared usage and rules are encrypted. App exclusions and protection permissions stay on each device.","A megosztott használati adatok és szabályok titkosítottak. A kizárások és a védelmi engedélyek az adott eszközön maradnak.");data.addView(a.button(a.t("Export statistics (CSV)","Statisztikák exportálása (CSV)"),a::export));a.content.addView(a.text("Keep Improving · Android "+BuildConfig.VERSION_NAME,13,MainActivity.MUTED));
     }
 }

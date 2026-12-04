@@ -20,6 +20,7 @@ class Sample:
     identity: str = ""  # PID + process creation FILETIME, never PID alone
     interactive: bool = True
     idle_seconds: float = 0
+    exempt_budgets: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,14 @@ class Tracker:
         return self.budget_cache[day]
 
     def quota_totals(self, wall, key='shared-games'):
+        totals=self._quota_totals(wall,key)
+        ledger='unmetered:'+key
+        if ledger not in self.periods.clocks:return totals
+        from .quota import budget_minute
+        excluded=self.periods.totals(ledger,budget_minute(self.catalog.settings,key),wall,dict)
+        return {gid:max(0,seconds-excluded.get(gid,0)) for gid,seconds in totals.items()}
+
+    def _quota_totals(self, wall, key):
         self.configure_budget(wall)
         if key in self.catalog.settings.budget_devices:
             from .device_sharing import remote_seconds
@@ -234,7 +243,7 @@ class Tracker:
             if (0 < delta <= 3 and abs(wall - delta) <= 1.5 and wall > 0
                     and prev.interactive and sample.interactive and prev.path and not blocked(prev.path)
                     and allows_interval(prev,sample,timeout(self.catalog.settings))):
-                self._interval(prev.path, prev.wall, sample.wall, delta)
+                self._interval(prev.path, prev.wall, sample.wall, delta,prev.exempt_budgets)
         self.replay(sample.wall)
         self.active = self.catalog.resolve(sample.path) if sample.interactive else None
         self.identity = sample.identity if self.active else ""
@@ -245,20 +254,23 @@ class Tracker:
             self.flush()
             self.last_flush = sample.awake
 
-    def _interval(self, path, start, end, seconds):
+    def _interval(self, path, start, end, seconds, exemptions=()):
         game = self.catalog.resolve(path)
         if game:
-            self._credit(game, start, end, seconds)
+            self._credit(game, start, end, seconds,exemptions)
         elif not self.catalog.explicitly_ignored(path):
             # Keep only sampled foreground intervals, never infer background use.
-            self.unclassified.append((path, start, end, seconds))
+            self.unclassified.append((path, start, end, seconds,exemptions))
 
-    def _credit(self, game, start, end, seconds):
+    def _credit(self, game, start, end, seconds, exemptions=()):
         self.sessions.credit('game',game.id,start.timestamp(),end.timestamp(),period_day(start,reset_clock(self.catalog.settings)))
         self.configure_budget(start)
         overrides=self.catalog.settings.budget_reset_overrides
         extra=[r['id'] for r in self.catalog.settings.wellbeing_rules if r['id'].startswith('games-') and r['members']==[{'kind':'category','value':'games'}]]
         for key in (*extra,'shared-games','game:'+game.id):
+            if key in exemptions:
+                from .quota import budget_minute
+                self.periods.credit('unmetered:'+key,budget_minute(self.catalog.settings,key),game.id,start,end,seconds,dict)
             if key not in overrides: continue
             minute=overrides[key]
             day=period_day(start,reset_clock(self.catalog.settings))
@@ -282,16 +294,16 @@ class Tracker:
     def replay(self, now):
         remaining = deque()
         resolved = {}
-        for path, start, end, seconds in self.unclassified:
+        for path, start, end, seconds, exemptions in self.unclassified:
             if now.timestamp() - end.timestamp() > self.PENDING_SECONDS:
                 continue
             if path not in resolved:
                 resolved[path] = self.catalog.resolve(path)
             game = resolved[path]
             if game:
-                self._credit(game, start, end, seconds)
+                self._credit(game, start, end, seconds,exemptions)
             else:
-                remaining.append((path, start, end, seconds))
+                remaining.append((path, start, end, seconds,exemptions))
         self.unclassified = remaining
 
     def reconcile(self, games, scope):

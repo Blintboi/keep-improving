@@ -23,6 +23,7 @@ public final class SyncProtocol {
         validateRows(value.getJSONArray("rows"),false);
         if(value.has("activity")) { date(value.getString("activity_started")); validateRows(value.getJSONArray("activity"),true); }
         if(value.has("sessions"))SessionCounts.validate(value.getJSONObject("sessions"));
+        if(value.has("todos")||value.has("todo_recurrence"))PhoneTodos.validate(PhoneTodos.snapshotRecords(value));
         return value;
     }
     private static void validateRows(JSONArray rows,boolean activity) throws Exception {

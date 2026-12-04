@@ -12,6 +12,8 @@ Measure your phone use, see time and session counts, and set daily boundaries. T
 4. Grant notification access when requested. Android 12+ can also require **Alarms and reminders** for precise background deadlines; without it, timing is approximate.
 5. Under **Settings → Devices & sync**, enter the same connection code as your Windows installation. This is different from the browser extension pairing code. Keep it private.
 
+For optional website measurement, enable **Settings → Brave website time**. The app reads only the visible, non-editing address bar and keeps time for configured budget domains. Sharing those daily totals with your linked computers is a separate setting. Android 9+ provides historical screen and lock transitions; Android 8 can have less precise time around screen locks.
+
 The app is distributed directly as an APK, not through an app store. Updates use the same signing key. Device power-saving policies can delay collection and reminders; force-stopping suspends Android receivers until the app is reopened.
 
 ## What you can do

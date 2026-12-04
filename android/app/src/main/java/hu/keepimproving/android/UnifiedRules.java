@@ -64,33 +64,100 @@ final class UnifiedRules {
         if(selected.isEmpty())return true;JSONObject scope=row.value().optJSONObject("devices");
         return scope==null?selected.equals(row.pc()==null?store.device():row.pc().optString("device")):PhoneShared.applies(store,scope,selected);
     }
+    static void remoteSwitch(MainActivity a,LinearLayout box,Row row,Boolean pending){
+        String label=a.t("Enabled","Bekapcsolva");
+        Switch control=new Switch(a);control.setText(pending==null?label:a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek."));
+        control.setTextColor(MainActivity.TEXT);control.setMinHeight(a.dp(48));
+        control.setChecked(pending==null?row.value().optBoolean("enabled"):pending);control.setEnabled(pending==null);
+        control.setOnCheckedChangeListener((button,on)->{
+            control.setEnabled(false);control.setText(a.t("Saving…","Mentés…"));
+            JSONObject value=PhoneRules.copy(row.value());PhoneRules.set(value,"enabled",on);
+            CollectionJob.WORK.execute(()->{
+                try(PhoneStore store=new PhoneStore(a)){
+                    PhoneCompanion.queue(store,row.pc(),"budget",value.getString("id"),value);
+                    a.runOnUiThread(()->{a.render();a.syncChanged();});
+                }catch(Exception error){a.runOnUiThread(()->{a.render();Toast.makeText(a,a.t("Could not save changes. Please try again.","Nem sikerült menteni. Próbáld újra."),Toast.LENGTH_LONG).show();});}
+            });
+        });box.addView(control);
+    }
     static void show(MainActivity a,String kind) {
         boolean budget=kind.equals("budget");List<JSONObject> pcs=RemoteScreens.pcs(a);List<Row> all=rows(a,kind,pcs);
-        a.content.addView(a.button(budget?a.t("+ New budget","+ Új keret"):a.t("+ New notification","+ Új értesítés"),()->create(a,kind,pcs)));
+        if(budget){
+            if(!a.focusedBudget.isEmpty())all.sort(Comparator.comparing(row->!a.focusedBudget.equals(row.value().optString("id"))||row.pc()!=null));
+            var search=a.button(a.budgetQuery.isEmpty()?a.t("Find a budget","Keret keresése")
+                    :a.t("Search: ","Keresés: ")+a.budgetQuery,()->searchBudget(a));
+            search.setTag("budget-search");a.content.addView(search);
+        }
+        a.content.addView(a.addButton(budget?a.t("New budget","Új keret"):a.t("New notification","Új értesítés"),()->create(a,kind,pcs)));
         Labels labels=new Labels(a,pcs);Map<String,String> devices=labels.names;String selected=budget?a.budgetDevice:a.reminderDevice;
         if(!devices.containsKey(selected))selected="";
         String[] ids=new String[devices.size()+1],names=new String[devices.size()+1];ids[0]="";names[0]=a.t("All devices","Minden eszköz");int index=0,n=1;
         for(var device:devices.entrySet()){ids[n]=device.getKey();names[n]=device.getValue();if(selected.equals(ids[n]))index=n;n++;}
         if(devices.size()>1){LinearLayout filter=a.card();a.heading(filter,a.t("Devices","Eszközök"));filter.addView(a.spinner(names,index,i->{if(budget){a.budgetDevice=ids[i];a.budgetLimit=40;}else{a.reminderDevice=ids[i];a.reminderLimit=40;}a.render();}));}
         int limit=budget?a.budgetLimit:a.reminderLimit,count=0;try(PhoneStore s=new PhoneStore(a)) {
+            Map<String,Boolean> pending=new HashMap<>();
+            if(budget&&!pcs.isEmpty()){
+                JSONArray commands=PhoneCompanion.commands(s);
+                for(int i=0;i<commands.length();i++){
+                    JSONObject command=commands.optJSONObject(i),value=command.optJSONObject("value");
+                    if(command.optString("kind").equals("budget")&&value!=null)
+                        pending.put(command.optString("target")+":"+command.optString("key"),value.optBoolean("enabled"));
+                }
+            }
             for(Row row:all) {
-                if(!matches(s,row,selected))continue;if(count++>=limit)continue;
+                if(!matches(s,row,selected))continue;
+                if(budget&&!a.budgetQuery.isEmpty()&&!containsTitle(title(a,kind,row),a.budgetQuery))continue;
+                if(count++>=limit)continue;
                 if(row.pc()==null) {
                     if(budget)PhoneScreens.budgetCard(a,row.budget(),labels);else PhoneScreens.reminderCard(a,row.value(),labels);
                 } else {
                     LinearLayout box=a.card();box.setTag("rule:"+row.key());a.heading(box,title(a,kind,row));labels.badge(a,box,row.value(),row.pc().optString("device"));
-                    box.addView(a.text(row.value().optBoolean("enabled")?a.t("Enabled","Bekapcsolva"):a.t("Disabled","Kikapcsolva"),14,MainActivity.MUTED));
+                    if(budget)remoteSwitch(a,box,row,pending.get(row.pc().optString("device")+":"+row.value().optString("id")));
+                    else box.addView(a.text(row.value().optBoolean("enabled")?a.t("Enabled","Bekapcsolva"):a.t("Disabled","Kikapcsolva"),14,MainActivity.MUTED));
                     if(budget)box.addView(a.text(row.value().optBoolean("usage_limit",true)?a.t("Daily allowance: ","Napi keret: ")+a.duration(row.value().optDouble("seconds")):a.t("No daily cap","Napi korlát nélkül"),22,MainActivity.TEXT));
                     else {box.addView(a.text(row.value().optString("text"),15,MainActivity.MUTED));box.addView(a.text(RemoteLabels.label(a,row.value().optString("trigger")),14,MainActivity.MUTED));}
                     box.addView(a.button(budget?a.t("Edit budget","Keret szerkesztése"):a.t("Edit notification","Értesítés szerkesztése"),()->{if(budget)RemoteScreens.budget(a,row.pc(),row.value());else RemoteScreens.notification(a,row.pc(),row.value());}));
                 }
             }
         }
-        if(count==0){LinearLayout empty=a.card();PhoneScreens.note(a,empty,all.isEmpty()?"No rules yet.":"No rules for this device.",all.isEmpty()?"Még nincs szabály.":"Ehhez az eszközhöz nincs szabály.");}
+        if(count==0&&budget&&!a.budgetQuery.isEmpty()){
+            LinearLayout empty=a.card();PhoneScreens.note(a,empty,"No budgets match this search.","Nincs ilyen nevű keret.");
+            empty.addView(a.button(a.t("Clear search","Keresés törlése"),()->{a.budgetQuery="";a.render();}));
+        } else if(count==0){LinearLayout empty=a.card();PhoneScreens.note(a,empty,all.isEmpty()?"No rules yet.":"No rules for this device.",all.isEmpty()?"Még nincs szabály.":"Ehhez az eszközhöz nincs szabály.");}
         if(count>limit)a.content.addView(a.button(R.string.show_more,()->{if(budget)a.budgetLimit+=40;else a.reminderLimit+=40;a.render();}));
         if(!pcs.isEmpty()){LinearLayout info=a.card();PhoneScreens.note(a,info,"PC changes take effect after sync.","A PC-s módosítások szinkronizálás után lépnek életbe.");}
         PhoneScreens.readiness(a);
     }
+    static boolean containsTitle(String title,String query) {
+        return searchKey(title).contains(searchKey(query));
+    }
+
+    private static String searchKey(String value) {
+        return java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}","").toLowerCase(Locale.ROOT);
+    }
+
+    private static void searchBudget(MainActivity a) {
+        EditText input=new EditText(a);input.setSingleLine(true);input.setText(a.budgetQuery);input.setSelectAllOnFocus(true);
+        input.setHint(a.t("Budget name","Keret neve"));
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        LinearLayout body=a.column();body.setPadding(a.dp(20),0,a.dp(20),0);body.addView(input);
+        Runnable apply=()->{a.budgetQuery=input.getText().toString().trim();a.focusedBudget="";a.budgetLimit=40;a.render();};
+        var dialog=new AlertDialog.Builder(a).setTitle(a.t("Find a budget","Keret keresése")).setView(body)
+            .setNegativeButton(R.string.cancel,null).setNeutralButton(a.t("Clear","Törlés"),(d,w)->{
+                a.budgetQuery="";a.render();
+            }).setPositiveButton(a.t("Search","Keresés"),(d,w)->apply.run()).create();
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setOnEditorActionListener((view,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;
+            dialog.dismiss();apply.run();return true;
+        });
+        dialog.setOnShowListener(d->{
+            input.requestFocus();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        });
+        dialog.show();
+    }
+
     static void create(MainActivity a,String kind,List<JSONObject> pcs) {
         if(pcs.isEmpty()){createOn(a,kind,null);return;}
         List<String> names=new ArrayList<>();try(PhoneStore s=new PhoneStore(a)){names.add(s.name());}for(JSONObject pc:pcs)names.add(pc.optString("name"));

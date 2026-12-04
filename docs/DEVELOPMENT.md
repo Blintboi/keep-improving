@@ -20,8 +20,23 @@ For a source-based installation, run `Install.cmd`; use `Launch.cmd`, `Verify.cm
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\check.ps1 -PythonPath .\.venv\Scripts\python.exe
 ```
+
+This runs the full desktop tests, all browser unit tests, Android tests/lint and
+Python/Android interoperability sequentially, without installing or publishing.
+Each desktop test module gets a fresh process so native Qt/COM state cannot leak
+between otherwise independent suites, and memory is released between modules.
+It requires Node.js and the Android/JDK setup described in `android/build.ps1`.
+It records per-stage logs, exit codes, counts and a source fingerprint under
+`test-reports/regressions/`; a changed source or failed stage produces a nonzero
+exit code. The report distinguishes automated checks from the required actual
+device, installed application and package checks in AGENTS.md.
+
+Use `-Core` during intermediate edits. For an isolated platform change,
+`-Platform desktop` or `-Platform android` limits the run; shared behavior requires
+both. The default full discovery includes future `test_*.py` and `*.test.cjs`
+tests automatically. `Verify.cmd` remains the separate installation diagnostic.
 
 See [Testing](../TESTING.md) for native fixture tests, source installation checks and bundled upgrade checks. The full Windows suite exercises native windows and tray behavior; another application taking focus can interfere with interactive tests.
 

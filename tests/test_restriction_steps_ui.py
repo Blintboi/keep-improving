@@ -82,21 +82,21 @@ class StepsInterfaceTests(unittest.TestCase):
         editor.cancel_edit(); self.app.save_budgets()
         self.assertEqual(self.store.settings(),expected)
 
-    def test_blocks_sort_by_active_use_and_keep_ids_and_other_budgets(self):
+    def test_blocks_keep_addition_order_ids_and_other_budgets(self):
         from gametime.wellbeing import target
         editor=self.app.budget_editor; self.app.open_budget(); editor.show_editor('shared-games'); blocks=editor.steps
         blocks.add_step.click(); first=blocks.cards[0]; first.minutes.setValue(5); first_id=first.value['id']
         blocks.add_step.click(); later=next(card for card in blocks.cards if card is not first); later.minutes.setValue(20); later_id=later.value['id']
         blocks.add_step.click(); restriction=next(card for card in blocks.cards if card not in (first,later))
         restriction.kind.setCurrentIndex(restriction.kind.findData('restrict')); restriction.consent.setChecked(True); restriction.minutes.setValue(2); self.pump(.03)
-        order=[restriction.value['id'],first_id,later_id]
+        order=[first_id,later_id,restriction.value['id']]
         self.assertEqual([c.value['id'] for c in blocks.cards],order)
-        self.assertEqual([s['offset'] for s in editor.restriction_plans['shared-games']['steps']],[120,300,1200])
+        self.assertEqual([s['offset'] for s in editor.restriction_plans['shared-games']['steps']],[300,1200,120])
         self.app.open_budget(member=target('site','example.com')); other=editor.current; editor.steps.add_step.click()
         editor.show_editor('shared-games'); self.app.set_language('en')
         self.assertEqual([c.value['id'] for c in blocks.cards],order)
         self.app.save_budgets(); plans=self.store.settings().restriction_plans
-        self.assertEqual([s['offset'] for s in plans['shared-games']['steps']],[120,300,1200])
+        self.assertEqual([s['offset'] for s in plans['shared-games']['steps']],[300,1200,120])
         self.assertTrue(all(s['time_mode']=='usage' for s in plans['shared-games']['steps'])); self.assertIn(other,plans)
 
     def test_existing_plan_is_preserved_until_changed_and_can_be_restored(self):
@@ -565,7 +565,7 @@ class StepsInterfaceTests(unittest.TestCase):
         self.assertTrue(blocks.legacy_warning_card.isVisibleTo(editor))
         self.assertTrue(blocks.legacy_restrict_card.isVisibleTo(editor))
         blocks.add_step.click(); custom=blocks.cards[0]; custom.minutes.setValue(10); self.pump(.03)
-        self.assertEqual((blocks.legacy_warning_card.number.text(),custom.number.text(),blocks.legacy_restrict_card.number.text()),('2.','1.','3.'))
+        self.assertEqual((blocks.legacy_warning_card.number.text(),custom.number.text(),blocks.legacy_restrict_card.number.text()),('1.','3.','2.'))
         blocks.remove_legacy_warning(); self.assertTrue(blocks.legacy_warning_card.isHidden())
         self.assertTrue(editor.restriction_plans['shared-games']['legacy'])
         self.assertFalse(editor.restriction_plans['shared-games']['legacy_warning'])
@@ -651,7 +651,7 @@ class StepsInterfaceTests(unittest.TestCase):
         scroll=self.app.budget_scroll; deadline=time.monotonic()+3
         # Qt can briefly expose the old page's nonzero range while the new
         # action cards still have deferred layouts. Wait for their actual height.
-        while (self.app.budget_editor.drafts.timer.isActive() or blocks.sort_timer.isActive() or scroll.verticalScrollBar().maximum()<blocks.sizeHint().height()-scroll.viewport().height()) and time.monotonic()<deadline: self.pump(.05)
+        while (self.app.budget_editor.drafts.timer.isActive() or scroll.verticalScrollBar().maximum()<blocks.sizeHint().height()-scroll.viewport().height()) and time.monotonic()<deadline: self.pump(.05)
         self.assertGreater(scroll.verticalScrollBar().maximum(),0)
         self.assertEqual(scroll.horizontalScrollBar().maximum(),0)
         self.pump(.15)  # Let the newly added cards finish their layout before scrolling.

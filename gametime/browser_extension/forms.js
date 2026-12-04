@@ -1,3 +1,4 @@
+import "./sites.js";
 import {
   api,
   el,
@@ -254,8 +255,8 @@ function actionsEditor(ctx, b, redraw, changed) {
     const step=clone(ctx.state.default_step);
     step.id=uid();step.kind=kind;
     step.sound=kind==='notify';step.popup=kind==='notify';
-    step.targets=kind==='notify'?{app:{enabled:true},site:{enabled:true}}:
-      {app:{enabled:true,mode:'cover'},site:{enabled:true,mode:'cover'}};
+    step.targets=kind==='restrict'?{app:{enabled:true,mode:'cover'},site:{enabled:true,mode:'cover'}}:
+      {app:{enabled:true},site:{enabled:true}};
     if(kind==='break')Object.assign(step,{time_mode:'usage',offset:1800,break_mode:'cover',break_minutes:5});
     b.plan.steps.push(step);changed();redraw();
   }
@@ -323,6 +324,12 @@ function actionsEditor(ctx, b, redraw, changed) {
   }
   if (!b.plan) return box;
   for (const [index, s] of b.plan.steps.entries()) {
+    // Earlier panels wrote a restriction-only default into unsaved break drafts.
+    if (s.kind==="break") {
+      for (const options of Object.values(s.targets || {})) {
+        if (options.mode==="cover") delete options.mode;
+      }
+    }
     const type =
         s.kind === "notify"
           ? "notify"
@@ -1077,6 +1084,10 @@ export function settingsEditor(ctx, requested = settingsSection) {
   );
 }
 
+function searchText(value) {
+  return value.trim().normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase();
+}
+
 export async function pickApplication(ctx, choose) {
   const box = el("div", { class: "stack" }),
     list = el("div", { class: "scroll-list list" });
@@ -1090,7 +1101,7 @@ export async function pickApplication(ctx, choose) {
       placeholder: t("Search…"),
       "aria-label": t("Search…"),
       oninput: (e) => {
-        query = e.target.value.toLowerCase();
+        query = searchText(e.target.value);
         fill();
       },
     }),
@@ -1118,7 +1129,7 @@ export async function pickApplication(ctx, choose) {
   function fill() {
     list.replaceChildren(
       ...apps
-        .filter((a) => (a.name + " " + a.path).toLowerCase().includes(query))
+        .filter((a) => searchText(a.name + " " + a.path).includes(query))
         .map((a) =>
           el(
             "button",
@@ -1146,94 +1157,85 @@ export async function pickApplication(ctx, choose) {
 }
 
 export function pickMember(ctx, choose) {
-  let kind = "site",
-    value = "",
-    search = "";
-  const box = el("div"),
-    dialog = modal("Add member", box);
-  function fill() {
-    const list = el("div", { class: "scroll-list list" });
-    box.replaceChildren(
-      field(
-        "Members",
-        kind,
-        (v) => {
-          kind = v;
-          fill();
-        },
-        {
-          options: [
-            ["site", "Websites"],
-            ["app", "Applications"],
-            ["game", "Games"],
-            ["category", "Groups"],
-          ],
-        },
-      ),
-    );
-    if (kind === "site")
-      box.append(
-        field("Domain or website URL", value, (v) => (value = v)),
-        button("Add", () => select({ kind: "site", value })),
-      );
-    if (kind === "app")
-      box.append(
-        button("Choose application", () => {
-          dialog.close();
-          pickApplication(ctx, (path) => choose({ kind: "app", value: path }));
-        }),
-      );
-    box.append(
-      el("input", {
-        class: "search",
-        type: "search",
-        placeholder: t("Search…"),
-        value: search,
-        oninput: (e) => {
-          search = e.target.value;
-          filter();
-        },
-      }),
-      list,
-    );
-    filter();
-    function filter() {
-      const values =
-        kind === "game"
-          ? ctx.state.games.map((g) => ({
-              name: g.name,
-              member: { kind: "game", value: g.id },
-            }))
-          : kind === "category"
-            ? ["games", "apps", "sites"].map((v) => ({
-                name: t(
-                  {
-                    games: "All games",
-                    apps: "All applications",
-                    sites: "All websites",
-                  }[v],
-                ),
-                member: { kind: "category", value: v },
-              }))
-            : ctx.state.activities.filter((a) => a.member.kind === kind);
-      list.replaceChildren(
-        ...values
-          .filter((v) =>
-            (v.name + " " + v.member.value)
-              .toLowerCase()
-              .includes(search.toLowerCase()),
-          )
-          .map((v) => {
-            const choice = button("", () => select(v.member), "quiet activity-choice");
-            choice.append(activityImage(v.member, v.name), el("span", {}, v.name));
-            return choice;
-          }),
-      );
-    }
-  }
+  let kind = "site";
+  const searches = new Map();
+  const panel = el("div", {class: "stack member-picker"});
+  const dialog = modal("Add member", panel);
+  const list = el("div", {class: "scroll-list list"});
+  const controls = el("div", {class: "stack"});
+  const selector = field("Members", kind, value => {
+    kind = value;
+    render();
+  }, {options: [["site","Websites"],["app","Applications"],["game","Games"],["category","Groups"]]});
+  panel.append(selector, controls, list);
+  let applications, loadingApplications, refreshResults;
   function select(member) {
     dialog.close();
     choose(clone(member));
   }
-  fill();
+  function siteKey(value) {
+    const host = globalThis.SiteIdentity.key(value.trim().replace(/^\*\./,""));
+    if (globalThis.SiteIdentity.local(host)) return host;
+    return host && host.length <= 253 && host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? host.replace(/^www\./,'') : "";
+  }
+  function render() {
+    const search = searches.get(kind) || "";
+    controls.replaceChildren();
+    let add;
+    const update = value => {searches.set(kind,value); filter();};
+    if (kind === "site") {
+      const input = field("Domain or website URL",search,update,{type:"search",placeholder:t("Search or paste a website address…")});
+      add = button("Add",() => select({kind:"site",value:siteKey(searches.get(kind) || "")}),"primary");
+      input.querySelector("input").addEventListener("keydown",event => {
+        if(event.key==="Enter" && !event.isComposing && !add.disabled){event.preventDefault();add.click();}
+      });
+      controls.append(el("div",{class:"member-entry"},input,add));
+    } else {
+      controls.append(el("input",{type:"search",class:"search","aria-label":t("Search…"),placeholder:t("Search…"),value:search,oninput:e=>update(e.target.value)}));
+      if (kind==="app") {
+        controls.append(button("Choose application",()=>{
+          dialog.close();
+          pickApplication(ctx,path=>choose({kind:"app",value:path}));
+        },"quiet"));
+        if(!applications && !loadingApplications) {
+          loadingApplications=api("applications",{budget_members:true}).then(reply=>{
+            applications=reply.result;
+            if(dialog.open && panel.isConnected && kind==="app") refreshResults();
+          }).catch(()=>{}).finally(()=>{loadingApplications=null;});
+        }
+      }
+    }
+    function filter() {
+      const query=searches.get(kind) || "";
+      const host=kind==="site"?siteKey(query):"";
+      if(add)add.disabled=!host;
+      const needle=searchText(host || query);
+      let entries;
+      if(kind==="category")entries=[["games","All games"],["apps","All applications"],["sites","All websites"]].map(([value,name])=>({name:t(name),member:{kind,value}}));
+      else if(kind==="game")entries=ctx.state.games.map(g=>({name:g.name,member:{kind,value:g.id}}));
+      else {
+        entries=ctx.state.activities.filter(a=>a.member.kind===kind);
+        if(kind==="app" && applications)entries=entries.concat(applications.map(a=>({name:a.name,member:a.member || {kind:"app",value:a.path}})));
+        if(kind==="site")entries=entries.concat((ctx.state.focus?.block_sites || []).map(value=>({name:value,member:{kind,value}})));
+      }
+      const found=new Map();
+      for(const entry of entries) {
+        if(!searchText(entry.name+" "+entry.member.value).includes(needle))continue;
+        const key=entry.member.kind+":"+entry.member.value.toLowerCase();
+        if(!found.has(key))found.set(key,entry);
+      }
+      if(host && !found.has("site:"+host))found.set("site:"+host,{name:host,member:{kind:"site",value:host}});
+      const matches=[...found.values()].sort((a,b)=>Number(b.member.value===host)-Number(a.member.value===host) || a.name.localeCompare(b.name));
+      list.replaceChildren(...matches.map(({name,member})=>{
+        const option=button("",()=>select(member),"quiet activity-choice");
+        option.title=member.value;
+        option.append(activityImage(member,name),el("span",{},name));
+        return option;
+      }));
+      if(!matches.length)list.append(note("No matches."));
+    }
+    refreshResults=filter;
+    filter();
+  }
+  render();
 }

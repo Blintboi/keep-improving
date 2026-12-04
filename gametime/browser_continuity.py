@@ -63,7 +63,11 @@ class BrowserContinuity:
             if prior_seq is not None and r['seq']!=prior_seq+1: raise ValueError('Invalid browser journal order.')
             kind=r.get('kind')
             if kind=='sample':
-                if set(r)!={'seq','kind','start','end','host','active','redirect','timer'}: raise ValueError('Invalid browser journal.')
+                if set(r)-{'unmetered'}!={'seq','kind','start','end','host','active','redirect','timer'}: raise ValueError('Invalid browser journal.')
+                excluded=r.get('unmetered',[])
+                if (not isinstance(excluded,list) or len(excluded)>2200 or
+                        any(not isinstance(k,str) or not k or len(k)>2100 or '\0' in k for k in excluded)):
+                    raise ValueError('Invalid browser journal.')
                 if not instant(r['start']) or not instant(r['end']) or not 0<r['end']-r['start']<=45.01: raise ValueError('Invalid browser journal interval.')
                 if type(r['active']) is not bool or not isinstance(r['host'],str) or r['host'] and domain(r['host'])!=r['host']: raise ValueError('Invalid browser journal host.')
                 if not isinstance(r['redirect'],str) or len(r['redirect'])>2100 or '\0' in r['redirect']: raise ValueError('Invalid browser journal.')
@@ -171,7 +175,10 @@ class BrowserContinuity:
                     # configured redirect rule, never an arbitrary budget key.
                     plan=settings.restriction_plans.get(redirect,{})
                     valid=any(s.get('break_mode')=='redirect' or any(o.get('break_mode')=='redirect' for o in s.get('targets',{}).values()) for s in plan.get('steps',()))
-                    atom=('',path,host+('\0'+redirect if redirect and valid else ''))
+                    from .session_choices import selective
+                    from .wellbeing import tagged_atom
+                    exemptions=[key for key in r.get('unmetered',()) if selective(settings.restriction_plans.get(key,{}),'site:')]
+                    atom=tagged_atom(('',path,host),redirect if valid else '',exemptions)
                     for day,amount in day_slices(wall(start),wall(end),seconds,settings.budget_reset_minute):
                         self.db.execute('INSERT INTO wellbeing_usage VALUES (?,?,?,?,?) ON CONFLICT(day,game_id,app,site) DO UPDATE SET seconds=seconds+excluded.seconds',(day,*atom,amount))
                     for key,minute in settings.budget_reset_overrides.items():

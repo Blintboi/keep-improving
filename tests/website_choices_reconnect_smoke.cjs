@@ -8,7 +8,7 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
   const api={close:()=>socket.close(),call(method,params={}){return new Promise((ok,no)=>{const n=++id,timer=setTimeout(()=>{pending.delete(n);no(Error(method+' timeout'));},10000);pending.set(n,{ok,no,timer});socket.send(JSON.stringify({id:n,method,params}));});},
     async evaluate(expression){const r=await api.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;}};return api;}
 (async()=>{
-  const [browserPath,pythonPath]=process.argv.slice(2),report=path.resolve('test-reports/session-reload/browser');await fs.mkdir(report,{recursive:true});
+  const [browserPath,pythonPath]=process.argv.slice(2),report=path.resolve('test-reports/todos-2500/browser');await fs.mkdir(report,{recursive:true});
   for(const name of ['stop-fixture','fixture.json'])await fs.rm(path.join(report,name),{force:true});
   const fixture=spawn(pythonPath,['tests/website_choices_fixture.py',report,'choice.example.com','reconnect'],{windowsHide:true,stdio:['ignore','ignore','inherit']});
   const pairing=await until(async()=>JSON.parse(await fs.readFile(path.join(report,'fixture.json'),'utf8')),'desktop');
@@ -52,19 +52,10 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
       await until(()=>worker.evaluate('!busy'),'failed request finished');
       assert.deepEqual(await page.evaluate(fingerprint),activeBefore,route+' must not navigate the active page');
       assert.deepEqual(await background.client.evaluate(fingerprint),backgroundBefore,route+' must not navigate a background page');
-      await until(visible,'connection notice in page');
+      await until(async()=>!await visible(),'page remains visible during interruption');
       assert.equal(await worker.evaluate('websiteChoices.visit.token'),visitBefore);
-      if(cycle===0) {
-        await worker.evaluate("websiteChoices.send(websiteChoices.pending.tabId,{...websiteChoices.pending.value,language:'hu'})");
-        await fs.writeFile(path.join(report,'offline-hu.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
-        await worker.evaluate("websiteChoices.send(websiteChoices.pending.tabId,{...websiteChoices.pending.value,language:'en'})");
-        await fs.writeFile(path.join(report,'offline-en.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
-        await page.call('Emulation.setDeviceMetricsOverride',{width:390,height:700,deviceScaleFactor:1,mobile:false});
-        await fs.writeFile(path.join(report,'offline-en-narrow.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
-        await worker.evaluate("websiteChoices.send(websiteChoices.pending.tabId,{...websiteChoices.pending.value,language:'hu'})");
-        await fs.writeFile(path.join(report,'offline-hu-narrow.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
-        await page.call('Emulation.clearDeviceMetricsOverride');
-      }
+      assert.equal(await worker.evaluate('websiteChoices.pending'),null);
+      if(cycle===0) await fs.writeFile(path.join(report,'offline-page-'+route.slice(1)+'.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await worker.evaluate("globalThis.failRoute='';sync()");
       await until(async()=>!await visible(),'same accepted visit resumes');
       assert.deepEqual(await page.evaluate(fingerprint),activeBefore);
@@ -81,7 +72,7 @@ async function cdp(url){const socket=new WebSocket(url),pending=new Map();let id
     await fs.writeFile(path.join(report,'overlay-en.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
     await click(0);
     assert.deepEqual(await page.evaluate("({url:location.href,w:innerWidth,h:innerHeight,scroll:scrollY,draft:document.querySelector('#draft').value})"),before);
-    other.client.close();console.log(JSON.stringify({repeated_activity_control_continuity_interruptions:true,background_tabs_preserved:true,accepted_visit_preserved:true,in_page_overlay:true,viewport_preserved:true,scroll_preserved:true,unsaved_form_preserved:true,no_navigation:true,two_allowed_visits:true,exhausted_disabled:true,unlimited_available:true,hu_en_screenshots:true}));
+    other.client.close();console.log(JSON.stringify({repeated_activity_control_continuity_interruptions:true,background_tabs_preserved:true,accepted_visit_preserved:true,no_connection_cover:true,no_surprise_reconnect_cover:true,in_page_overlay:true,viewport_preserved:true,scroll_preserved:true,unsaved_form_preserved:true,no_navigation:true,two_allowed_visits:true,exhausted_disabled:true,unlimited_available:true,hu_en_screenshots:true}));
   }catch(error){if(page){await fs.writeFile(path.join(report,'failure.png'),Buffer.from((await page.call('Page.captureScreenshot',{format:'png'})).data,'base64')).catch(()=>{});console.log(await worker?.evaluate('({policy,pending:websiteChoices.pending,visit:websiteChoices.visit})').catch(()=>null));}throw error;}
   finally{
     await fs.writeFile(path.join(report,'stop-fixture'),'stop');await until(async()=>fixture.exitCode!==null,'fixture shutdown',10000).catch(()=>fixture.kill());

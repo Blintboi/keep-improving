@@ -29,6 +29,7 @@ def project(settings,item):
     resets=dict(settings.budget_reset_overrides)
     resets['computer-window']=resets.get(item['id'],settings.budget_reset_minute)
     return replace(settings,computer_periods=[],daily_schedules={},weekend_schedule={},weekend_enabled=False,
+                   budget_switches={k:v for k,v in settings.budget_switches.items() if k!='computer-window'},
                    budget_active_days=days,budget_reset_overrides=resets,budget_reset_minute=resets['computer-window'],
                    **item['values'])
 
@@ -69,11 +70,12 @@ def split_weekly(settings):
             newkey=('computer-' if key=='computer-window' else 'games-')+identity
             if key=='computer-window':
                 if not data['bedtime_enabled']: continue
+                data['bedtime_enabled']=settings.budget_switches.get(key,True)
                 periods.append(dict(id=newkey,name=tr('Computer use',settings.language),values=data))
             else:
                 if not settings.game_budget_enabled: continue
                 rule=dict(id=newkey,name=tr('Games · shared budget',settings.language),members=[{'kind':'category','value':'games'}],
-                          seconds=data['limit_seconds'],enabled=True,overlay=settings.overlay_enabled,enforce=False)
+                          seconds=data['limit_seconds'],enabled=settings.budget_switches.get(key,True),overlay=settings.overlay_enabled,enforce=False)
                 rules.append(rule)
                 plan=deepcopy(actions.get(key)) or new_plan(legacy=False)
                 if legacy_warning_active(actions,key): plan['steps'].append(step('notify',data['warning_seconds'],usage=True,popup=True,identity='legacy-warning'))

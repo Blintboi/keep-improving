@@ -1,5 +1,67 @@
 # Architecture
 
+## Browser observation freshness (2.50.3)
+
+Website observations carry the time at which the extension sampled the active
+tab. Native foreground samples retain an in-memory last-contradiction time per
+browser. An observation preceding a proven app switch/lock cannot be reused on
+return, even if its HTTP request arrives late. Newer observations are accepted
+immediately; visit duration and return-gap thresholds are unchanged. Missing
+native process information is not treated as proof of an application switch.
+Older browser reports cannot overwrite newer ones or renew their expiry lease.
+The extension invalidates a pending observation when a tab/window event occurs
+during asynchronous work, then uses the existing immediate rerun mechanism.
+Legacy workers without the optional timestamp remain compatible until reload.
+No extra polling, history rewriting or synchronization-schema change is used.
+
+## Tasks and dated completion history (2.50.0 / Android 0.7.0)
+
+`todos.py` and `PhoneTodos` persist the same task-field and dated-receipt
+registers in SQLite. Lamport clocks and device IDs resolve concurrent edits;
+independent title, order, completion and promise fields do not overwrite each
+other. A main-task check atomically completes its known children; child checks
+never implicitly check a parent. Sibling ordering keeps children with a parent.
+Deletion tombstones prevent stale replicas from resurrecting removed tasks.
+
+Every completion has a day, title and parent-title receipt, including ordinary
+tasks and subtasks. Same-day undo corrects that day's receipt; reopening later,
+renaming or deleting a task retains prior days. Promises belong to their chosen
+day; missed promises are derived by date without a midnight process. Daily
+boundaries follow each device's existing reset setting. Lists and receipts are
+connection-scoped and travel inside the existing encrypted statistics payload;
+the server schema, grants, quota policy and service plan do not change.
+
+Qt exposes a task page, statistics history and a separate compact window.
+Explicit widget opening restores a minimized/closed window, recovers off-screen
+placement and applies the main window's native Windows restore path.
+Unchanged visible views use an in-memory revision/day key, and hidden views do
+not read the task database. Android uses a native AppWidget list with explicit
+PendingIntents, revision-based refreshes and one day-boundary alarm; the widget
+does not poll the network or run a one-second background timer.
+
+Android 0.7.7 uses a checklist on the launcher. Checking or reopening a task
+updates the shared task model and its dated receipt. The widget retains today's
+completed tasks so a mistaken check can be reversed. A heading, title or
+background tap opens the Tasks page in the existing application. The launcher
+keeps ownership of scrolling. List rows share a PendingIntent template. A
+no-display activity routes a checkbox tap to the scoped receiver and a title tap
+directly to MainActivity. The receiver checks the connection scope before writing.
+
+Editing titles, adding subtasks, commitments, drag ordering and deletion use
+the in-app Tasks list. Its list options also open the appearance picker for
+each placed widget. The existing widget ID selects the background and the
+retained completed-task preference. Custom images are local to the phone,
+bounded to 20 MB and 80 megapixels at import, and scaled to a 640-pixel longest
+edge for display. Atomic replacement and a bounded thumbnail cache keep image
+processing outside ordinary widget refreshes. Removing a widget removes its
+appearance preference and private picture.
+
+Opening-choice transport failures release existing page covers and defer the
+question for the current visit. Reconnection does not interrupt that visit;
+future visits can still use configured questions. Other intentional budget and
+focus restrictions retain their existing policy. Old extension-owned surfaces
+can be removed after an upgrade without navigating or reloading the website.
+
 ## Opening choices (2.44.0, desktop)
 
 Session-timed restriction steps can contain a validated `session_choice`
@@ -12,9 +74,16 @@ step, renewal day, choice ID and timestamp. Renaming an answer retains usage;
 budget identity remapping retains receipts. Cached daily counts avoid repeated
 queries while the question is visible. Leaving without choosing consumes none.
 
+When several active steps ask the same question with the same set of unique
+answer labels, the native and browser interfaces present one prompt. Its
+remaining count is the lowest allowance among the matching steps. A single
+transaction records the chosen label under each step's own option ID, activity
+and renewal day. Distinct questions and ambiguous answer labels stay separate.
+
 Browser focus recovery after the native question does not create another visit.
-Without the desktop, the extension shows an explicit desktop-required cover
-for these steps; it never substitutes the aggregate session count for a choice.
+Without the desktop, opening choices wait for a future visit after reconnection;
+they never substitute the aggregate session count for a choice or cover a page
+merely because the connection is unavailable.
 Each question can use a shared allowance or a separate allowance per member.
 Every receipt retains its activity identity, so changing allocation keeps prior
 usage. Explicit domains include their subdomains; the most specific configured

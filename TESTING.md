@@ -1,5 +1,679 @@
 # Testing
 
+## Per-answer time budgets · Windows and Chromium 2.50.8 local upgrade
+
+The native and extension editors save time accounting for each opening reason.
+Existing answers count time by default. In the real headless Brave test a metered
+visit entered a one-minute break while a form held an unsaved edit. The original
+page showed its purpose chooser, disabled only the metered answer, displayed the
+break end time and accepted Work. The URL, scroll and form contents survived.
+Four subsequent seconds used zero seconds from that budget and four from the
+overlapping budget. Daily visit allowances and explicit independent restrictions
+were exercised separately. The packaged editor retained both checkbox states
+after saving and reloading. Native checks covered an active break, renewal,
+game history, counted time after restart, shared rules and older phone edits.
+The public snapshot reader and the frozen 2.50.7 reader both accepted a snapshot
+with a selective choice and a break.
+
+`./check.ps1 -ReportDir test-reports/regressions/2508-verified-source` passed
+all 115 stages against unchanged source. It ran 1,337 desktop, 111 JavaScript and
+140 Android tests with zero skips, plus Android lint and cross-language interop.
+The additional offline replay check credited six work seconds and four metered
+seconds as ten seconds of site history, four seconds in the selective budget
+and ten seconds in an overlapping budget, including a repeated journal upload.
+
+Evidence is in `test-reports/choices-2508/`. The frozen modules and extension
+matched all 163 source comparisons. The executable SHA-256 recorded by the
+build is `09da494da84402185f6a3bc995c0133af8665965af5879b721f7c9187384984c`.
+Source and package audits passed. Defender's on-demand scans of the bundle,
+installer and extraction completed without detections.
+
+**Installation blocked on 18 November 2026.** The disposable Windows install
+reached 32 passing checks before Defender prevented launching its background
+process. Events 1116 recorded `Behavior:Win32/Persistence.A!ml` at 13:43 UTC
+with intelligence 1.463.355.0. The package had registered a login entry for the
+disposable executable. The detection's exact cause remains unconfirmed.
+The real profile continues to use 2.50.7. No public release or product upgrade
+was performed. The event evidence and a local draft for vendor review are in
+`defender-events.json` and `defender-review.txt` in the same report directory.
+The built-in intelligence updater installed 1.463.357.0. Defender reports
+successful remediation of the test detections. A read of the build executable
+for its checksum also triggered protection. Event 1117 confirms quarantine of
+the build and test executable. The recorded audit supplied the checksum above.
+The subsequent status check
+did not launch or restore the candidate. Its new intelligence version alone
+does not clear the failed runtime gate.
+
+On 19 November, with real-time protection enabled and intelligence 1.463.368.0,
+`Assert-DefenderReleaseScan` completed two on-demand scans. The original
+2.50.8 installer and the existing PyInstaller build executable both matched
+their recorded SHA-256 values and produced zero detections. The reports are
+`defender-installer-20261119-151329.json` and
+`defender-application-20261119-151353.json` under
+`test-reports/choices-2508/`. Background startup remains unverified following
+the quarantine. No isolated Windows guest was available for a runtime retest.
+The user's running Windows application reported version 2.50.7.
+
+Later on 19 November, `tests/bundled_install_smoke.ps1` exercised the same
+verified package on the private test desktop with a disposable profile and
+real-time protection enabled. All 105 checks passed, including background
+startup, opening the Hub through the running process, upgrade and shutdown.
+The current source fingerprint matched the full 115-stage regression run.
+After backing up the existing program and profile, the local 2.50.8 installer
+completed its normal quiet upgrade. All 24 installed-file and profile checks
+passed, including history, tasks, exclusions, credentials and the editor draft.
+Brave reported an enabled, running 2.50.8 extension from the installed path.
+A read-only query of an existing website rule returned both opening choices
+and preserved its recorded answers. Defender recorded zero related detection
+or remediation events across the test and local upgrade. Evidence is under
+`test-reports/choices-2508/retry-20261119-152157/`.
+
+## Local opening choices and daily tasks · 2026-11-18
+
+Windows and Chromium 2.50.7 and Android 0.7.8 (23) use the existing local
+profiles. Evidence is under `test-reports/choices-2507/`. The browser fixture
+uses two overlapping budgets with independent option IDs. The real Brave test
+checks one prompt, a shared click, immediate accounting suspension and resumption,
+unchanged page state, exhausted options, and equal margins in both languages.
+The original 1000 px layout had 120 px and 105 px side margins. Desktop tests
+also cover independent caps, partial transaction failure, membership edits,
+refresh and worker restart, and preservation of accepted visits.
+
+Daily tasks project their checkmark from a dated completion at the configured
+day boundary. The normal task registers remain readable by older peers. The
+optional `todo_recurrence` snapshot field holds the independent repeat setting.
+PC and Android tests cover repeat settings, checked items staying visible,
+delete/cancel, retained history, and cross-language import after a rollover.
+
+`tests/browser_panel_smoke.cjs --member-layout` (browser, Python and report
+paths before the flag) reproduced the unfiltered site list after entering a
+full URL. It checks the unified search/add field, new and known domain
+suggestions, the empty state, draft selection and manual executable controls
+in Hungarian and English at 360, 660 and 1000 px. The existing full panel test
+also exercises saving and reopening the edited budget.
+
+The counter regression holds the opening screen for six seconds, then measures
+three seconds of actual website use. The website, browser application and shared
+budget each record three seconds. The real Brave reconnect test also checks the
+active page, background tabs and an unsaved form across bridge interruptions.
+The full panel test measures the gaps around the pairing field and the main
+popup action. The budget-card layout check covers four widths in both languages.
+
+The Windows package was built locally with `packaging/build.ps1 -LocalOnly`.
+The extracted installer matched the build payload (SHA-256
+`9d4cae79c9b08039884fcb4a69ebd609ae567fb6d4821170144b4bb5ac157e55`
+for the installer). `tests/bundled_install_smoke.ps1` passed 105 installer checks
+and 22 native checks. The frozen Python modules and browser extension passed
+163 source comparisons. The 2.49.1 public reader accepted the candidate
+desktop snapshot and the upgraded phone's encrypted snapshot.
+
+`android/build.ps1` verified the signed APK and interchange with Python.
+The connected RMX2002 upgraded in place with `adb install -r`. The signing
+certificate matched the installed APK and all 13 profile comparisons passed.
+Immediately after installation, the existing ColorOS launcher widget displayed
+a loading error. Restarting the launcher process restored the same widget.
+All 15 launcher checks then passed, including placement, rows, scrolling and
+opening Tasks from the title or background. The phone task editor and delete
+confirmation were opened and cancelled on the personal profile.
+
+Windows GUI regression processes now start on a private Win32 desktop with the
+native Qt backend. Each nested Python interpreter joins the same test desktop.
+`test_regression_runner` verifies the desktop identity, denied physical cursor
+access, refusal to execute on an invalid desktop, and failure reporting after a
+timeout. The scrollbar drag, task row buttons and real Tk tray message loop also
+ran successfully there. Standalone Python GUI probes can use the same isolation
+by prepending `scripts/test_session` to `PYTHONPATH` and setting
+`KI_TEST_DESKTOP` to `KeepImprovingTests-` followed by a fresh GUID in hex.
+
+The actual Windows profile was backed up, upgraded from 2.50.6 and restarted
+in the notification area. All 24 comparisons passed, including session history,
+tasks, exclusions, pairing, drafts and installed payload hashes. Brave's
+existing profile recorded a started, enabled 2.50.7 service worker at the
+installed extension path. Headless Brave exercised the installed member
+search at three widths and the grouped-question overlay. The installed-task
+checks exercised three cases with 97 application modules loaded from the
+installed executable and a temporary database.
+
+The read-only live bridge check initially expected two matching questions based
+on historical receipts. The current membership includes the tested site in just
+one of those two budgets. The bridge offered exactly one question and the
+receipt count was unchanged. The two-budget check used a disposable profile.
+Its browser fixture supplies a foreground browser sample during that check:
+reporting a locked workstation correctly invalidated the extension's foreground
+observation. After two encrypted USB exchanges, all nine common budgets and
+action plans matched and all 94 phone apps were selectable on Windows. The
+installed phone APK also matched the verified build byte for byte.
+
+## Local repair verification · 2026-11-18
+
+Windows and the Chromium extension are 2.50.6. Android is 0.7.7 (22).
+The following checks use disposable data unless an installed device is identified.
+Logs, screenshots and package provenance are under `test-reports/repairs-2506/`.
+
+- Budget cards expose the saved enabled state on all three surfaces. Coverage
+  includes pausing, resuming, reopening the editor, retaining the configured
+  weekdays and action plan, and exchanging a paused rule with a linked device.
+  Isolated Qt renders cover Hungarian and English at 1000 and 1280 px.
+  The Qt regression checks column alignment and the visible tick inside the box.
+  Quoting both Qt stylesheet icon paths restores the check and dropdown arrow on
+  paths with non-ASCII characters. The Brave panel layout check
+  (`tests/browser_panel_smoke.cjs --budget-layout`, with browser, Python and
+  report paths before the flag) checks card controls at 360, 600, 800 and 1000 px
+  in both languages. It failed on the original 360 px Hungarian card.
+- A real Brave panel using a disposable profile saves a break together with an
+  opening question and toggles the saved budget across a reload. Previously a
+  newly created break contained an unsupported cover action and saving failed.
+  Browser regressions also cover return to the most recent same-site address,
+  retry after unsuccessful question injection, and stale background audio data.
+  Android shared-rule tests retain independent device sound/duration overrides.
+  Windows and Android task tests exercise supplementary Unicode characters in
+  titles, editing and shared completion records.
+- `android/build.ps1` runs 138 Android tests, lint, Python/Android interchange and
+  APK verification. The signed 0.7.7 APK was installed with `adb install -r` on
+  the existing RMX2002. Thirteen comparisons with the pre-upgrade backup covered
+  installation identity, pairing, activity, shared rules and task history.
+  On the existing launcher widget, fifteen checks covered its ID, placement,
+  sampled background, original rows, scrolling and return position, the
+  checkbox targets, and opening Tasks from the header, title and background.
+  Checking and reopening ran on disposable tasks. The personal task list was
+  opened on the phone without toggling a personal task.
+- The 2.49.1 snapshot reader from commit `aa8ccbc` accepted both a new desktop
+  snapshot containing a paused shared budget and the upgraded phone's snapshot.
+  The Android widget's background picker is available in the Tasks list options.
+  Windows installer extraction, disposable upgrade/uninstall and payload checks
+  use `packaging/build.ps1 -LocalOnly`, `tests/bundled_install_smoke.ps1` and
+  the SHA-256 values in `installer-provenance.json`.
+- The exact installer passed 105 disposable installation checks and 22 native
+  RTSS checks. The frozen executable and extension matched 163 source/payload
+  comparisons. UI Automation operated the actual packaged Windows application
+  in a disposable profile, switched a budget off, restarted the application,
+  read back its off state, then re-enabled it. A second real-browser check
+  exercised repeated disconnect/reconnect with the tab URL, scroll position
+  and unsaved form content intact.
+- `./check.ps1 -ReportDir test-reports/regressions/repairs-2506-widget-verified`
+  completed all 115 stages on a stable source fingerprint. It passed 1,321
+  Windows/Python tests, 108 browser tests, 138 Android tests, Android lint and
+  the interchange checks. No tests were skipped.
+- The personal Windows installation upgraded in place from 2.50.5 to 2.50.6
+  after a full backup. All 24 checks passed after reopening it, including
+  session coverage, exclusions, pending budget drafts, pairing and installed
+  payload hashes. The first raw configuration comparison identified a new
+  empty switch map. After startup, a previously implicit daily-limit flag was
+  written as its original effective default `true`. The final comparison
+  verifies those defaults and every existing setting against the backup.
+  UI Automation read the switches on 10 visible native budget cards and 7
+  visible cards in the installed Brave panel. The linked profiles agreed on
+  all nine shared budgets and their plans, and all 94 phone inventory entries
+  were selectable on the PC.
+
+## Regression workflow after every functional change
+
+- `check.ps1` / `scripts/check_regressions.py` run the complete desktop test
+  modules, browser tests, Android unit tests/lint and Python/Android interchange.
+  Desktop modules run sequentially in fresh processes at reduced priority to
+  bound memory and separate native Qt/COM state. `-Core` is a shorter intermediate
+  cross-feature suite; `-Platform` limits checks only for isolated platform work.
+  The GitHub Windows build now uses the same desktop/browser entry point and
+  retains reports even when a stage fails. Nothing has been published.
+- Every run records commands, logs, exit codes, test counts, source fingerprint
+  and whether it actually completed. Failed or missing tools and changed source
+  cannot produce a passing automated report. Actual installed application,
+  launcher widget, package and profile-preservation checks remain separate gates;
+  the automated report explicitly says they are not covered by it.
+- Four runner regressions verify failed child processes, missing executables,
+  stale source, discovery of later-added tests and preservation of failure status
+  while collecting other stage results.
+- The first full run exposed a test-order problem: initializing Qt before the
+  read-only Core Audio test caused `RPC_E_CHANGED_MODE`. Reproduced independently;
+  production `AudioSampler` already uses a dedicated COM thread. The native test
+  now creates/uses/closes its reader on that same kind of worker thread and also
+  passes after Qt initialization. No application code was changed for this issue.
+  The initial run was stopped and retains `complete: false` rather than a pass.
+- The core run finished successfully at 23:57 Budapest time on 2026-11-17:
+  286 desktop tests, 105 browser tests and 135 Android tests passed with no
+  skipped tests; Android lint, Python/Android interchange and `git diff --check`
+  passed too. The source fingerprint stayed unchanged. Commands and individual
+  logs are under `test-reports/regressions/core-20261117/summary.json`.
+  This is the core suite, not certification of the complete desktop test set.
+  The user requested stopping by midnight; remaining full-suite verification is
+  deferred. No new application build or live profile modification is needed for
+  these workflow/test/documentation changes.
+
+## Android 0.7.5 — recovery of the existing launcher widget
+
+- Reproduced the actual home-screen error “Hiba történt a widget betöltése
+  során” on the connected Android 11 / API 30 phone, ColorOS launcher 11.1.04,
+  existing widget ID 13. The earlier row-level Robolectric renders did not catch
+  this launcher-host failure. Both the widget and row layouts, and the existing
+  system-stored RemoteViews including their actions, inflated successfully in a
+  read-only probe on the phone's own framework. The launcher did not expose the
+  original exception in logcat, so the underlying cache failure is not proven.
+- Restarting only the launcher process restored the existing widget with its
+  original placement, background and real task list. No launcher data was cleared,
+  no widget was removed, and no application reinstall or runtime code change was
+  needed. This is recovery of a stale host state, not a new APK or a claimed fix
+  for all future launcher failures.
+- Verified Open/All filtering in both directions, opening and cancelling the add
+  dialog, and opening/leaving the task actions/sorting dialog on the real widget.
+  No task was created, renamed, checked, reordered or deleted; the original filter
+  was restored. Final home-screen inspection confirms the heading and task rows
+  are visible and the loading error is absent. Added the real launcher-host
+  verification to the mandatory publication/upgrade gates in AGENTS.md.
+- Evidence: `test-reports/widget-076/` contains the native inflation probe,
+  before/after UI hierarchies and one-shot phone screenshots, plus `recovery.json`.
+  Removed the temporary probe and UI dump from the phone. No continuous screen
+  capture or Windows desktop capture session was started. Public files unchanged.
+
+## 2.50.5 / Android 0.7.5 — common phone budgets (local preview)
+
+- Confirmed the actual phone already had usage access and its covering service
+  enabled, and received nine common budgets, but no Android members or action
+  plans. Desktop selection discarded Android package identities; shared budget
+  transport also omitted complete restriction plans.
+- Desktop membership now includes connection-scoped phone app inventories and
+  existing phone activity/game history. Unused installed apps are included after
+  sync. New phone memberships default to all linked devices unless an explicit
+  scope was selected. Mixed app/site/Android budgets retain separate controls;
+  Android uses covering, without authorizing Windows closing actions.
+- Optional canonical action plans now round-trip through the encrypted shared
+  registers. Legacy records are upgraded once; tombstones remain deleted and
+  explicit Android member removals remain authoritative. Native phone edits
+  preserve other platform options, hidden Windows-only actions, exact second
+  values, dormant enforcement settings and the phone's covering save allowance.
+  Synced break edits retain the active end and completed repeat baseline.
+- Full plans travel in `scoped_rules_v2`; the original `scoped_rules` remains
+  readable by strict older clients. The frozen public 2.49.1 snapshot reader
+  accepts the new envelope, while new clients retain its full plans. Another
+  38 sync/transport checks passed after this compatibility adjustment.
+- 98 budget/editor/update tests and 98 sync/companion/restriction tests passed.
+  Four delivery-gate regression tests passed. HU/EN Qt test-window renders at
+  1000x760 and 1280x900 show the new mixed Android/site controls; no desktop
+  capture session was started. Frozen Python/extension sources match in 163
+  checks. Logs and renders: `test-reports/phone-budgets-2505/`.
+  Seven additional countdown/phone UI checks cover mixed member selection and
+  keep Windows countdown controls away from Android-only targets.
+- `AGENTS.md` now records the required publication gates. Run
+  `python packaging/verify_delivery.py` after preparing a public version, and
+  again with `--online` after publishing. A local preview deliberately fails
+  the source/public version match. The live client fetch, both remote README
+  links and the downloaded public 2.49.1 installer were checked together:
+  47,984,640 bytes, matching SHA-256. The user reports manually updating the
+  laptop; its earlier missing automatic notification was not reproduced there.
+- Local delivery only: the public downloads, manifests and READMEs are unchanged.
+- Final Android package: 135 unit/Robolectric tests, lint, Python interoperability
+  and stable signing-certificate verification passed; the v2-specific native
+  edit/export test was also rerun. Final Windows installer: 105 disposable-profile
+  installation/upgrade/uninstall checks and 22 native RTSS checks passed, plus
+  source/payload secret audits and Defender scans. Its extracted files match
+  the build, and the installed binary/payload match that verified package.
+- Upgraded and opened the actual Windows 2.50.5 and Android 0.7.5 installations.
+  Complete desktop profile/program backup and encrypted phone snapshot/original
+  APK are under `%LOCALAPPDATA%/KeepImprovingDev/backups/phone-budgets-2505-*`.
+  All 24 desktop and 13 phone preservation checks passed after startup/sync;
+  original Android UID, install time, usage permission and bound covering service
+  remain intact. Two authenticated encrypted USB cycles preserved cloud guards.
+- Read-only paired-profile verification confirms 93 phone apps are selectable
+  on Windows and all nine common budget values/plans match on both devices.
+  Existing membership is preserved: one category budget includes Android by
+  category; no individual Android packages were added on the user's behalf.
+  Windows executables/websites and Android packages remain separately selected
+  members of the same common budget. Actual phone overlay timing was exercised
+  with isolated native tests; no temporary restrictions were inserted into the
+  user's live budgets. Evidence: `shared-live.json`, `upgrade.json`,
+  `phone-upgrade.json`, `installer-provenance.json` and `usb-sync.log` in the
+  report directory above.
+
+## 2.50.4 — stable budget saves and action order (local preview)
+
+- Reproduced an edited break restarting from the day's original usage instead
+  of its last completed interval. Existing breaks now retain that interval,
+  their ongoing end time and the completed daily-clock marker. Interval edits
+  use the same baseline; adding target-specific options carries the old state.
+  An unrelated action edit also preserves a granted save countdown, while
+  removing its restriction still cancels a pending close.
+- Reproduced a modified hidden session-count field replacing a selected
+  one-minute usage interval during Save. Draft restoration/save now considers
+  only the active timing field, and inactive control callbacks cannot switch
+  modes. Reopening a session action no longer seeds its minute field with the
+  old 172800-second sorting sentinel (which was clamped to 1440 minutes).
+- Action cards remain in saved/addition order through edits, language changes,
+  save and reopening. Existing legacy actions remain first. Time edits no
+  longer schedule widget reordering or mutate the saved step list.
+- Fourteen new runtime/editor regressions cover these failures, exact unchanged
+  settings, unrelated budgets and valid due actions. A disposable copy of the
+  current settings also passed unchanged saves of all ten budgets without a
+  configuration difference; synchronization credentials were removed from that
+  fixture. HU/EN Qt renders at 1000×760 and 1280×900 confirm the stable layout.
+  Evidence is in `test-reports/budget-edit-2504/`. No desktop capture was started.
+- All 169 targeted runtime/UI checks pass (168 in the final combined run and
+  one additional inactive-field test). The installer passes secret/Defender
+  scans, all 105 isolated installer checks and 22 native RTSS checks. All 162
+  bundled Python/extension source comparisons match. The actual installation
+  and profile were backed up, upgraded to 2.50.4 and reopened; all 24 preservation
+  checks pass before and after restart, including history, credentials, saved
+  settings, unfinished drafts and per-game exclusions. Public README/download
+  files are unchanged, and nothing was published.
+
+## 2.50.3 — isolate stale browser observations (local preview)
+
+- Read-only examination of the original 34 Facebook intervals found four gaps
+  labeled browser/other within continuous Brave foreground intervals, two gaps
+  exactly covered by Snipping Tool, one Facebook link-host transition and three
+  gaps without a recorded foreground identity. The remaining 24 include the
+  first interval and 23 evidenced activity switches. These are evidence groups,
+  not declarations that the historical visits are false. The old ledger has no
+  tab/observation provenance sufficient to classify individual false visits.
+  No interval was deleted, merged or rewritten. The private ignored audit and
+  Hungarian CSV are in `test-reports/session-audit-20261115/`.
+- An isolated reproduction demonstrated one real Facebook visit becoming two:
+  a cached Facebook observation was reused after returning to a different site
+  before its extension report arrived. Native foreground contradiction times,
+  source timestamps, out-of-order rejection and extension event generations now
+  prevent this path. A genuine subsecond return still counts separately. No
+  one-minute merge, short-visit filter or usage-time adjustment was introduced.
+- Nine targeted desktop tests and 47 extension tests pass. They cover delayed
+  stale requests, newer observations, expiry, private/locked state, missing
+  native identities, timestamp validation and tab/window changes during async
+  work. A disposable headless Brave/desktop integration also passes: worker
+  restart, offline usage/budgets/focus controls, reconnect and replay without
+  duplicate time. Evidence: `test-reports/session-2503/`. No desktop capture
+  session was started.
+- The 54-test browser suite and nine session-history tests pass. The broader
+  68-test focus run exposed one stale pre-task-navigation expectation and two
+  offscreen-only native UI failures. The navigation expectation now includes
+  Tasks; all three checks pass using the Windows Qt platform. The other 65 focus
+  checks passed in the initial run. The final targeted observation suite has
+  nine tests, including a later-added unavailable-foreground guard.
+- The final installer passes Defender/secret scans, 105 isolated installer and
+  22 native RTSS checks, and all 162 frozen-source comparisons. A first installer
+  audit ran out of disk space; only duplicate generated payload.zip files were
+  removed, retaining source, installers and profile backups, and the complete
+  package checks were rerun successfully. The actual installation was backed
+  up, upgraded to 2.50.3 and reopened. All 24 preservation checks pass before and
+  after restart; the live local bridge responds successfully. The 34 audited
+  historical intervals remain unchanged. Public downloads/README versions and
+  server configuration are unchanged; nothing was published.
+
+## 2.50.2 / Android 0.7.4 — compact widgets and reliable opening (local preview)
+
+- Windows widget opening now restores minimized and closed-minimized windows,
+  brings off-screen windows back to an available monitor and uses the native
+  restore path already used by the main window. The minimized reopening failure
+  was reproduced before the fix. All eight task UI tests pass, including the
+  actual header button and recovery cases; HU/EN Qt renders cover the main list,
+  statistics and compact widget. Evidence: `test-reports/widget-2502/`.
+- The matching Windows installer passes Defender/secret scans, all 105 isolated
+  package checks and 22 native RTSS checks. All 162 bundled Python/extension
+  comparisons match. A first package check caught an extension-version mismatch;
+  the corrected final package passes every check. The user's actual installation
+  was backed up, upgraded to 2.50.2 and restarted, with all 24 profile/payload
+  preservation checks passing both before and after restart.
+  Live accessibility-only inspection could not confirm the installed widget:
+  the helper reported a minimized window and intervening user input. The widget
+  opening/reopening checks therefore refer to the isolated Qt tests; no desktop
+  screen capture was started to work around the interaction conflict.
+- Android 0.7.3–0.7.4 reduces normal rows to 40 dp, puts the grip on the left and
+  offers per-widget backgrounds through the heading: plain, forest, mountains,
+  night, sunset or an imported photo. Imports have bounded size/resolution,
+  orientation handling, private metadata-free copies and cancel-safe drafts.
+  Rounded corners and a dark scrim are rendered into cached backgrounds because
+  the physical Oppo launcher does not honor image outline clipping.
+- The left grip opens a small floating ordering window with real native dragging,
+  an insertion line, edge scrolling, sibling boundaries and automatic saves.
+  Selected-row actions remain available there without launching MainActivity.
+  Pending writes survive rotation; stale connection/concurrent sibling changes
+  fail safely. Icons retain square proportions and drag shadows stay aligned
+  with the left handle.
+- All 128 Android tests, lint, encrypted interoperability and APK signing checks
+  pass. Native HU/EN renders and RMX2002 checks cover compact rows, appearance
+  save/cancel, system image chooser cancellation and a native drag/drop onto the
+  same row without changing real task order. Full reorder cases use isolated
+  fixtures. The verified 0.7.4/code 19 APK is 221822 bytes, SHA-256
+  `5c67a4ba4fa15ad5583fde6b72b16721596af638ac80e7f4e71929e5994091d0`.
+- The original phone APK and encrypted snapshot were backed up. The actual phone
+  was upgraded in place; all 13 profile preservation checks and both encrypted
+  USB exchange rounds pass. Evidence: `test-reports/widget-073/` and
+  `test-reports/widget-074/`. No sample tasks were added to the real profile.
+- No desktop capture session was started. These changes remain local; public
+  README/download versions, server configuration and synchronization schema are
+  unchanged, and nothing was published.
+
+## Android 0.7.2 — task management from the launcher widget (local preview)
+
+- The existing home-screen widget now supports main/subtask creation, title
+  editing, independent completion and parent cascades, today's commitment,
+  sibling ordering, completed-task visibility/reopening and cancellable deletion.
+  Overflow actions expand inside the selected row. Text entry uses a styled,
+  floating Activity over the launcher, with a separate non-recents task affinity;
+  no widget operation starts MainActivity. Saving shows progress, keeps failed
+  drafts and retains a pending save through activity recreation without duplicate
+  additions. Hidden completed siblings keep their positions during reordering.
+- The widget uses the existing shared PhoneTodos transactions and encrypted sync.
+  Every completion retains its dated receipt, regardless of priority. Widget
+  presentation state is scoped by widget ID and connection; stale connections
+  cannot write to a new list. Updates remain event-driven with a daily alarm.
+- All 117 Android tests pass, including nine new widget/editor tests. Lint,
+  desktop interoperability and the APK/signing-certificate checks pass. Native
+  HU/EN renders cover 220/260 dp widget widths and 280/320 dp floating editors.
+  Evidence: `test-reports/widget-072/`; the verified APK is
+  `dist/KeepImproving-Android-0.7.2.apk` (202486 bytes, SHA-256
+  `68cf1178f51f00e494a9e95b1e7cd9d2e4622c9b335fd8cfaddc36fcd1ddd2ea`).
+- Backed up the RMX2002's original APK and encrypted snapshot, then upgraded in
+  place to 0.7.2/code 17. All 13 preservation checks pass and both encrypted USB
+  exchange rounds succeeded. The existing Oppo launcher widget initially showed
+  a load error after replacement; an options/resize-triggered provider refresh
+  recovered it and the original dimensions were restored. Physical taps verified
+  add, rename and subtask dialogs over the launcher, cancellation returning to
+  the launcher, inline actions, delete confirmation/cancellation and both filters.
+  A final encrypted export confirmed all actual task registers were unchanged
+  by this UI check. The widget remains available on the home screen.
+- No sample tasks were added to the real profile; no desktop capture session was
+  started. Windows remains at the locally installed 2.50.1. No server schema,
+  public downloads or README version changed; nothing was published.
+
+## 2.50.1 / Android 0.7.1 — direct task-list editing (local preview)
+
+- Removed the separate task-entry/action bars. The list ends in an inline add
+  row; each main task has an inline subtask plus. Titles edit in place (Windows
+  double-click/F2, Android tap), while dotted handles reorder siblings and the
+  row star toggles today's commitment. Deletion remains cancellable in the local
+  menu. The independent desktop widget uses the same list. Android's launcher
+  widget add action now focuses the list's inline entry instead of a dialog.
+- Native editor drafts survive synchronization refreshes; Windows Enter/Escape
+  commits/cancels and a failed rename retains its unsaved text. Android preserves
+  the caret and activity-state drafts, prevents duplicate pending additions and
+  saves an edited title before switching to another row. Drag ordering keeps
+  hidden completed siblings in their slots and cannot change a task's parent.
+- All 30 affected desktop model/UI/translation tests pass, including real Qt
+  editor key events, parent cascades, inline subtask creation, failure recovery,
+  hidden-view query suppression and history. HU/EN test-window renders cover
+  1000×700, 1280×900 and the 490×480 desktop widget. Android renders cover 393/320 dp.
+  No desktop screen-capture session was started. Evidence: `test-reports/todos-2501/`.
+- All 108 Android tests, lint, interoperability and APK signature checks pass.
+  The Windows installer passes Defender/secret checks, all 105 isolated package
+  checks and 22 RTSS checks; 162 bundled-source comparisons match. The user's
+  actual Windows installation was backed up, upgraded to 2.50.1 and reopened.
+  All 24 preservation checks pass, including task history and pairing. After
+  USB reconnection/authorization, the RMX2002 was backed up and upgraded in place
+  to Android 0.7.1. All 13 phone preservation checks pass, including the existing
+  task registers/history. Both encrypted USB exchange rounds succeeded. The
+  actual phone's updated task list was opened and visually checked; no sample
+  tasks were added to the user's profile.
+- The encrypted task records, statistics semantics and service configuration are
+  unchanged. This is a local preview; public downloads/README versions remain
+  untouched until publication is explicitly requested.
+
+## 2.50.0 / Android 0.7.0 — tasks, commitments and quiet browser recovery (local preview)
+
+- Added shared tasks with independently checked subtasks, parent completion
+  cascades, sibling ordering, renaming and cancellable deletion. Every completed
+  task/subtask has dated history, including ordinary tasks. Daily commitments
+  have an amber background, accent border/stripe and bold label; completed
+  commitments turn green. Earlier receipts retain their titles after rename,
+  deletion and later reopening. Missed days need no midnight process.
+- Field registers and tombstones use the existing encrypted statistics/USB
+  envelope. Tests cover offline merge convergence, tie-breaking, connection-code
+  isolation, malformed imports, same-day undo, late completion, non-duplication,
+  reset boundaries and Python/Android interoperability. No server schema,
+  hosting plan, grants or credentials change.
+- Windows has a task page, statistics history and independent desktop widget.
+  Android has the same flows and a resizable native launcher widget. Widget
+  completion uses the same transaction as the full app. Visible desktop views
+  cache their revision/day; hidden views perform no task queries. Android
+  widget refreshes follow edits, sync and day boundaries without network polling.
+- Browser opening-choice connection failures now uncover the current and parked
+  pages. Recovery cannot introduce another question in the current visit.
+  Subsequent visits retain configured opening questions; unrelated intentional
+  restrictions keep their policy. Retired extension surfaces can be cleared
+  without reloading. All 101 JavaScript tests pass. A disposable real Brave
+  profile verifies repeated activity/control/continuity interruptions, preserved
+  page identity, background tabs, scroll and unsaved inputs, and later choices.
+- All 194 Python tests across 15 affected modules pass. Final task-model/UI
+  reruns also pass. Integration tests caught and fixed reentrant Qt item deletion
+  during checkbox signals. Android migration tests retain history/rules and the
+  legacy page-6 settings link; Tasks uses the new page-7 route.
+- All 106 Android tests, lint, APK signature verification and the Android-to-
+  Python payload interoperability checks pass. The authorized RMX2002
+  was upgraded in place to 0.7.0; its UID, original install time, pairing, device
+  identity and prior counters remain intact. Live newer shared-rule revisions
+  were checked against the paired desktop. Its native widget was pinned and
+  the widget's add action opened the task dialog without creating sample data.
+- Final installed-device testing exposed an existing session-export hotspot:
+  catalog lookup repeated for every visit in every day window, exceeding the
+  bridge's eight-second deadline. Per-export executable resolution caching
+  reduced a copied-profile snapshot from 7.708 s to 0.725 s with identical
+  session counts. Thirty session/sharing/synchronization regression tests pass;
+  the new 1,600-interval case also verifies exclusion changes on the next export.
+- Qt-only renders cover HU/EN at 1000×700 and 1280×900, plus a 490×480 widget.
+  Android test-window renders cover both languages at 393 and 320 dp. No desktop
+  screen-capture session was started. Evidence: `test-reports/todos-2500/`.
+- The final Windows installer passed Defender/secret checks and all 105 isolated
+  install/upgrade/uninstall checks plus 22 native RTSS checks. Its extracted
+  payload matches the build; 161 bundled Python/extension source checks pass.
+  The actual local installation was upgraded to 2.50.0 and reopened after a
+  complete profile/program backup. All 23 desktop and 12 phone preservation
+  checks pass after startup. Both encrypted USB exchange rounds succeeded with
+  the final installed binaries; cloud quotas/cooldowns were preserved.
+- This is a local preview. Public README downloads and the published update
+  manifest remain on the previously published version until publication is
+  explicitly requested.
+
+## 2.49.5 — broader correctness and performance pass (local preview)
+
+- Reproduced five missing regression cases: the shared-countdown shortcut crashed
+  after returning to the budget list or edited the previously selected budget;
+  saving an unchanged focus configuration interrupted foreground accounting;
+  non-executable foreground identities could reach countdown validation and
+  abort a measurement tick; Settings/Focus refreshed the hidden game library
+  every second; draft warnings compared every pair of budgets even with the
+  editor closed. These cases now have focused regression coverage.
+- The shared-countdown shortcut explicitly targets that budget, including its
+  preview duration, and preserves other drafts. Unchanged focus settings skip
+  reconfiguration; an actual tracking change still applies and persists.
+  Executable validation is shared with budget targets and needs no filesystem
+  query. Existing history is retained.
+- Only the visible game library refreshes its cards. Statistics keeps its
+  refresh interval, while tracking, tray updates and Hub work continue. The
+  library now prepares restriction state once and reads launch paths once per
+  refresh instead of repeating both for every card twice. Actual launches still
+  run a fresh policy check. Warning scans only compare the edited budget with
+  others, and skip the closed editor.
+- `tests/quality_performance_smoke.py` reproduces a synthetic profile with 200
+  additional games and 40 budgets. Median Settings tick work fell from 685.448 ms
+  to 0.282 ms; a library render fell from 705.482 ms to 76.423 ms (89%). Library
+  SELECTs fell from 409 to 4 per render. These measurements describe this local
+  fixture, not a guaranteed speedup on every computer.
+- `tests/test_quality_regressions.py` exercises the affected flows and fresh
+  launch checks. All 1,256 Python tests across 101 modules and all 98 browser
+  tests passed without skips. The first broad run exposed a card-tooltip update
+  ordering regression in the optimization; it was fixed before packaging, and
+  the complete affected module passed again. Fifteen affected modules were
+  rechecked against the final source after the broad run.
+- Qt-only renders cover HU/EN library windows at 1000×700 and 1280×900 and the
+  shared-countdown editor at 780×700. No desktop capture was started.
+- The frozen runtime matches all 120 application source modules. All 105
+  installer checks and 22 native RTSS self-checks passed on disposable profiles.
+  The actual local installation and full profile were backed up, upgraded to
+  2.49.5 and opened. All 23 profile/payload checks passed again after startup,
+  and the running application's window responds. Full-suite, benchmark and
+  local delivery evidence is recorded under `test-reports/quality-pass-2495/`.
+
+## 2.49.4 — overlapping budgets keep the activity's countdown position (local preview)
+
+- A second cause of movement was reproduced with a YouTube budget and a broader
+  clock-based closing budget. The editor's saved preview appeared at (137, 219),
+  but the live countdown jumped to the closing budget's (1666, 588) when that
+  event became nearer. The 2.49.3 fixed-layout change did not address this case.
+- Countdown appearance now comes from the most specific eligible budget for
+  the activity, independently of which event is next. Direct activity matches,
+  longer website matches and narrower groups take precedence; equal matches use
+  a stable budget ID. Explicit activity styles retain priority. Hidden counters
+  remain excluded. The activity editor uses the same fallback order.
+- Both desktop and RTSS paths keep this appearance across event changes.
+  Event ordering, deadlines, restrictions, accounting and the saved positions
+  of other budgets are unchanged. `tests/test_countdown_scope.py` covers the
+  complete preview/edit/save/live flow, the upcoming clock restriction, custom
+  activity overrides, hidden countdowns, RTSS and deterministic precedence.
+- All 141 tests in 12 related modules passed. Qt-only live renders in HU/EN at
+  1000×700 and 1280×900 confirm the saved preview position through both events;
+  no desktop capture was started. Read-only checks also confirm the actual
+  profile's YouTube/Studio positions resolve to its saved YouTube budget.
+- The frozen runtime matches 120 source modules. All 105 installer checks and
+  22 native RTSS self-checks passed. The real local installation was backed up,
+  upgraded and opened; all 23 profile/payload checks passed after startup.
+  Evidence: `test-reports/countdown-scope-2494/`. Publication is not requested.
+
+## 2.49.3 — stable countdown placement (local preview)
+
+- Reproduced movement without editing: changing the next-event label or hiding
+  the optional daily total resized the overlay and moved the centered digits.
+  The desktop overlay and position preview now reserve the same translated
+  three-row layout for every event. Empty rows stay transparent. Font metrics
+  are cached across event changes; saved coordinates and monitor selection are
+  unchanged.
+- Detailed RTSS countdowns use the same reserved layout and a transparent
+  bounding sprite so right/bottom anchoring stays stable when a row disappears.
+  The existing compact RTSS option and digit-atlas cache remain available.
+- `tests/test_countdown_position.py` checks all event labels with/without totals
+  in HU/EN, edge/interior anchors, hide/show, fresh windows, saved settings,
+  1280×720 / 1920×1080 geometry and 8–72 pt text. RTSS checks cover fixed sprite
+  bounds, primary digit coordinates, transparent padding and cache reuse.
+  The initial desktop regression reproduced 136 position/geometry failures.
+- All 124 tests across 10 related modules passed. Qt-only HU/EN renders at
+  1000×700 and 1280×700 confirm matching desktop/RTSS sprite layouts without
+  desktop capture. The frozen application matches 120 source modules; all 105
+  installer checks and 22 native RTSS self-checks passed. The actual local
+  installation was backed up, upgraded and opened, with all 23 profile/payload
+  preservation checks passing again after startup. Verification evidence:
+  `test-reports/countdown-position-2493/`. Publication is not requested.
+
+## 2.49.2 — faster native budget editing and saving (local preview)
+
+- Profiling identified unnecessary reconstruction of the action editor during
+  save and return to the budget list. List-only refreshes now skip that form;
+  reopening loads the saved values. Failed saves retain the current form and
+  input. Cancellation, deletion and draft discard also avoid hidden forms.
+- Action cards, target controls and opening-choice fields are parented before
+  construction. Draft wiring inspects each widget only once and rejects unrelated
+  GUI events before walking the widget hierarchy. The duplicate schedule refresh
+  during budget saves is removed; tracking and restriction timers are unchanged.
+- A reproducible synthetic benchmark uses seven budgets, 6,400 session rows and
+  nine repeated edit/save cycles. Against commit `aa8ccbc`, median save time fell
+  from 225.05 ms to 38.58 ms (83%); opening the editor fell from 203.76 ms to
+  138.29 ms (32%). These are local fixture measurements, not guarantees for all
+  profiles or hardware. Run `tests/editor_performance_smoke.py` with an output
+  directory and optionally `--baseline-ref aa8ccbc` to repeat the comparison.
+- 205 tests across 15 modules pass, including a targeted rerun after
+  correcting an existing test clock that assumed system uptime below 100,000
+  seconds. The same failure was reproduced against the published source.
+  Regression checks cover multiple drafts, incomplete inputs, save failure and
+  retry, cancellation, newly added controls and reopening saved choice values.
+  Qt-only renders check HU/EN question and warning editors at 1000×700 and
+  1280×900 without starting desktop capture. Build and local upgrade evidence:
+  `test-reports/editor-performance-2492/`. All 105 installer checks passed. The
+  actual local installation was backed up, updated and opened; all 23
+  profile/payload checks passed again after startup. Publication is not requested.
+
 ## 2.49.1 — media activity and opening-question repeat delay
 
 - The local idle policy can optionally treat audible media as activity, using
@@ -1842,3 +2516,82 @@ nested `.env` and SQLite profiles, archive traversal, invalid frozen archives,
 public publishable keys, and redacted findings. Use a build environment with
 PyInstaller installed. Audits are detection evidence, not a proof that no future
 secret or vulnerability can exist.
+
+## Android 0.7.8 local notification fix (2026-12-03)
+
+- Desktop-only rules no longer produce synthetic daily expiry notices on Android. Queued expiry is discarded if the relevant daily limit was removed, no longer applies to this phone, or belongs to a previous rule day. Explicit usage reminders and a real zero-duration Android cap still work.
+- `./check.ps1 -Platform android` passed: 143 tests, Android lint, and Windows/Android interoperability. The local APK built with `android/build.ps1` passed signature and published-certificate matching checks. The previous local APK was backed up.
+- Real-phone upgrade and live notification behavior have not been verified. ADB initially listed no authorized device. Brave Android domain accounting is not part of this fix.
+
+## Android 0.7.9 local Brave website budgets (2026-12-03)
+
+- Added a separate, optional Brave address-bar service and a local domain ledger for explicitly configured linked website budgets. Only aggregate usage for those budgets goes to connected peers; the local website breakdown and app covering's separate permissions remain distinct.
+- ./check.ps1 -Platform android passed: 151 Android tests, Android lint, and Windows/Android interoperability. 11 focused Windows device-sharing and phone-budget tests passed. Regressions cover the v7 profile upgrade, disabled permission, unconfigured sites, covered time, clock and renewal boundaries, combined shared accounting, and duplicate prevention.
+- android/build.ps1 built the local signed KeepImproving-Android-0.7.9.apk. APK signature, prior signer compatibility, and the distribution SHA-256 were verified. Not published.
+- No unique authorized physical Android device was available; no on-device upgrade or Brave check.
+- Follow-up: The Realme 6s authorized ADB. In-place APK upgrade succeeded, package version 0.7.9 was verified and MainActivity launched. Brave accessibility opt-in was off; live website measurement remains unverified.
+
+## Android 0.7.10 zero-minute block notifications (2026-12-03)
+
+- The linked Blocked Sites rule has a zero-second allowance. Android now keeps zero-minute restrictions but suppresses generated expiry notices and the countdown card for those rules. Pending zero-minute notices are discarded; positive daily expiry and explicitly configured actions are unchanged.
+- android/build.ps1 passed all 152 Android tests, lint, and Windows/Android interoperability. Regression coverage includes zero-minute enforcement without an expiry notice across day renewal, and suppression of stale queued zero-minute notices alongside delivery for a positive cap.
+- The local APK passed signature, existing certificate and distribution hash checks. In-place installation on the Realme 6s succeeded; version 0.7.10 and retained Brave opt-in were confirmed. Nothing was published.
+- The phone remained behind its lock screen, so no live foreground website or shared-allowance timing trial was completed.
+
+## Android 0.7.11 mobile Brave subdomains (2026-12-03)
+
+- Physical Realme 6s reproduced the missed budget in 0.7.10: Brave showed m.soundcloud.com, while the shared rule lists soundcloud.com. The app now uses the same dot-delimited descendant matching as Windows and retains only the most specific applicable configured domain, not the observed subdomain or full URL.
+- android/build.ps1 passed all 152 Android tests, lint and interop. Updated tests exercise mobile redirects, unrelated domains with superficially similar names, and storage of only the configured identity in the local ledger.
+- The signed, SHA-256-checked 0.7.11 package was installed in place, preserving the app and Brave permission. On the real phone, foreground SoundCloud showed the active SoundCloud budget chronometer; the unrelated example.com control did not show a budget counter. The Windows-side import had not confirmed a SoundCloud increment as of this check, so live cross-device receipt remains unverified. Nothing was published.
+
+## Android 0.7.13 notification shade budget card (2026-12-03)
+
+- Reproduced on the Realme 6s with Android 0.7.11: opening the system notification shade removed the SoundCloud card. 0.7.12 preserved it but the live countdown did not resume on shade close. 0.7.13 retains the active budget card with a paused numeric value and recognizes the return to Brave despite a stale System UI foreground event. This retention applies to the card only and does not change allowance or enforcement settings.
+- android/build.ps1 passed all 154 Android tests, lint, and Windows/Android interoperability. The added regressions verify paused numeric text, resume, removal outside the budget, and reconciliation of the system panel with the fresh Brave window. APK signature, prior signer and SHA-256 verified.
+- Installed 0.7.13 in place on the Realme; existing Brave permission retained. The real Android notification manager reported the SoundCloud card running before the shade opened, the same card present with its chronometer stopped while the shade had focus, the card running again after returning to Brave, and no SoundCloud card on unrelated example.com. The numeric text is covered by the automated assertion; a separate visual inspection was not done because the phone locked. No public release.
+
+## Android 0.7.14 easier daily navigation (2026-12-03)
+
+- Added persistent Today, Budgets, Focus and Tasks tabs, a Today summary of applicable positive time budgets, budget shortcuts, name search, and clearer per-card time and on/off/block states. The notification selects the corresponding budget. Sync remains in Settings, with a shortcut and status on Today; Brave setup is easier to find. No measurement, limits, notification settings or syncing rules were changed.
+- All 155 Android tests, lint, interop, APK signature and matching certificate checks passed. The UI regression exercises Hungarian and English, 320dp/393dp layouts, Today shortcuts and ordering, block/no-limit separation, accented search, the connection shortcut, the bottom navigation and the budget notification destination. Both fixture renders were inspected.
+- The SHA-256-verified 0.7.14 APK was installed in place on the Realme 6s. The Brave accessibility opt-in remained enabled. Verified the Today heading, all four tabs, and opening the Budget search dialog from the real device. Returned to Today without saving or changing a budget. No public release.
+
+## Android 0.7.15 optional Brave daily website totals (2026-12-03)
+
+- Added a default-off switch in the Brave settings card, tied to the current connection group. Only the exact configured website identity and daily total enter the existing encrypted activity payload. Local per-site sessions, full addresses and visit timestamps stay out of the payload.
+- Android tests, lint and interop passed. The cross-runtime fixture shows the opt-in total in the existing desktop Websites view, separately from application time, and verifies that the next opt-out snapshot replaces imported totals without deleting local history or echoing remote rows.
+- The SHA-256 and signing-certificate verified APK was installed in place on the Realme. Brave permission remained enabled, but the phone was locked and the new sharing switch was not turned on. No new personal website statistics were sent during testing. The desktop database already contained December 3 app usage for the phone before this change. Nothing was published.
+
+## Windows 2.50.9 Android time in Everything and task history placement (2026-12-03)
+
+- Reproduced that incoming phone application rows existed in the desktop profile, but the live Statistics data model applied Windows executable validation to Android package identifiers and filtered them out. Game history uses a separate reader and was unaffected. The fix keeps valid Android identities in the existing application and Everything views; no extra filter or phone button.
+- In Everything, Android Brave website totals replace part of the Brave application time, not add to it. Tested with phone application/browser/site fixtures and a read-only check of the actual profile (4,220 seconds in Everything, including 119 seconds attributed to configured sites). The chart also shows per-device totals directly.
+- Moved completed tasks and commitments from Statistics to the Tasks page; the existing history and date controls are preserved.
+- 93 focused Windows tests and 111 browser tests passed. The final package passed secret and Defender scans, hash verification and all 105 disposable-profile bundled installer checks. Installed Windows 2.50.9 on the development PC in place, verified the retained profile and that the resident restarted. No public release.
+
+## Android 0.7.16 screen-off and keyguard usage accounting (2026-12-03)
+
+- The previous UsageLedger failed both reproductions: a late activity resume while the screen was off, and a resume before keyguard was dismissed. Android's event log on the Realme independently showed that a resume can precede its keyguard-hidden event.
+- Persist display and keyguard state with the app-usage checkpoint. Off-screen and locked time cannot accrue to the app, even across collections. If a visibility event is delayed, the live state suppresses the unverified open interval and an observed unlock permits future time only. Existing history is not rewritten.
+- Test coverage checks both regressions, missing and delayed display events, checkpoint boundaries, session count, and export of only the verified unlocked interval after reopen.
+- android/build.ps1 passed 161 Android tests (0 skipped), lint and Python/Android sync interoperability. The APK signature matched the existing signer, and its SHA-256 matched before an in-place install on Realme RMX2002. Verified version and retained initial install/usage access, and opened the app. Screen-off time itself was asserted by automated replay, not by reading or modifying the real user's history. No public release.
+
+## Local bug audit: Windows and Chromium 2.50.10, Android 0.7.17 (2026-12-04)
+
+- Browser clock rules now compare real local boundary instants during both daylight-saving transitions and construct the next day's wall-clock boundary without carrying a gap adjustment across dates. A tab that disappears during enforcement no longer reports a false disconnection, and other tabs still receive restrictions.
+- Windows Everything and the Android statistics view retain independently measured phone Brave site rows if the OS app total is missing or smaller. A larger Brave app total contributes only the excess; app-only and website-only filters, desktop site reconciliation, sync consent and the on-wire format are unchanged.
+- Red-to-green regressions cover the DST and tab-close cases, a phone site-only snapshot and partially reported Brave app time. The Windows regression also ran through the exact Statistics UI on a private desktop. The 34 focused desktop sync/media tests, 113 Node tests, and 162 Android tests passed. Android lint, cross-language interoperability, APK signature and SHA-256 verification passed. Evidence for the headless Brave continuity smoke is under test-reports/bug-audit-extension-continuity/.
+- Windows installer audits, digest and all 105 disposable-profile installer checks passed. Installed 2.50.10 and verified the retained database, resident process and source-matched Brave extension at its existing load path. Android 0.7.17 is signed and staged locally; no ADB device was present at the first verification. No public release.
+- The full regression run began under test-reports/regressions/audit-local-2510/; see summary.json for completion and any remaining failures.
+
+### 0.7.17 physical upgrade follow-up (2026-12-04)
+
+- The Realme reconnected. Installed the digest-verified APK in place, confirmed Android reported version 0.7.17 with the original first-install timestamp and usage permission, and opened the app. The existing TodoWidget remains bound to the launcher. That binding alone does not establish visible layout, scrolling, tap routing or a full widget interaction test.
+
+### 2.50.10 / 0.7.17 public release preflight
+
+- Both local installer builds passed secret and Defender scans and their 105 disposable-profile checks; the final public installer was also installed locally with the actual Windows profile retained and the Brave extension files verified in place. The Android APK was signed with the same certificate as 0.6.0 and upgraded the Realme in place.
+- An authentic public 2.49.1 installer was hash-checked and installed in a separate temporary profile. The exact old updater parsed the candidate manifest and downloaded the precise 2.50.10 installer bytes via a disposable HTTP response fixture, then prepared the installer. Upgrading the fixture retained language, a dummy sync group and a profile sentinel. The test_updates and test_update_install modules passed 29 checks on both old and current sources, including visible update notice and pending edits. The old 2.49.1 snapshot reader accepted the Android shared budget, Brave totals and sessions fixtures.
+- On the actual Realme home screen, five visible widget rows were present and scrolling changed them. The heading, task title and background each opened the Tasks screen. Disposable checkbox behavior is exercised by Android widget tests; no personal task was changed for the smoke test. Android 8 is still installable; historical screen and lock events are available starting with Android 9, so the public guide identifies the older-platform precision limit.
+
+- Full unchanged-source regression runner passed all 115 stages (1340 desktop tests, 113 browser tests, Android unit tests and lint, and desktop/Android interoperability). The final release matches the prepared Windows installer and signed Android APK verified above.

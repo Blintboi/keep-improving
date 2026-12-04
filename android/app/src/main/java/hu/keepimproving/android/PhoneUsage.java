@@ -1,12 +1,14 @@
 package hu.keepimproving.android;
 
 import android.app.AppOpsManager;
+import android.app.KeyguardManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.UserManager;
 import java.time.LocalDate;
@@ -23,6 +25,8 @@ final class PhoneUsage {
         if(!store.get("enabled","false").equals("true")||!context.getSystemService(UserManager.class).isUserUnlocked()) return;
         if(!allowed(context)) {store.resetCursor(System.currentTimeMillis());store.put("access_missing","true");return;}
         if(store.get("access_missing","false").equals("true")) {store.resetCursor(System.currentTimeMillis());store.put("access_missing","false");}
+        var observed=new UsageLedger.Visibility(context.getSystemService(PowerManager.class).isInteractive(),
+            context.getSystemService(KeyguardManager.class).isKeyguardLocked());
         long now=System.currentTimeMillis(); ZoneId zone=ZoneId.systemDefault();
         long start=store.number("cursor",LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli());
         String pkg=store.get("active",""),activity=store.get("activity","");
@@ -32,15 +36,28 @@ final class PhoneUsage {
         // One-time repair uses retained lifecycle evidence, never recredits old usage.
         boolean repairSessions=!store.get("session_activity_boundaries_v1","false").equals("true");
         long eventsStart=repairSessions?Math.min(start,Math.max(store.number("sessions_since",now),now-3*86400000L)):start;
+        // On upgrade or measurement reset bootstrap the screen gate, without replaying
+        // earlier usage or session rows. Normal passes use the saved checkpoint.
+        String display=store.get("usage_screen_on","");
+        String keyguard=store.get("usage_keyguard_locked","");
+        boolean seed=display.isEmpty()||keyguard.isEmpty()||start==now-3*86400000L;
+        long sessionStart=eventsStart;
+        if(seed)eventsStart=Math.min(start,now-3*86400000L);
         UsageEvents source=context.getSystemService(UsageStatsManager.class).queryEvents(eventsStart,now);
         if(source==null) return;
         ArrayList<UsageLedger.Event> events=new ArrayList<>(); UsageEvents.Event event=new UsageEvents.Event();
+        int sessionIndex=0;
         while(source.hasNextEvent()) {
             source.getNextEvent(event); int type=event.getEventType();
-            if(type==1||type==2||type==16||type==17||type==26||type==27)
+            if(UsageLedger.relevant(type)){
+                if(event.getTimeStamp()<sessionStart)sessionIndex++;
                 events.add(new UsageLedger.Event(event.getTimeStamp(),type,event.getPackageName()==null?"":event.getPackageName(),event.getClassName()==null?"":event.getClassName()));
+            }
         }
-        var result=UsageLedger.collect(new UsageLedger.State(start,pkg,activity),events,now,zone,(int)store.number("day_start",0));
+        var visibility=seed?UsageLedger.visibilityAt(events,start)
+            :new UsageLedger.Visibility(Boolean.parseBoolean(display),Boolean.parseBoolean(keyguard));
+        if(seed&&!visibility.visible()){pkg="";activity="";}
+        var result=UsageLedger.collect(new UsageLedger.State(start,pkg,activity,visibility),events,now,zone,(int)store.number("day_start",0),observed);
         PackageManager pm=context.getPackageManager();
         Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         var launcher=pm.resolveActivity(home,PackageManager.MATCH_DEFAULT_ONLY);
@@ -66,9 +83,11 @@ final class PhoneUsage {
                 PhoneShared.credit(store,slice,isGame);
                 if(allowed>0)store.add(new UsageLedger.Slice(slice.day(),slice.pkg(),allowed),app.name(),isGame);
             }
-            SessionTransitions.reconcile(store,events,now,repairSessions);
+            SessionTransitions.reconcile(store,events.subList(sessionIndex,events.size()),now,repairSessions);
             store.put("session_activity_boundaries_v1","true");
             store.put("cursor",Long.toString(result.state().cursor())); store.put("active",result.state().pkg()); store.put("activity",result.state().activity());
+            store.put("usage_screen_on",Boolean.toString(result.state().visibility().screenOn()));
+            store.put("usage_keyguard_locked",Boolean.toString(result.state().visibility().locked()));
             db.delete("coverage","finish>0 AND finish<=?",new String[]{Long.toString(now)});
             if(store.get("started","").isEmpty()) store.put("started",LocalDate.now().toString());
             db.setTransactionSuccessful();

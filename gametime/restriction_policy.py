@@ -39,7 +39,7 @@ def target_steps(plan, subject=None):
 
 def validate_targets(item):
     targets=item['targets']
-    if not isinstance(targets,dict) or not targets or set(targets)-{'app','site'}: raise ValueError('Invalid restriction plan.')
+    if not isinstance(targets,dict) or not targets or set(targets)-{'app','site','android'}: raise ValueError('Invalid restriction plan.')
     for scope,options in targets.items():
         allowed={'enabled','extension_minutes'}
         if item['kind']=='notify': allowed={'enabled','sound','popup'}
@@ -52,6 +52,7 @@ def validate_targets(item):
             if key in options and (type(options[key]) is not int or not low<=options[key]<=high): raise ValueError('Invalid restriction plan.')
         mode=options.get('break_mode',options.get('mode'))
         modes={'minimize','cover','close'} if scope=='app' else {'cover','close','redirect'}
+        if scope=='android':modes={'cover'}
         if item['kind']!='break' and scope=='app': modes.add('restrict')
         if mode is not None and (not isinstance(mode,str) or mode not in modes): raise ValueError('Invalid restriction plan.')
         if 'redirect_url' in options: redirect_url(options['redirect_url'])
@@ -288,7 +289,20 @@ class RestrictionState:
                                                 'grant': None, 'delivered': []})
                 signature = json.dumps(plans.get(key), sort_keys=True)
                 if row.get('plan') != signature:
-                    row['grant'] = None
+                    # Editing another action must not end an already promised
+                    # save countdown. The due-action check below releases it
+                    # when the restriction itself no longer applies.
+                    grant=row.get('grant') or {}
+                    if grant.get('carried') or grant.get('break_close'):
+                        # Cross-renewal/short-break grants outlive their due
+                        # action, but removing that action cancels its closure.
+                        def sources(plan):
+                            fields=('id','kind','time_mode','offset','clock_minute','break_mode')
+                            return {tuple(s.get(field) for field in fields)
+                                    for s in target_steps(plan or {'steps':[]},grant['subject'])
+                                    if s['kind'] not in ('notify','break') or s['kind']=='break' and s.get('break_mode')=='close'}
+                        if not sources(json.loads(row.get('plan','null'))) & sources(plans.get(key)):
+                            row['grant']=None
                     row['plan'] = signature
                 saved=row.get('grant') or {}
                 if saved.get('carried') and saved.get('subject','').startswith('site:') and now>=saved.get('until',0):
@@ -314,13 +328,28 @@ class RestrictionState:
         if not steps:
             row.pop('breaks',None); return
         states=row.setdefault('breaks',{})
+        previous=dict(states)
         valid={s['id'] for s in steps}
         for identity in list(states):
             if identity not in valid: states.pop(identity)
         for item in steps:
             spec=json.dumps(item,sort_keys=True); state=states.get(item['id'])
+            # Adding per-target options projects an old shared step into app:
+            # and site: identities; both inherit its existing usage interval.
+            if state is None and ':' in item['id']:
+                prior=previous.get(item['id'].split(':',1)[1])
+                if prior is not None: state=dict(prior)
             if not state or state.get('spec')!=spec:
-                state={'spec':spec,'next_at':item['offset'],'until':None}; states[item['id']]=state
+                old=json.loads(state['spec']) if state and state.get('spec') else {}
+                same_clock=item.get('time_mode')!='clock' or old.get('clock_minute')==item.get('clock_minute')
+                if state and old.get('time_mode')==item.get('time_mode') and same_clock:
+                    # next_at includes use before the previous completed break.
+                    # Keep that baseline when the interval changes, and retain
+                    # an ongoing break's end / a clock break's delivered marker.
+                    state=dict(state,spec=spec,next_at=state['next_at']-old['offset']+item['offset'])
+                else:
+                    state={'spec':spec,'next_at':item['offset'],'until':None}
+            states[item['id']]=state
             if item.get('time_mode')=='clock':
                 deadline=(budget.clock_deadlines or {}).get(item['clock_minute'])
                 if state.get('until') is not None and now>=state['until']: state['until']=None
@@ -350,6 +379,15 @@ class RestrictionState:
         selected={s['id'] for s in target_steps(self.plans[key],subject)} if subject is not None and key in self.plans else None
         return max((state['until']-self.now for identity,state in row.get('breaks',{}).items() if selected is None or identity in selected
                     if state.get('until') is not None and state['until']>self.now),default=0)
+
+    def choice_lock(self, key, subject, value):
+        if all(option.get('count_time', True) for option in value['options']):
+            return 0
+        budget = self.budgets[key]
+        if budget.used >= budget.limit:
+            return -1
+        remaining = self.break_remaining(key, subject)
+        return self.now + remaining if remaining else 0
 
     def early_break_steps(self,key):
         """Available saved breaks, independent of the foreground application."""
@@ -398,6 +436,9 @@ class RestrictionState:
             return 'cover' if subject.startswith('site:') else 'close'
         due=self.due(key,subject)
         regular=[s for s in due if s['kind'] not in ('notify','break')]
+        if not regular and any(s['kind']=='break' for s in due):
+            from .session_choices import selective
+            if selective(self.plans[key], subject): return ''
         selected=regular if regular else [s for s in due if s['kind']=='break']
         minutes=self.save_minutes(key,subject)
         restrict_mode=('close' if subject.startswith('app:') and

@@ -20,13 +20,36 @@
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
+        <activity android:name=".TodoWidgetTap" android:exported="false" android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity="hu.keepimproving.android.widget.tap" android:excludeFromRecents="true" android:noHistory="true" />
+        <activity android:name=".TodoWidgetEditor" android:exported="false" android:theme="@style/WidgetEditorTheme"
+            android:taskAffinity="hu.keepimproving.android.widget" android:excludeFromRecents="true" />
+        <activity android:name=".TodoWidgetAppearance" android:exported="false" android:theme="@style/WidgetEditorTheme"
+            android:taskAffinity="hu.keepimproving.android.widget" android:excludeFromRecents="true" />
+        <activity android:name=".TodoWidgetOrder" android:exported="false" android:theme="@style/WidgetEditorTheme"
+            android:taskAffinity="hu.keepimproving.android.widget" android:excludeFromRecents="true" />
         <service android:name=".SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".CollectionJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".ShieldService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="@string/protection_label" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/protection_service" />
         </service>
+        <service android:name=".BraveSiteService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="@string/brave_site_label" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/brave_site_service" />
+        </service>
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <service android:name=".TodoWidgetService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
+        <receiver android:name=".TodoWidget" android:exported="false" android:label="@string/tasks">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/todo_widget" />
+        </receiver>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" /><action android:name="android.intent.action.TIME_SET" /><action android:name="android.intent.action.TIMEZONE_CHANGED" /></intent-filter>
         </receiver>

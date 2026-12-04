@@ -44,7 +44,7 @@ def bedtime_occurrence(settings,wall):
         elapsed=(wall.date()-warning_day).days*1440+minute-plan.bedtime_warning_minute
         warning=(plan.bedtime_minute-plan.bedtime_warning_minute)%1440
         end=warning+(plan.bedtime_resume_minute-plan.bedtime_minute)%1440
-        if plan.bedtime_enabled and day.weekday() in settings.budget_active_days.get('computer-window',range(7)) and 0<=elapsed<end:
+        if plan.bedtime_enabled and settings.budget_switches.get('computer-window',True) and day.weekday() in settings.budget_active_days.get('computer-window',range(7)) and 0<=elapsed<end:
             return ('warning' if elapsed<warning else 'bedtime'),day.isoformat(),plan
     plan=day_settings(settings,today)
     day=today-timedelta(days=(minute-settings.budget_reset_minute)%1440<(plan.bedtime_warning_minute-settings.budget_reset_minute)%1440)

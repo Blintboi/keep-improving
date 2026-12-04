@@ -86,7 +86,7 @@ def _remaining_budget(settings, wall, used):
         for offset in (-1, 0, 1):
             day = period_day(wall,reset_clock(settings)) + timedelta(days=offset)
             night = day_settings(settings, day)
-            if night.bedtime_enabled and day.weekday() in settings.budget_active_days.get('computer-window',range(7)):
+            if night.bedtime_enabled and settings.budget_switches.get('computer-window',True) and day.weekday() in settings.budget_active_days.get('computer-window',range(7)):
                 deadline = _deadline(day, night, wall)
                 if deadline.timestamp() > wall.timestamp():
                     candidates.append((deadline, night))

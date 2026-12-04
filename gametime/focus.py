@@ -99,9 +99,9 @@ class FocusSettings:
         return bool(host) and (all_sites or any(matches(host,item) for item in sites))
 
     def app_excluded(self, path):
-        from .activity_identity import automatic_exclusion
+        from .activity_identity import automatic_exclusion,valid_app_path
         key=app_key(path)
-        return key in self.excluded_apps or (automatic_exclusion(key) and key not in self.included_apps)
+        return not valid_app_path(key) or key in self.excluded_apps or (automatic_exclusion(key) and key not in self.included_apps)
 
 
 class Focus:

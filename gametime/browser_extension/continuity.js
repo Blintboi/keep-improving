@@ -3,13 +3,18 @@ const CONTINUITY_LIMIT = 25000;
 const copyContinuity = value => JSON.parse(JSON.stringify(value));
 function localDay(stamp, minute) {
   const d = new Date(stamp * 1000);
-  if (d.getHours() * 60 + d.getMinutes() < minute) d.setDate(d.getDate() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const day = d.getDate(), year = d.getFullYear(), month = d.getMonth();
+  // Compare instants, not clock labels: nonexistent times move forward and
+  // a repeated autumn clock hour must not reopen yesterday's allowance.
+  const boundary = new Date(year,month,day,Math.floor(minute/60),minute%60);
+  const date = stamp*1000 < boundary.getTime() ? new Date(year,month,day-1,12) : d;
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 }
-function localClock(day, minute, renewal = 0) {
-  const [y,m,d] = day.split('-').map(Number), when = new Date(y,m-1,d,Math.floor(minute/60),minute%60);
-  if (minute < renewal) when.setDate(when.getDate()+1);
-  return when.getTime()/1000;
+function localClock(day, minute, renewal = 0, dayOffset = 0) {
+  const [y,m,d] = day.split('-').map(Number);
+  // Pick the civil date before constructing the clock so a DST-normalized
+  // time does not carry its one-hour shift into the following day.
+  return new Date(y,m-1,d+dayOffset+(minute<renewal?1:0),Math.floor(minute/60),minute%60).getTime()/1000;
 }
 function browserMember(members, path, host) {
   const app = (path || '').split(/[\\/]/).at(-1).toLowerCase(), site = host.replace(/^www\./,'');
@@ -104,6 +109,7 @@ function offlinePolicy(snapshot, now=Date.now()/1000) {
     const legacyDue=b.enforce && b.usage && b.used>=b.seconds;
     if (zero || legacyDue) kinds.push('cover');
     const requiresDesktop = b.steps.some(s=>s.session_choice);
+    if(!regular.length && !zero && !legacyDue && b.steps.some(s=>s.session_choice?.options?.some(o=>o.count_time===false))) kinds=[];
     // A disconnected choice is an in-page gate, never a navigation rule.
     // Otherwise each brief outage redirects every matching background tab,
     // then reconnect restores/reloads them and destroys the current visit.
@@ -135,6 +141,7 @@ class BrowserJournal {
       const record={kind:'sample',start:previous.at,end:stamp,host:previous.host || '',
         active:!!(previous.active && !observation.locked && !observation.idle),redirect:previous.redirect || '',timer:snapshot?.focus.running?snapshot.focus.token:''};
       if (snapshot && (record.active && snapshot.tracking || record.timer)) {
+        if(record.active && previous.unmetered?.length)record.unmetered=previous.unmetered;
         this.append(record);this.advance(record);
       }
     }
@@ -158,11 +165,10 @@ class BrowserJournal {
       let cursor=start;
       while (cursor<record.end) {
         updateBudget(b,cursor,[]);
-        const d=new Date(localClock(b.day,b.renewal)*1000);d.setDate(d.getDate()+1);
-        const end=Math.min(record.end,d.getTime()/1000);
+        const end=Math.min(record.end,localClock(b.day,b.renewal,b.renewal,1));
         if (end<=cursor) break;
         if (record.active && s.tracking && record.redirect!==b.id && browserMember(b.members,s.path,record.host)) {
-          b.used+=end-cursor;
+          if(!record.unmetered?.includes(b.id)) b.used+=end-cursor;
           const key=browserMember(b.members,s.path,'')?'app:'+s.path:'site:'+record.host;
           const previous=b.session_visit;
           if (!previous || previous.key!==key || cursor>previous.finish+.002) b.sessions=(b.sessions || 0)+1;
@@ -246,7 +252,7 @@ class BrowserContinuityWorker {
     for(const [key,value] of updated) this.savedChunks.set(key,value);
     this.savedThrough=v.seq;this.savedAck=v.ack;
   }
-  async sample(tab,host,redirect) {
+  async sample(tab,host,redirect,unmetered=[]) {
     const timeout=this.model.value.snapshot?.idle_timeout_seconds || 0;
     const state=chrome.idle?.queryState ? await chrome.idle.queryState(timeout || 60) : 'active';
     const now=Date.now()/1000,mediaEnabled=!!timeout && this.model.value.snapshot?.media_prevents_idle;
@@ -260,13 +266,16 @@ class BrowserContinuityWorker {
     const active=!!tab && !tab.incognito && !locked && !idle && !braveNewTab(tab,this.browser);
     const {records,...meta}=this.model.value,before={...copyContinuity(meta),records:[...records]};
     try {
-      this.model.observe({active,host:active?host:'',redirect:active?redirect:'',locked,idle,mediaAt},now,this.session);
+      this.model.observe({active,host:active?host:'',redirect:active?redirect:'',locked,idle,mediaAt,unmetered},now,this.session);
       await this.save();
     } catch(error) {this.model.value=before;throw error;}
   }
-  async exchange(pairing) {
+  async exchange(pairing,supportsChoiceTime=true) {
     for(let attempt=0;attempt<8;attempt++) {
-      const v=this.model.value,records=v.records.slice(0,128);
+      const v=this.model.value,records=v.records.slice(0,128).map(record=>{
+        if(supportsChoiceTime || !record.unmetered)return record;
+        const {unmetered,...legacy}=record;return legacy;
+      });
       const response=await fetch(`http://127.0.0.1:${pairing.port}/continuity`,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(3000),
         headers:{'Content-Type':'application/json','Authorization':'Bearer '+pairing.token},
         body:JSON.stringify({version:1,local_version:1,stream:v.stream,browser:this.browser,records})});

@@ -1,6 +1,35 @@
 """Small explicit English/Hungarian catalog. Stored IDs and paths never translate."""
 LANGUAGES = {"English": "en", "Magyar": "hu"}
 HU = {
+    'Rename':'Átnevezés',
+    'Result':'Eredmény',
+    'Tasks':'Teendők',
+    'Task':'Teendő',
+    'New task':'Új teendő',
+    'New task…':'Új teendő…',
+    'Add your first task.':'Add hozzá az első teendődet.',
+    'Add subtask':'Részelem hozzáadása',
+    'Main task':'Főelem',
+    'Commitment':'Vállalás',
+    'I commit today':'Ma elvégzem',
+    'I COMMIT TODAY':'MA ELVÉGZEM',
+    'COMMITMENT MET':'TELJESÍTVE',
+    'Committed today':'Mára vállalva',
+    'Commitment met':'Vállalás teljesítve',
+    'Not completed that day':'Aznap nem teljesült',
+    'Completed':'Elvégezve',
+    'Show completed':'Elvégzettek mutatása',
+    'Desktop widget':'Asztali widget',
+    'Always on top':'Mindig felül',
+    'Completed tasks and commitments':'Elvégzett teendők és vállalások',
+    'Move up':'Mozgatás feljebb',
+    'Move down':'Mozgatás lejjebb',
+    'Delete task?':'Törlöd a teendőt?',
+    'Delete this task and its subtasks? Completed history and past commitments are kept.':'Törlöd ezt a teendőt a részelemeivel együtt? Az elvégzések és a korábbi vállalások megmaradnak az előzményekben.',
+    'Could not save changes. Try again.':'Nem sikerült menteni. Próbáld újra.',
+    '{done} completed today · {fulfilled}/{promises} commitments met':'Ma {done} elvégezve · {fulfilled}/{promises} vállalás teljesítve',
+    '{done} completed · {fulfilled}/{promises} commitments met · All linked devices':'{done} elvégezve · {fulfilled}/{promises} vállalás teljesítve · Minden kapcsolt eszköz',
+    'Check a main task to complete all its subtasks. Subtasks can be checked independently. Drag tasks above or below their siblings, or use the arrow buttons. “I commit today” highlights a promise for this day only. Unfinished tasks stay on your list. Every completed task and subtask is saved in Statistics, including ordinary tasks. Unchecking on the same day corrects that day; earlier days remain in history. Days follow your daily reset time. Linked devices share this list after synchronization.':'A főelem kipipálása minden részelemet is elvégez. A részelemek külön pipálhatók. A teendőket húzással vagy a nyilakkal rendezheted egymás fölé és alá. A „Ma elvégzem” csak az adott napra szóló vállalást emeli ki. A befejezetlen feladat a listában marad. Minden elvégzett főelem és részelem bekerül a teendőelőzményekbe, a nem kiemeltek is. A pipa aznapi visszavonása javítja a napi eredményt; a korábbi napok megmaradnak. A napok a beállított napi megújulást követik. A kapcsolt eszközök szinkronizálás után ugyanazt a listát mutatják.',
     'Count background playback':'Háttérbeli lejátszás mérése',
     'Counts audible playback while the desktop application is running on this computer, including while another window is active. Paused or muted playback is not counted. Time counts toward matching budgets; shared budgets count each second once. Session counts still follow foreground visits. Simultaneous activities can make total activity time exceed elapsed time.':'Az asztali alkalmazás futása alatt ezen a gépen a hallható lejátszást háttérben is méri. A szüneteltetett vagy némított lejátszást nem számolja. Az idő a kapcsolódó kereteket is fogyasztja; egy közös keretben ugyanaz a másodperc csak egyszer számít. A munkamenetszám továbbra is az előtérbeli használatot követi. A párhuzamos tevékenységek összesített ideje meghaladhatja az eltelt időt.',
     "Help": "Súgó",
@@ -31,6 +60,9 @@ HU = {
     "Choice name {number}": "{number}. válasz szövege",
     "Daily allowance for choice {number}": "{number}. válasz napi kerete",
     "Daily sessions": "Napi alkalmak",
+    "Count time toward this budget": "Az idő beleszámít a keretbe",
+    "Daily time used up": "Mára elfogyott az időkeret",
+    "Available after the break at {time}": "A szünet után választható ({time})",
     "New choice": "Új válasz",
     "Unlimited": "Korlátlan",
     "Ask for applications": "Kérdezzen az alkalmazásoknál",
@@ -41,6 +73,7 @@ HU = {
     "No visits left today": "Mára elfogyott",
     "{remaining} of {limit} visits left today": "Ma még {remaining} / {limit} alkalom",
     "Invalid opening choices.": "Érvénytelen megnyitási válaszok.",
+    "Each matching rule uses its own allowance": "Minden érintett szabály a saját keretéből számolja ezt az alkalmat",
     "Opening choices require a daily session limit.": "Megnyitási válaszok csak napi munkamenetkorláthoz adhatók meg.",
     "Enter a question of up to 180 characters.": "Adj meg egy legfeljebb 180 karakteres kérdést.",
     "Add between 2 and 8 choices.": "Adj meg 2–8 választ.",
@@ -633,6 +666,7 @@ HU = {
 
 
 HU.update({
+    "Android apps are covered during restrictions. Enable app covering on the phone.": "Az Android-alkalmazásokat a telefon eltakarja a korlátozás idejére. Ehhez engedélyezd az alkalmazások eltakarását a telefonon.",
     'Sign in with GitHub to create or manage a connection code. To link another computer, enter the same existing code.': 'Kapcsolati kód létrehozásához és kezeléséhez jelentkezz be GitHubbal. Másik gép összekapcsolásához írd be a meglévő kódot.',
     'Sign in with GitHub': 'Bejelentkezés GitHubbal', 'Sign out': 'Kijelentkezés',
     'Signed in: {name}': 'Bejelentkezve: {name}', 'Not signed in': 'Nincs bejelentkezve',
@@ -1246,3 +1280,20 @@ HU.update({
 })
 
 HU['{name}: {count} sessions today.']='{name}: ma {count} munkamenet.'
+
+HU.update({
+    "Add task…":"Új teendő…",
+    "Add subtask…":"Új részelem…",
+    "Drag to reorder":"Húzd a rendezéshez",
+    "Double-click to rename":"Dupla kattintás: átnevezés",
+    "Add subtask · I commit today · More":"Részelem hozzáadása · Ma elvégzem · Továbbiak",
+    "Add subtask · I commit today · Repeat daily · More · Delete":"Részelem hozzáadása · Ma elvégzem · Naponta ismétlődik · Továbbiak · Törlés",
+    "Repeat daily":"Naponta ismétlődik",
+    ('Check a main task to complete all its subtasks. Subtasks can be checked independently. '
+     'Double-click a title to edit it in place; Enter saves and Escape cancels. '
+     'Use + on a task to add a subtask, and the dotted handle to drag it above or below its siblings. '
+     'The star marks “I commit today”. Alt+Up/Down also reorders the selected task. '
+     'Every completed task and subtask is saved in the task history. Days follow your daily reset time. '
+     'Linked devices share this list after synchronization.'):
+    'A főelem kipipálása minden részelemet is elvégez; a részelemek külön pipálhatók. A címre duplán kattintva helyben szerkesztheted: Enter ment, Escape visszavon. A sor + jelével adhatsz részelemet, a pontozott fogantyúval húzhatod feljebb vagy lejjebb. A csillag jelöli a „Ma elvégzem” vállalást. Alt+Fel/Le is rendezi a kijelölt teendőt. Minden elvégzett teendő és részelem bekerül a teendőelőzményekbe. A napok a beállított napi megújulást követik. A kapcsolt eszközök szinkronizálás után ugyanazt a listát mutatják.',
+})

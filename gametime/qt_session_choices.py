@@ -9,7 +9,7 @@ from .session_choices import defaults
 
 class ChoiceFields(QWidget):
     def __init__(self, card):
-        super().__init__(); self.card = card; self.saved = None
+        super().__init__(card); self.card = card; self.saved = None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         t = card.owner.app.t
         box = QVBoxLayout(self); box.setContentsMargins(0, 0, 0, 0); box.setSpacing(10)
@@ -90,6 +90,9 @@ class ChoiceFields(QWidget):
             count.setAccessibleName(t('Daily allowance for choice {number}', number=index+1)); count.setValue(option['limit'] or 2)
             count.setEnabled(option['limit'] is not None); caption.setEnabled(option['limit'] is not None)
             allowance.addWidget(count); allowance.addStretch(); layout.addLayout(allowance)
+            metered=QCheckBox(t('Count time toward this budget'))
+            metered.setChecked(option.get('count_time',True));layout.addWidget(metered)
+            metered.toggled.connect(lambda checked, option=option: self.metering_changed(option,checked))
             # Attach controls before showing them, otherwise Qt briefly creates
             # separate native windows when rebuilding the editor (also on save).
             count.setVisible(option['limit'] is not None); caption.setVisible(option['limit'] is not None)
@@ -100,6 +103,11 @@ class ChoiceFields(QWidget):
         self.add.setEnabled(len(value['options']) < 8)
 
     def rename(self, option, text): option['label'] = text; self.changed()
+
+    def metering_changed(self,option,checked):
+        if checked: option.pop('count_time',None)
+        else: option['count_time']=False
+        self.changed()
 
     def limit_changed(self, option, amount):
         if option['limit'] is not None: option['limit'] = int(amount); self.changed()

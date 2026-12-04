@@ -235,7 +235,7 @@ class OverlayInterfaceTests(unittest.TestCase):
 
     def test_precise_coordinates_size_preview_and_persistence_share_the_same_geometry(self):
         from PySide6.QtCore import QPoint
-        from gametime.overlay import countdown_size
+        from gametime.overlay import countdown_size,countdown_labels
         picker=self.app.overlay_picker; x,y=self.app.overlay_coordinates
         self.app.preview_overlay(); overlay=self.app.overlay; area=picker.screen.geometry()
         original=overlay.size()
@@ -246,7 +246,7 @@ class OverlayInterfaceTests(unittest.TestCase):
         self.app.overlay_font_size.setValue(48)
         self.assertEqual(picker.pixel_position(),(137,219))
         self.assertGreater(overlay.width(),original.width()); self.assertGreater(overlay.height(),original.height())
-        self.assertEqual(overlay.size(),countdown_size(48,overlay,overlay.caption,overlay.detail))
+        self.assertEqual(overlay.size(),countdown_size(48,overlay,labels=countdown_labels(self.app.t)))
         self.assertEqual(overlay.pos(),QPoint(area.x()+int(x.value()),area.y()+int(y.value())))
         self.assertEqual(overlay.size(),picker.hud_size())
         for a,b in ((0,0),(1,1),(.3456,.6789)):

@@ -938,6 +938,10 @@ export function budgetsView(ctx) {
             .join(" · "),
         ),
         pause,
+        check("Enabled", b.enabled, async (enabled) => {
+          try { await ctx.command("budget.toggle", {key:b.key, enabled}); }
+          finally { if (list.isConnected) ctx.render(); }
+        }, {"aria-label":b.name+" · "+t("Enabled")}),
         button("Edit", () => budgetEditor(ctx, b)),
         iconButton("Delete", "trash", async () => {
           if (await confirmAction("Delete this item?", "History is preserved."))

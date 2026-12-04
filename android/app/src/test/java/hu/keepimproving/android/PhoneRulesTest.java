@@ -11,7 +11,31 @@ public class PhoneRulesTest {
     final long now=time("2026-11-04T12:00:00+01:00");
     JSONObject budget()throws Exception{return PhoneRules.budget().put("name","Games").put("category","games");}
     PhoneRules.Result run(JSONObject b,JSONObject s,long used,long at,List<PhoneRules.Notice> out){return PhoneRules.evaluate(b,s,used,at,0,zone,true,out);}
-    @Test public void zeroBudgetBlocksAndNeverOffersAllowance()throws Exception {var b=budget().put("minutes",0).put("block",false);var state=new JSONObject();var notices=new ArrayList<PhoneRules.Notice>();assertTrue(run(b,state,0,now,notices).blocked());assertFalse(run(b,state,0,now,notices).allowance());assertEquals(1,notices.size());}
+    @Test public void zeroBudgetBlocksWithoutExpiryNoticeOrAllowance()throws Exception {var b=budget().put("minutes",0).put("block",false);var state=new JSONObject();var notices=new ArrayList<PhoneRules.Notice>();assertTrue(run(b,state,0,now,notices).blocked());assertFalse(run(b,state,0,now,notices).allowance());assertTrue(notices.isEmpty());}
+    @Test public void zeroWebsiteBudgetDoesNotAnnounceExpiryOnRenewal()throws Exception {
+        var b=PhoneRules.budget().put("name","Blocked Sites").put("_shared","sites")
+            .put("_braveSites",new JSONArray().put("example.com")).put("seconds",0);
+        var out=new ArrayList<PhoneRules.Notice>();
+        var state=new JSONObject();
+        assertTrue(run(b,state,0,now,out).blocked());
+        assertTrue(run(b,state,0,now+86400000L,out).blocked());
+        assertTrue(out.isEmpty());
+    }
+    @Test public void importedDesktopOnlyBudgetDoesNotAnnouncePhoneExpiry()throws Exception {
+        var b=PhoneRules.budget().put("name","Blocked Sites").put("_shared","sites").put("minutes",0);
+        var out=new ArrayList<PhoneRules.Notice>();
+        PhoneRules.evaluate(b,new JSONObject(),0,now,0,zone,false,out);
+        assertTrue(out.isEmpty());
+    }
+    @Test public void noDailyCapStillAllowsAnExplicitUsageReminder()throws Exception {
+        var b=budget().put("limit",false).put("minutes",0).put("steps",new JSONArray().put(PhoneRules.step()));
+        var out=new ArrayList<PhoneRules.Notice>();
+        var state=new JSONObject();
+        assertFalse(run(b,state,30*60000,now,out).blocked());
+        assertFalse(state.has("expired"));
+        assertEquals(1,out.size());
+        assertTrue(out.get(0).id().startsWith("budget:"));
+    }
     @Test public void sharedSelectorMatchesWithoutMultiplyingUse()throws Exception {var b=budget().put("apps",new JSONArray().put("com.example.game"));assertTrue(PhoneRules.matches(b,"com.example.game",true));assertFalse(PhoneRules.matches(b,"com.example.other",false));}
     @Test public void warningIsOnceAcrossRehydration()throws Exception {var b=budget().put("steps",new JSONArray().put(PhoneRules.step()));var notices=new ArrayList<PhoneRules.Notice>();JSONObject state=new JSONObject();run(b,state,30*60000,now,notices);state=PhoneRules.copy(state);run(b,state,31*60000,now+60000,notices);assertEquals(1,notices.size());}
     @Test public void repeatedBreakNeedsNewActiveTimeAndSurvivesRestart()throws Exception {var b=budget().put("minutes",120).put("steps",new JSONArray().put(PhoneRules.step().put("kind","break").put("minutes",20).put("duration",5)));var state=new JSONObject();var notices=new ArrayList<PhoneRules.Notice>();var first=run(b,state,20*60000,now,notices);assertTrue(first.pause());assertEquals(now+300000,first.until());state=PhoneRules.copy(state);assertTrue(run(b,state,20*60000,now+10000,notices).pause());assertEquals(1,notices.size());assertFalse(run(b,state,20*60000,now+300000,notices).blocked());assertTrue(run(b,state,40*60000,now+1500000,notices).pause());assertEquals(2,notices.size());}

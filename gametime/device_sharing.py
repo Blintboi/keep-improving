@@ -58,7 +58,10 @@ def validate(payload):
             if v.get('action',{}).get('kind')=='app' or not v.get('icon','').startswith('preset:'):raise ValueError('Local paths cannot be shared.')
         else:
             required={'name','seconds','enabled','enforce','days','usage_limit','reset_minute','members','devices'}
-            if set(v)!=required or not isinstance(v['name'],str) or not 1<=len(v['name'])<=80:raise ValueError('Invalid shared budget.')
+            if set(v) not in (required,required|{'plan'}) or not isinstance(v['name'],str) or not 1<=len(v['name'])<=80:raise ValueError('Invalid shared budget.')
+            if v.get('plan') is not None:
+                from .restriction_policy import validate_plans
+                validate_plans({id:v['plan']})
             if type(v['seconds']) not in (int,float) or not math.isfinite(v['seconds']) or not 0<=v['seconds']<=86400:raise ValueError('Invalid shared limit.')
             if any(type(v[k]) is not bool for k in ('enabled','enforce','usage_limit')):raise ValueError('Invalid shared switch.')
             if type(v['reset_minute']) is not int or not 0<=v['reset_minute']<1440:raise ValueError('Invalid renewal.')
@@ -111,13 +114,56 @@ def portable(store,s,kind,value,previous=None):
     games={g.id:game_key(g.id,g.name,g.source) for g in store.games()}
     v={k:deepcopy(value[k]) for k in ('name','seconds','enabled','days','usage_limit','reset_minute','members')}
     v['enforce']=value.get('enforce',False);v['devices']=scopes.normalize(s.budget_devices[value['id']],s,budget=True)
+    v['plan']=deepcopy(value.get('plan'))
     for member in v['members']:
         if member['kind']=='app':member['value']=ntpath.basename(member['value']).lower()
         if member['kind']=='game':member['value']=games.get(member['value'],member['value'])
-    # A desktop edit must not drop the phone packages it cannot execute.
-    for member in (previous or {}).get('members',[]):
-        if member['kind']=='android' and member not in v['members']:v['members'].append(member)
+    # Import the packages hidden by older desktop versions once; subsequent
+    # member edits are authoritative, including explicit removals.
+    if previous and 'plan' not in previous:
+        for member in previous.get('members',[]):
+            if member['kind']=='android' and member not in v['members']:v['members'].append(deepcopy(member))
     return v
+
+
+def legacy_payload(payload):
+    """Keep strict released readers compatible while v2 carries action plans."""
+    result=deepcopy(payload)
+    for record in result['records'].values():
+        if record['kind']=='budget' and record['value'] is not None:record['value'].pop('plan',None)
+    return result
+
+
+def choice_options(record):
+    plan=(record.get('value') or {}).get('plan') or {}
+    for step in plan.get('steps',()):
+        for option in step.get('session_choice',{}).get('options',()):
+            yield step['id'],option
+
+
+def split_choice_time(payload):
+    """Released v2 readers require the original option shape."""
+    compatible=deepcopy(payload); exemptions={}
+    for key,record in compatible['records'].items():
+        for step,option in choice_options(record):
+            if not option.pop('count_time',True):
+                exemptions.setdefault(key,{}).setdefault(step,[]).append(option['id'])
+    return compatible,exemptions
+
+
+def join_choice_time(payload,exemptions):
+    if not isinstance(exemptions,dict) or exemptions.keys()-payload['records'].keys():
+        raise ValueError('Invalid shared opening choices.')
+    result=deepcopy(payload)
+    for key,steps in exemptions.items():
+        available={(step,o['id']):o for step,o in choice_options(result['records'][key])}
+        if not isinstance(steps,dict) or len(steps)>22:raise ValueError('Invalid shared opening choices.')
+        for step,ids in steps.items():
+            if not isinstance(ids,list) or len(ids)>8:raise ValueError('Invalid shared opening choices.')
+            for identity in ids:
+                if not isinstance(identity,str) or (step,identity) not in available:raise ValueError('Invalid shared opening choices.')
+                available[step,identity]['count_time']=False
+    return result
 
 
 def observe(store,s):
@@ -139,7 +185,8 @@ def observe(store,s):
         if selector is None:continue
         if selector.get('connection')!=connection:continue
         id=reverse.get((kind,native)) or hashlib.sha256((s.scope_device+':'+kind+':'+native).encode()).hexdigest()[:32]
-        if id not in aliases or aliases[id][2]!=v:
+        previous=(records.get(id) or {}).get('value')
+        if id not in aliases or aliases[id][2]!=v or (kind=='budget' and previous is not None and 'plan' not in previous):
             update(id,kind,portable(store,s,kind,v,(records.get(id) or {}).get('value')))
             aliases[id]=(kind,native,v)
     for id,(kind,native,baseline) in list(aliases.items()):
@@ -151,12 +198,18 @@ def observe(store,s):
         for id,(kind,native,v) in aliases.items():store.db.execute('''INSERT INTO device_rule_alias VALUES (?,?,?,?,?) ON CONFLICT(connection,id) DO UPDATE SET kind=excluded.kind,native=excluded.native,baseline=excluded.baseline WHERE kind!=excluded.kind OR native!=excluded.native OR baseline!=excluded.baseline''',(connection,id,kind,native,json.dumps(v,ensure_ascii=False)))
 
 
-def merge(store,code,device,payload):
+def merge(store,code,device,payload,*,legacy_choice_time=False):
     validate(payload);connection=scopes.connection(code);records=state(store,connection)
     for id,r in payload['records'].items():
         old=records.get(id)
         if old and old['kind']!=r['kind']:raise ValueError('Shared rule kind changed.')
-        if not old or (r['clock'],r['device'])>(old['clock'],old['device']):records[id]=r
+        if not old or (r['clock'],r['device'])>(old['clock'],old['device']):
+            if old and legacy_choice_time:
+                exempt={(step,o['id']) for step,o in choice_options(old) if not o.get('count_time',True)}
+                r=deepcopy(r)
+                for step,option in choice_options(r):
+                    if (step,option['id']) in exempt:option['count_time']=False
+            records[id]=r
     validate(dict(records=records,usage=[]));write(store,connection,records)
     store.db.execute('DELETE FROM device_rule_usage WHERE connection=? AND device=?',(connection,device))
     store.db.executemany('INSERT INTO device_rule_usage VALUES (?,?,?,?,?,?)',[(connection,device,*row) for row in payload['usage']])
@@ -177,7 +230,8 @@ def apply(store):
     from .statistics_sync import game_key
     games={game_key(g.id,g.name,g.source):g.id for g in store.games()}
     groups={id:r['value'] for id,r in records.items() if r['kind']=='group' and r['value'] is not None}
-    proposed=replace(s,device_groups=groups,budget_devices=deepcopy(s.budget_devices),budget_active_days=deepcopy(s.budget_active_days),budget_usage_limits=dict(s.budget_usage_limits),budget_reset_overrides=dict(s.budget_reset_overrides),game_limits=dict(s.game_limits),wellbeing_rules=deepcopy(s.wellbeing_rules),scheduled_notifications=deepcopy(s.scheduled_notifications),notification_overrides=deepcopy(s.notification_overrides),removed_notifications=list(s.removed_notifications))
+    proposed=replace(s,budget_switches=dict(s.budget_switches),device_groups=groups,budget_devices=deepcopy(s.budget_devices),budget_active_days=deepcopy(s.budget_active_days),budget_usage_limits=dict(s.budget_usage_limits),budget_reset_overrides=dict(s.budget_reset_overrides),game_limits=dict(s.game_limits),wellbeing_rules=deepcopy(s.wellbeing_rules),scheduled_notifications=deepcopy(s.scheduled_notifications),notification_overrides=deepcopy(s.notification_overrides),removed_notifications=list(s.removed_notifications))
+    proposed=replace(proposed,restriction_plans=deepcopy(s.restriction_plans))
     from .notification_rules import BUILTIN_IDS
     for id,r in records.items():
         kind=r['kind'];v=deepcopy(r['value'])
@@ -187,17 +241,26 @@ def apply(store):
             existing=next((x for x in proposed.wellbeing_rules if x['id']==native),None)
             proposed.wellbeing_rules[:]=[x for x in proposed.wellbeing_rules if x['id']!=native]
             if v is None:
+                proposed.budget_switches.pop(native,None)
                 if native=='shared-games':proposed.game_budget_enabled=False
                 elif native.startswith('game:'):proposed.game_limits.pop(native[5:],None)
                 proposed.budget_devices.pop(native,None)
+                proposed.restriction_plans.pop(native,None)
                 continue
+            if 'plan' in v:
+                if v['plan'] is None:proposed.restriction_plans.pop(native,None)
+                else:proposed.restriction_plans[native]=deepcopy(v['plan'])
             proposed.budget_devices[native]=v['devices'];proposed.budget_active_days[native]=v['days'];proposed.budget_usage_limits[native]=v['usage_limit'];proposed.budget_reset_overrides[native]=v['reset_minute']
-            if native=='shared-games':proposed.limit_seconds=v['seconds'];proposed.warning_seconds=min(proposed.warning_seconds,v['seconds']*5/6);proposed.game_budget_enabled=v['enabled']
-            elif native.startswith('game:'):proposed.game_limits[native[5:]]=v['seconds'];proposed.budget_active_days[native]=v['days'] if v['enabled'] else []
+            if native=='shared-games' or native.startswith('game:'):
+                from .budget_access import set_switch
+                set_switch(proposed.budget_switches,native,v['enabled'])
+            if native=='shared-games':
+                proposed.limit_seconds=v['seconds'];proposed.game_budget_enabled=True
+                if v['seconds'] and not 0<proposed.warning_seconds<v['seconds']:proposed.warning_seconds=v['seconds']*5/6
+            elif native.startswith('game:'):proposed.game_limits[native[5:]]=v['seconds']
             else:
                 members=[]
                 for m in v['members']:
-                    if m['kind']=='android':continue
                     if m['kind']=='game':
                         if m['value'] not in games:continue
                         m['value']=games[m['value']]
@@ -252,6 +315,9 @@ def local_usage(store,s,native,rule):
     for day,item,seconds in rows:
         matched=(not native.startswith('game:') or item==native[5:]) if key.startswith('quota:') else applies(members,json.loads(item),budget=native)
         if matched:totals[day]=totals.get(day,0)+seconds
+    if key.startswith('quota:') and 'independent_budget_usage' in tables:
+        for day,seconds in store.db.execute('SELECT day,SUM(seconds) FROM independent_budget_usage WHERE budget=? AND day>=? GROUP BY day',('unmetered:'+native,before)):
+            if day in totals:totals[day]=max(0,totals[day]-seconds)
     return totals
 
 

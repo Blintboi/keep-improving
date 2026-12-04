@@ -61,7 +61,7 @@ final class PhoneSync {
                 body.put("revision",revision).put("payload",SyncCrypto.seal(snapshot.toString().getBytes(StandardCharsets.UTF_8),code,device,revision));continue;
             }
             var entries=SyncProtocol.response(result,code,device);
-            store.accept(entries,code); store.put("last_sync",Long.toString(System.currentTimeMillis()));
+            store.accept(entries,code); TodoWidget.update(context);store.put("last_sync",Long.toString(System.currentTimeMillis()));
             if(upload){store.put("cloud_revision",revision);store.put("cloud_uploaded_at",Long.toString(now));store.put("cloud_published_changes",Long.toString(changes));}
             return Result.DONE;
             }

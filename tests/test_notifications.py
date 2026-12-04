@@ -18,6 +18,7 @@ class NotificationTests(unittest.TestCase):
         from gametime.service import DiscoveryService
         from gametime.store import Store
         from gametime.ui import App
+        self.enterContext(patch('gametime.win32.desktop_overlay_available', return_value=True))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)

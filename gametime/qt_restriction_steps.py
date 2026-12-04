@@ -1,5 +1,5 @@
-"""Inline action blocks ordered by accumulated use, preserving legacy timing."""
-from PySide6.QtCore import Qt,QSize,QTimer,QTime
+"""Inline action blocks in saved/addition order, preserving legacy timing."""
+from PySide6.QtCore import Qt,QSize,QTime
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QSizePolicy
 from .qt_translation import QCheckBox,QLineEdit
 from .qt_widgets import help_text
@@ -12,7 +12,7 @@ NAMES={'notify':'Warning','minimize':'Minimize application / block website','cov
 
 class StepCard(QWidget):
     def __init__(self,owner,value):
-        super().__init__(); self.owner=owner; self.value=value; self.setObjectName('StepCard'); self.setAttribute(Qt.WA_StyledBackground)
+        super().__init__(owner.body); self.owner=owner; self.value=value; self.setObjectName('StepCard'); self.setAttribute(Qt.WA_StyledBackground)
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Maximum)
         t=owner.app.t; self.application_budget=owner.is_application_budget(); self.legacy_kind=None; self._defaulted_allowance=False
         box=QVBoxLayout(self); box.setContentsMargins(16,14,16,14); box.setSpacing(10)
@@ -82,7 +82,8 @@ class StepCard(QWidget):
     def update_controls(self):
         clock=self.value.get('time_mode')=='clock'; sessions=self.value.get('time_mode')=='sessions'; legacy=self.value.get('time_mode') not in ('usage','clock','sessions'); t=self.owner.app.t
         choosing=sessions and bool(self.value.get('session_choice'))
-        self.choices.setVisible(sessions); self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
+        desktop=any(scope in self.targets for scope in ('app','site'))
+        self.choices.setVisible(sessions and desktop); self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
         self.old_time.setVisible(legacy); self.convert_time.setVisible(legacy)
         self.minutes.setVisible(not clock and not sessions); self.clock_time.setVisible(clock); self.session_limit.setVisible(sessions); self.clock_note.setVisible(clock or sessions)
         self.time_label.setText(t('Daily action time' if clock else 'Allowed sessions' if sessions else 'After use (minutes)'))
@@ -94,7 +95,7 @@ class StepCard(QWidget):
             self.clock_note.setText(t(text,start=start,end=end))
         for fields in self.targets.values(): fields.update_controls()
         self.hint.setVisible(self.value['kind']=='break')
-        early=self.value['kind']=='break' and self.value.get('time_mode')=='usage'
+        early=desktop and self.value['kind']=='break' and self.value.get('time_mode')=='usage'
         self.early_break.setVisible(early);self.early_note.setVisible(early and self.early_break.isChecked())
         self.hint.setText(t('After the break, the same number of new sessions is allowed before the next break.' if sessions else 'This break starts once on each selected day, at the chosen time.' if clock else
                            'Breaks repeat after the same amount of use, only while time remains in the budget. The break ends after this time even in another application.'))
@@ -105,11 +106,12 @@ class StepCard(QWidget):
         self.help.setVisible(not choosing and any(not note.isHidden() for note in self.help_notes))
 
     def time_changed(self,value):
+        if self.time_mode.currentData()!='usage': return
         self.choices.suspend()
         self.value['offset']=value*60; self.value['time_mode']='usage'
         self.value.pop('clock_minute',None)
         blocked=self.time_mode.blockSignals(True); self.time_mode.setCurrentIndex(self.time_mode.findData('usage')); self.time_mode.blockSignals(blocked)
-        self.update_controls(); self.owner.changed(); self.owner.queue_sort()
+        self.update_controls(); self.owner.changed()
 
     def early_break_changed(self,enabled):
         if enabled:self.value['allow_early_break']=True
@@ -122,17 +124,19 @@ class StepCard(QWidget):
         else: self.time_changed(self.minutes.value())
 
     def sessions_changed(self,value):
+        if self.time_mode.currentData()!='sessions': return
         self.early_break.setChecked(False)
         self.value.pop('allow_early_break',None)
         self.value.update(time_mode='sessions',offset=int(value)); self.value.pop('clock_minute',None)
-        self.update_controls(); self.owner.changed(); self.owner.queue_sort()
+        self.update_controls(); self.owner.changed()
 
     def clock_changed(self,value):
+        if self.time_mode.currentData()!='clock': return
         self.early_break.setChecked(False)
         self.value.pop('allow_early_break',None)
         self.choices.suspend()
         self.value.update(time_mode='clock',clock_minute=value.hour()*60+value.minute(),offset=0)
-        self.update_controls(); self.owner.changed(); self.owner.queue_sort()
+        self.update_controls(); self.owner.changed()
 
     def kind_changed(self,*args):
         kind=self.kind.currentData()
@@ -160,13 +164,12 @@ class StepCard(QWidget):
         if kind!='notify' and self.value.get('time_mode')!='usage' and self.value['offset']<0:
             self.value.update(offset=self.minutes.value()*60,time_mode='usage')
         if kind=='notify' and not (self.value['sound'] or self.value['popup']): self.value['popup']=True
-        self.sync_plan(); self.owner.changed(); self.owner.queue_sort()
+        self.sync_plan(); self.owner.changed()
 
 
 class RestrictionBlocks(QWidget):
     def __init__(self,editor):
         super().__init__(); self.editor=editor; self.app=editor.app; self.key=None; self.cards=[]; self.loading=False
-        self.sort_timer=QTimer(self); self.sort_timer.setSingleShot(True); self.sort_timer.timeout.connect(self.sort_cards)
         t=self.app.t; outer=QVBoxLayout(self); outer.setContentsMargins(0,0,0,0); outer.setSpacing(12)
         outer.addWidget(label(t('Warnings and restrictions'),'section'))
         self.body=QWidget(); body=QVBoxLayout(self.body); body.setContentsMargins(0,0,0,0); body.setSpacing(10)
@@ -215,7 +218,7 @@ class RestrictionBlocks(QWidget):
         else:
             rule=self.editor.rule(self.key)
             if rule: rule['enforce']=False
-        self.refresh_state(); self.sort_cards()
+        self.refresh_state(); self.refresh_order()
 
     def schedule_changed(self):
         if self.key=='shared-games' and not self.loading:
@@ -233,7 +236,7 @@ class RestrictionBlocks(QWidget):
                     blocked=card.minutes.blockSignals(True)
                     card.minutes.setValue(max(.01,self.step_time(card.value)/60))
                     card.minutes.blockSignals(blocked)
-            self.refresh_state(); self.queue_sort()
+            self.refresh_state(); self.refresh_order()
 
     def remove_legacy_warning(self):
         if self.key!='shared-games': return
@@ -253,7 +256,7 @@ class RestrictionBlocks(QWidget):
         self.cards=[]
         if plan is not None:
             for value in plan['steps']: self._card(value)
-        self.loading=False; self.refresh_state(); self.sort_cards()
+        self.loading=False; self.refresh_state(); self.refresh_order()
 
     def restore_legacy(self):
         if self.loading or self.key not in self.editor.restriction_plans: return
@@ -281,11 +284,14 @@ class RestrictionBlocks(QWidget):
         if self.key=='shared-games' or self.key and self.key.startswith('game:'): return True
         rule=self.editor.rule(self.key)
         if not rule or not rule['members']: return True
-        return any(m['kind'] in ('game','app') or m['kind']=='category' and m['value'] in ('games','apps') for m in rule['members'])
+        return any(m['kind'] in ('game','app','android') or m['kind']=='category' and m['value'] in ('games','apps') for m in rule['members'])
 
     def target_types(self):
         result=['app'] if self.is_application_budget() else []
         rule=self.editor.rule(self.key)
+        if rule and any(m['kind']=='android' for m in rule['members']):
+            if not any(m['kind'] in ('game','app','category') for m in rule['members']):result=[]
+            result.append('android')
         if rule and any(m['kind']=='site' or m=={'kind':'category','value':'sites'} for m in rule['members']): result.append('site')
         return result or ['app']
 
@@ -296,13 +302,15 @@ class RestrictionBlocks(QWidget):
             plan=new_plan(legacy=True); self.editor.restriction_plans[self.key]=plan; self.set_budget(self.key); self.editor.controls()
         if len(plan['steps'])>=20: return
         value=step(kind,self.base_limit(),sound=kind=='notify',popup=kind=='notify',usage=True)
-        plan['steps'].append(value); self._card(value); self.changed(); self.sort_cards(); self.refresh_state()
+        if self.target_types()==['android']:
+            value['targets']={'app':{'enabled':False},'site':{'enabled':False},'android':{'enabled':True}}
+        plan['steps'].append(value); self._card(value); self.changed(); self.refresh_state(); self.refresh_order()
 
     def remove_step(self,card):
         plan=self.editor.restriction_plans.get(self.key)
         if plan is None or card not in self.cards: return
         plan['steps'].remove(card.value); self.cards.remove(card); self.rows.removeWidget(card); card.hide(); card.deleteLater()
-        self.changed(); self.sort_cards(); self.refresh_state()
+        self.changed(); self.refresh_state(); self.refresh_order()
 
     def base_limit(self):
         if self.key=='shared-games' and self.editor.schedule._selected:
@@ -310,36 +318,20 @@ class RestrictionBlocks(QWidget):
         return self.editor.minutes.value()*60
 
     def step_time(self,value):
-        if value.get('time_mode')=='sessions':return 172800+value['offset']
-        if value.get('time_mode')=='clock':
-            renewal=self.editor.reset_overrides.get(self.key,self.app.settings.budget_reset_minute)
-            return ((value['clock_minute']-renewal)%1440)*60
+        # The inactive minute field needs a real usage default when switching
+        # from sessions/a daily time, never an ordering key or session count.
+        if value.get('time_mode') in ('sessions','clock'):return self.base_limit()
         return value['offset'] if value.get('time_mode')=='usage' else max(0,self.base_limit()+value['offset'])
 
-    def queue_sort(self):
-        plan=self.editor.restriction_plans.get(self.key)
-        if plan is not None: plan['steps'].sort(key=self.step_time)
-        self.sort_timer.start(0)
-
-    def sort_cards(self):
-        plan=self.editor.restriction_plans.get(self.key)
-        # Stable sorting preserves the order of simultaneous steps.
-        if plan is not None:
-            plan['steps'].sort(key=self.step_time)
-            order={id(value):index for index,value in enumerate(plan['steps'])}
-            self.cards.sort(key=lambda card:order[id(card.value)])
-        ordered=[(self.step_time(card.value),card) for card in self.cards]
-        if not self.legacy_single_card.isHidden(): ordered.append((self.base_limit(),self.legacy_single_card))
-        schedule=self.editor.schedule
-        if self.key=='shared-games' and schedule._selected:
-            days=sorted(schedule._selected); first=schedule._plans[days[0]]
-            if not self.legacy_warning_card.isHidden():
-                ordered.append((first['warning_seconds'],self.legacy_warning_card))
-            if not self.legacy_restrict_card.isHidden():
-                active=next((schedule._plans[d] for d in days if schedule._plans[d]['restriction_enabled']),first)
-                ordered.append((active['restriction_seconds'],self.legacy_restrict_card))
-        for index,(_,card) in enumerate(sorted(ordered,key=lambda item:item[0])):
-            self.rows.removeWidget(card); self.rows.addWidget(card); card.number.setText(str(index+1)+'.')
+    def refresh_order(self):
+        # Existing legacy actions precede added cards. Time/mode edits never
+        # reorder either the saved steps or the widgets being edited.
+        legacy=[self.legacy_warning_card,self.legacy_restrict_card,self.legacy_single_card]
+        ordered=[card for card in legacy if not card.isHidden()]+self.cards
+        for index,card in enumerate(ordered):
+            if self.rows.itemAt(index).widget() is not card:
+                self.rows.removeWidget(card); self.rows.insertWidget(index,card)
+            card.number.setText(str(index+1)+'.')
 
     def refresh_state(self):
         active=self.key in self.editor.restriction_plans

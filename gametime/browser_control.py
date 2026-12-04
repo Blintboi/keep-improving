@@ -92,7 +92,7 @@ class BrowserControl(QObject):
             handlers={'companion.export':lambda data:companion_transfer.export(self.app,data),'companion.import':lambda data:companion_transfer.receive(self.app,data),'continuity.exchange':self.continuity_exchange,'state':self.state,'live':self.live,'statistics':self.statistics,'applications':self.applications,'library.summary':lambda data:self.library.summary(),'library.icons':self.library.activity_icons,'artwork':self.library.artwork,
                       'settings.save':self.settings_save,'focus.save':self.focus_save,'focus.start':self.focus_start,
                       'focus.pause':self.focus_pause,'focus.stop':self.focus_stop,'budget.save':self.budget_save,
-                      'budget.delete':self.budget_delete,'notification.save':self.notification_save,
+                      'budget.toggle':self.budget_toggle,'budget.delete':self.budget_delete,'notification.save':self.notification_save,
                       'notification.delete':self.notification_delete,'notification.preview':self.notification_preview,'notification.action':self.notification_action,
                       'activity.change':self.activity_change,'activity.media':self.activity_media,'activity.appearance':self.activity_appearance,
                       'game.launch':self.game_launch,'app.open':self.app_open,
@@ -198,7 +198,8 @@ class BrowserControl(QObject):
         entries += [dict(key=p['id'],kind='computer',name=p['name'],values=deepcopy(p['values']),enabled=p['values']['bedtime_enabled'],members=[]) for p in s.computer_periods]
         running={budget.key:budget for budget in self.app.restrictions.budgets(datetime.now().astimezone())}
         for entry in entries:
-            key=entry['key']; entry.update(days=s.budget_active_days.get(key,list(range(7))),usage=s.budget_usage_limits.get(key,True),
+            key=entry['key']; entry['enabled']=entry['enabled'] and s.budget_switches.get(key,True)
+            entry.update(days=s.budget_active_days.get(key,list(range(7))),usage=s.budget_usage_limits.get(key,True),
                 plan=deepcopy(s.restriction_plans.get(key)),appearance=deepcopy(s.game_overlays.get(key[5:],{}) if key.startswith('game:') else s.counter_overlays.get(key,{})))
             if key in s.budget_devices:entry['devices']=deepcopy(s.budget_devices[key])
             entry['legacy']=dict(active=legacy_active(s.restriction_plans,key),warning=key=='shared-games' and legacy_warning_active(s.restriction_plans,key),
@@ -246,7 +247,11 @@ class BrowserControl(QObject):
         from .notification_applications import choices
         entries=choices(self.app)
         self.library.register_icons([(dict(kind='app',value=path),name) for path,name in entries])
-        return [dict(path=path,name=name) for path,name in entries]
+        result=[dict(path=path,name=name) for path,name in entries]
+        if data.get('budget_members') is True:
+            from .android_activities import items
+            result.extend(dict(member=member,name=name) for member,name in items(self.app.store,self.app.settings))
+        return result
 
     def save(self,settings):
         from .global_day_start import normalize,carry_markers
@@ -305,7 +310,7 @@ class BrowserControl(QObject):
         if data.get('plan') is not None: plans[key]=data['plan']
         else: plans.pop(key,None)
         if kind=='shared' and key=='shared-games':
-            seconds=data['seconds']; values.update(game_budget_enabled=data['enabled'],limit_seconds=seconds,
+            seconds=data['seconds']; values.update(game_budget_enabled=True,limit_seconds=seconds,
                 warning_seconds=min(s.warning_seconds,seconds*.8) if seconds else s.warning_seconds,overlay_enabled=data.get('overlay',True))
             if 'legacy' in data:
                 legacy=data['legacy']; values.update(restriction_enabled=legacy['restriction'],restriction_seconds=legacy['restriction_seconds'])
@@ -322,7 +327,7 @@ class BrowserControl(QObject):
             from .computer_periods import FIELDS
             fields=data['values']
             if set(fields)!=set(FIELDS): raise ValueError('Invalid computer-use period.')
-            if key=='computer-window': values.update(fields)
+            if key=='computer-window': values.update(fields,bedtime_enabled=True)
             else: values['computer_periods']=[p for p in s.computer_periods if p['id']!=key]+[dict(id=key,name=data['name'],values=fields)]
         elif kind=='group':
             rule={k:data[k] for k in ('name','members','seconds','enabled','overlay')}; rule.update(id=key,enforce=data.get('enforce',False))
@@ -335,7 +340,25 @@ class BrowserControl(QObject):
             if kind=='shared': values.update(data['appearance'])
             else:
                 field='game_overlays' if kind=='game' else 'counter_overlays'; profiles=deepcopy(getattr(s,field)); profiles[key[5:] if kind=='game' else key]=data['appearance']; values[field]=profiles
+        if kind in ('shared','game') or key=='computer-window':
+            from .budget_access import set_switch
+            values['budget_switches']=dict(s.budget_switches);set_switch(values['budget_switches'],key,data['enabled'])
         self.save(replace(s,**values,budget_active_days=days,budget_usage_limits=usage,restriction_plans=plans,budget_setup_completed=True)); return True
+
+    def budget_toggle(self,data):
+        key=data['key']; enabled=data['enabled']; s=self.app.settings
+        if set(data)!={'key','enabled'} or type(enabled) is not bool: raise ValueError('Invalid budget switch.')
+        entry=next((item for item in self.budgets() if item['key']==key),None)
+        if not entry:raise ValueError('Invalid budget.')
+        if entry['kind']=='group':
+            changes=dict(wellbeing_rules=[dict(rule,enabled=enabled) if rule['id']==key else rule for rule in s.wellbeing_rules])
+        elif entry['kind']=='computer' and key!='computer-window':
+            changes=dict(computer_periods=[dict(p,values=dict(p['values'],bedtime_enabled=enabled)) if p['id']==key else p for p in s.computer_periods])
+        else:
+            from .budget_access import set_switch
+            switches=dict(s.budget_switches);set_switch(switches,key,enabled)
+            changes=dict(budget_switches=switches)
+        self.save(replace(s,**changes));return True
 
     def budget_delete(self,data):
         key=data['key']; s=self.app.settings
@@ -347,7 +370,7 @@ class BrowserControl(QObject):
         else:
             values['wellbeing_rules']=[r for r in s.wellbeing_rules if r['id']!=key]
             values['computer_periods']=[p for p in s.computer_periods if p['id']!=key]
-        for field in ('budget_active_days','budget_usage_limits','restriction_plans','counter_overlays'):
+        for field in ('budget_switches','budget_active_days','budget_usage_limits','restriction_plans','counter_overlays'):
             values[field]={k:v for k,v in getattr(s,field).items() if k!=key}
         self.save(replace(s,**values)); return True
 

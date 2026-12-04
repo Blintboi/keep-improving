@@ -13,13 +13,15 @@ def budget_items(db,day):
     return dict(db.execute('SELECT item,seconds FROM media_budget_usage WHERE day=?',(day,)))
 
 
-def combined_history(apps,sites,background):
+def combined_history(apps,sites,background,*,android_brave=False):
     """Retain legacy foreground reconciliation and full opted-in media time."""
     from .focus import BROWSERS
     browsers=defaultdict(float);media_browsers=defaultdict(float);foreground_sites=defaultdict(float);media_sites=defaultdict(float);output=[]
+    site_days={row[0] for row in sites} if android_brave else set()
     for row in apps:
         day,key,name,source,seconds=row;bg=background.get((day,'app',key[len('activity:app:'):]),0)
-        if ntpath.basename(key[len('activity:app:'):]) in BROWSERS:
+        item=key[len('activity:app:'):]
+        if ntpath.basename(item) in BROWSERS or (day in site_days and item=='android:com.brave.browser'):
             browsers[day]+=max(0,seconds-bg);media_browsers[day]+=bg
         else:output.append(row)
     for day,key,name,source,seconds in sites:
@@ -27,7 +29,10 @@ def combined_history(apps,sites,background):
         foreground_sites[day]+=seconds-bg;media_sites[day]+=bg
     for day,key,name,source,seconds in sites:
         bg=min(seconds,background.get((day,'site',key[len('activity:site:'):]),0))
-        scale=min(1,browsers[day]/foreground_sites[day]) if foreground_sites[day] else 0
+        # Android's Brave site collector and app usage events are independent.
+        # The site intervals are measured even when the app total is incomplete.
+        scale=1 if android_brave else (
+            min(1,browsers[day]/foreground_sites[day]) if foreground_sites[day] else 0)
         value=(seconds-bg)*scale+bg
         if value:output.append((day,key,name,source,value))
     for day in set(browsers)|set(media_browsers):

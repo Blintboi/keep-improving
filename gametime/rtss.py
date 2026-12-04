@@ -121,15 +121,15 @@ def start_server(server):
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,env=environment)
 
 
-def countdown(remaining, warning, opacity, font_size=25,normal_color='#ffffff',warning_color='#ff5c65',*,caption='',detail=''):
+def countdown(remaining, warning, opacity, font_size=25,normal_color='#ffffff',warning_color='#ff5c65',*,caption='',detail='',labels=()):
     seconds = max(0, math.ceil(remaining))
     alpha = round(max(.25, min(1, opacity)) * 255)
     color=hex_color(warning_color if warning else normal_color)[1:].upper()
     # RTSS 7.3.7 FNT font override and ARGB color, per its installed SDK.
     height=round(font_size*96/72)
-    if caption or detail:
+    if caption or detail or labels:
         from .rtss_timer import countdown as timer_countdown
-        return timer_countdown(remaining,font_size,'#'+color,opacity,caption,detail)
+        return timer_countdown(remaining,font_size,'#'+color,opacity,caption,detail,labels=labels)
     return (f'<C={alpha:02X}{color}><FNT=Consolas,-{height},700,1>'
             f'{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}<C>')
 

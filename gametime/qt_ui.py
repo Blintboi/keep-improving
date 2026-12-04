@@ -32,7 +32,7 @@ from .qt_widgets import (NoWheelComboBox as QComboBox,NoWheelDoubleSpinBox as QD
 from .qt_statistics import StatisticsPage
 from .focus import Focus, BROWSERS, app_key, SHELLS
 from .qt_focus import FocusPage
-from .overlay import CountdownOverlay,PositionPicker,choose_screen,foreground_screen_name,countdown_size
+from .overlay import CountdownOverlay,PositionPicker,choose_screen,foreground_screen_name,countdown_size,countdown_labels
 from .rtss import Backend as RTSSBackend, countdown as rtss_countdown, installation as rtss_installation
 from .statistics_sync import StatisticsData
 from .statistics_cloud import CloudSyncWorker,SERVICE_URL,SYNC_COOLDOWN
@@ -249,7 +249,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         name=label('Keep Improving'); name.setFont(QFont('Segoe UI',11,QFont.Bold)); brand.addWidget(name,1); side.addLayout(brand)
         side.addSpacing(32)
         self.nav={}
-        for index,text,icon in ((1,'Overview','stats'),(0,'Activities','library'),(5,'Budgets','clock'),(6,'Notifications','bell'),(4,'Focus mode','focus')):
+        for index,text,icon in ((1,'Overview','stats'),(7,'Tasks','check'),(0,'Activities','library'),(5,'Budgets','clock'),(6,'Notifications','bell'),(4,'Focus mode','focus')):
             item=button(self.t(text),lambda checked=False,n=index:self.navigate_to(n),'nav'); item.setCheckable(True); item.setIcon(glyph(icon)); item.setMinimumHeight(45)
             self.nav[index]=item; side.addWidget(item)
         side.addStretch()
@@ -279,6 +279,8 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         self.budget_page=self._build_budget_page(); self.pages.addWidget(self.budget_page)
         from .qt_notification_list import NotificationsPage
         self.notifications_page=NotificationsPage(self); self.pages.addWidget(self.notifications_page)
+        from .qt_todos import TodoPage
+        self.todo_page=TodoPage(self);self.pages.addWidget(self.todo_page)
         self.status_label=label(self.status_text,'muted'); self.status_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         self.status_label.setStyleSheet('font-size:11px; padding:8px 32px 12px; color:#7d9395;'); right.addWidget(self.status_label)
         self.status_label.setVisible(time.monotonic()<getattr(self,'_status_until',0))
@@ -1103,7 +1105,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         settings=quota_plan(self.settings)
         if preview: settings=getattr(self,'_overlay_preview_settings',None) or replace(settings,**self.overlay_values())
         elif self.tracker.active: settings=game_settings(settings,self.tracker.active.id)
-        from .activities import activity_settings
+        from .activities import activity_settings,countdown_rule
         if not preview and self.tracker.active and any(activity_settings(self.settings,{'kind':'game','value':self.tracker.active.id},state.rule).overlay_enabled for state in self.wellbeing.active()):
             if self.settings.game_overlays.get(self.tracker.active.id,{}).get('overlay_enabled',True):
                 settings=replace(settings,overlay_enabled=True)
@@ -1164,17 +1166,23 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                     if not allows_interval(previous,current,idle_timeout(self.settings)):raw_elapsed=0
                     if budget_day(self.settings,'shared-games',previous.wall)==budget_day(self.settings,'shared-games',current.wall): elapsed=raw_elapsed
                 game_elapsed=raw_elapsed if previous and budget_day(self.settings,'game:'+active.id,previous.wall)==budget_day(self.settings,'game:'+active.id,current.wall) else 0
+                exemptions=previous.exempt_budgets if previous and previous.identity==current.identity else ()
+                if 'shared-games' in exemptions:elapsed=0
+                if 'game:'+active.id in exemptions:game_elapsed=0
                 budget=gameplay_budget(self.settings,current.wall,totals,active.id,elapsed,
                                        game_used=self.tracker.game_quota_total(current.wall,active.id),game_elapsed=game_elapsed)
                 total=sum(totals.values())+elapsed
                 remaining=budget.remaining; warning=budget.warning; automatic=foreground_screen_name()
                 member={'kind':'game','value':active.id}
-                states=[state for state in self.wellbeing_states(current) if activity_settings(self.settings,member,state.rule).overlay_enabled]
+                states=[state for state in self.wellbeing_states(current) if state.rule['id'] not in exemptions
+                        and activity_settings(self.settings,member,state.rule).overlay_enabled]
                 if states:
+                    appearance=countdown_rule(member,(value.rule for value in states))
+                    settings=activity_settings(settings,member,appearance)
                     other=min(states,key=lambda value:value.remaining)
                     if other.remaining<=remaining:
                         usage=max(0,other.rule['seconds']-other.used-elapsed) if other.usage_limit else math.inf
-                        remaining=min(usage,other.clock_remaining); warning=other.warning; settings=activity_settings(settings,member,other.rule)
+                        remaining=min(usage,other.clock_remaining); warning=other.warning
                 save_remaining=self.restrictions.save_remaining(current.path)
                 if save_remaining is not None: remaining=save_remaining; warning=True
                 timer_view=self.overlay_timer_view(current)
@@ -1182,8 +1190,6 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                     if timer_view.event=='break_active': self.hide_countdown(); return
                     remaining=timer_view.seconds
                     warning=warning or timer_view.event=='save'
-                    rule=next((rule for rule in self.settings.wellbeing_rules if rule['id']==timer_view.key),None)
-                    if rule: settings=activity_settings(settings,member,rule)
                 if not math.isfinite(remaining): self.overlay_timer.stop(); self.hide_countdown(); return
             screen=choose_screen(settings.overlay_screen,automatic)
             attempted=(not preview or self._overlay_preview_target is not None) and settings.overlay_rtss_auto and self.rtss_available()
@@ -1196,8 +1202,9 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                 detailed=timer_view is not None and self.settings.overlay_rtss_details
                 caption=timer_view.label(self.t) if detailed else ''
                 detail=timer_view.secondary(self.t) if detailed else ''
+                labels=countdown_labels(self.t) if self.settings.overlay_rtss_details else ()
                 text=rtss_countdown(remaining,warning,settings.overlay_opacity,settings.overlay_font_size,settings.overlay_color_normal,settings.overlay_color_warning,
-                                    caption=caption,detail=detail)
+                                    caption=caption,detail=detail,labels=labels)
                 # IPC can publish before its acknowledgement reaches this tick.
                 # Withdraw the desktop first; a failed receipt is not proof that
                 # the RTSS copy has disappeared.
@@ -1214,7 +1221,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                     self._overlay_backend='none'; self._overlay_identity=''; self._overlay_updated=0
                     return
                 self._rtss_publishing=True
-                hud=countdown_size(settings.overlay_font_size,caption=caption,detail=detail)
+                hud=countdown_size(settings.overlay_font_size,caption=caption,detail=detail,labels=labels)
                 healthy=self.rtss.present(current.path,current.identity,text,(settings.overlay_x,settings.overlay_y,round(geometry.width()*ratio),round(geometry.height()*ratio),settings.overlay_font_size,(hud.width(),hud.height())),retry=retry)
                 desktop_ready=self.rtss.desktop_ready
                 self.rtss_status.setText(self.t('RTSS connected' if healthy else self.rtss.error or ('RTSS unavailable; using the desktop countdown.' if desktop_ready else 'RTSS connecting…'))); self.rtss_status.show()
@@ -1264,7 +1271,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             focus=replace(self.focus.settings,tracking=self.activity_tracking.isChecked()).validate() if scope!='budgets' else self.focus.settings
             previous=self.settings
             self.tracker.flush(); self.wellbeing.flush(); self.store.save_settings(settings); self.settings=self.catalog.settings=settings
-            self.focus.configure(focus)
+            if focus!=self.focus.settings:self.focus.configure(focus)
             from .global_day_start import carry_markers
             carry_markers(self.store,previous,settings)
             from .computer_periods import carry_runtime
@@ -1280,8 +1287,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                     if self.overlay_screen.findData(settings.overlay_screen)<0: self.overlay_screen.addItem(settings.overlay_screen,settings.overlay_screen)
                     self.overlay_screen.setCurrentIndex(self.overlay_screen.findData(settings.overlay_screen))
                     self.overlay_colors={'normal':settings.overlay_color_normal,'warning':settings.overlay_color_warning}; self.update_overlay_colors()
-                self.schedule_editor.saved(settings)
-                self.budget_editor.saved(settings)
+                self.budget_editor.saved(settings,show_list=scope=='budgets')
             self._wellbeing_grace=None; self._restriction_grace=None
             self.tracker.evaluate(datetime.now().astimezone())
             self.restrictions.prepare(datetime.now().astimezone()); self.update_focus_policy()
@@ -1355,6 +1361,9 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             self.budget_editor.collect(); self.budget_editor.refresh()
             self.focus_page.refresh(force=True)
             self.notifications_page.refresh()
+            from .qt_todos import refresh_views
+            refresh_views(self,True)
+            if getattr(self,'todo_widget',None):retranslate_widgets(self.todo_widget,language)
             self.refresh_activity_lists()
             self.update_launch_button(); self.update_statistics_sync_status(); self.update_tray()
             self.updates.refresh()
@@ -1369,7 +1378,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         if previous==5 and index!=5: self.budget_editor.drafts.flush()
         if remember and index in (2,5) and previous!=index:
             if not hasattr(self,'_return_pages'): self._return_pages={}
-            self._return_pages[index]=previous if previous in (0,1,2,4,5,6) else 1
+            self._return_pages[index]=previous if previous in (0,1,2,4,5,6,7) else 1
         if index==3:
             self.pages.setCurrentIndex(0); self.clients_toggle.setChecked(True); self.set_clients_expanded(True); index=0
         self.pages.setCurrentIndex(index)
@@ -1379,6 +1388,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         if index==1: self.statistics.refresh(live=True)
         if index==4: self.focus_page.refresh(force=True)
         if index==6: self.notifications_page.refresh()
+        if index==7: self.todo_page.refresh(force=True)
         if index==5 and hasattr(self,'restrictions'):
             self.restrictions.prepare(datetime.now().astimezone());self.budget_editor.refresh_breaks()
         if index==0: self.render(); self.refresh_activity_lists()
@@ -1421,11 +1431,26 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             policy['local_sites']=list(dict.fromkeys(policy['local_sites']+[host for host in policy['background_media_sites'] if is_local_site(host)]))
             self.browser_bridge.update(policy)
 
+    def opening_choice_covers(self,current):
+        if not current.path:return False
+        return (getattr(self.browser_bridge,'choice_covered',lambda path:False)(current.path) is True
+                or self.restrictions.choices.covers(current))
+
     def focus_tick(self,current):
         import ntpath
         current=self.background_media.tracking_sample(current)
         self.focus.configure_day_start(self.settings.budget_reset_minute)
+        if self.browser_bridge:self.browser_bridge.observe_foreground(current)
+        foreground=current
         website=self.browser_bridge.website(current.path) if self.browser_bridge else ''
+        # Enforcement still needs the true foreground host. Only the accounting
+        # sample is neutral while the browser displays an opening question.
+        if self.opening_choice_covers(current):
+            current=replace(current,path='',identity='')
+            website=''
+        elif current.path and self.restrictions.choices.enabled:
+            exemptions=self.restrictions.choices.exemptions(current,website)
+            if exemptions:current=replace(current,exempt_budgets=exemptions)
         previous=self.focus.previous
         revision=self.focus.revision
         self.focus.tick(current,website,idle_timeout=idle_timeout(self.settings))
@@ -1440,6 +1465,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             # Reuse the existing debounced, rate-limited sync when tracked activity changes.
             self.schedule_statistics_event(60)
         self.update_focus_policy()
+        accounting=current;current=foreground
         focus=self.focus
         if focus.notice and self._focus_notice!=focus.notice:
             self._focus_notice=focus.notice
@@ -1457,6 +1483,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
                     self.focus_page.notice.setText(self.t('This protected game requires the existing minimization permission.'))
         if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==4:
             self.focus_page.refresh()
+        return accounting
 
     def focus_application_blocked(self,path,game_id=None):
         settings=self.focus.settings
@@ -1518,10 +1545,11 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
     def select_game(self,gid): self.selected_id=gid; self.update_launch_button()
     def play_game(self,gid): self.select_game(gid); self.launch_selected()
 
-    def update_launch_button(self):
+    def update_launch_button(self,totals=None):
+        restrictions=self.launch_restrictions(card.game for card in self.cards.values())
         for gid,card in self.cards.items():
-            restricted=self.launch_restricted(card.game)
-            card.set_state(card.seconds,gid==self.selected_id,not self.launching and not restricted)
+            restricted=restrictions[gid]
+            card.set_state(card.seconds if totals is None else totals.get(gid,0),gid==self.selected_id,not self.launching and not restricted)
             card.play.setToolTip(self.t('Restricted today' if restricted else 'Starting…' if self.launching==gid else '▶ Play'))
 
     def game_menu(self,gid):
@@ -1694,14 +1722,18 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         if self.popup_window: self.popup_window.close(); self.popup_window=self.popup_day=None
 
     def render_tick(self):
+        from .qt_todos import refresh_views
+        refresh_views(self)
         # Tracking, alerts, Hub discovery and cloud sync continue in the tray.
         # Refresh widgets on return instead of reading/repainting a hidden UI.
         if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==5:
             self.budget_editor.refresh_breaks();self.sync_hub();self.update_tray();return
         if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==6:
             self.notifications_page.refresh(); self.sync_hub(); self.update_tray(); return
-        if self.isVisible() and not self.isMinimized() and not (self.pages.currentIndex()==0 and self.activity_pages.currentIndex()!=0): self.render()
+        if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==0 and self.activity_pages.currentIndex()==0: self.render()
         else:
+            if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==1 and time.monotonic()-self.statistics.last_refresh>=10:
+                self.statistics.refresh(live=True)
             self.sync_hub()
             self.update_tray()
 
@@ -1771,13 +1803,10 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         self.restriction_banner.setVisible(bool(shared_restricted or own_restricted))
         self.restriction_label.setText(self.t('Play restriction active · {minutes:g} min',minutes=plan.restriction_seconds/60) if shared_restricted else
             self.t('{name}: game limit reached',name=active.name) if own_restricted else '')
-        card_height=244
         for gid,card in self.cards.items():
             card.set_game_remaining(game_remaining(self.settings,gid,quota_totals.get(gid,0)) if self.catalog.enabled(card.game) else None)
-            card.set_state(totals.get(gid,0),gid==self.selected_id,not self.launching and not self.launch_restricted(card.game))
-            card_height=max(card_height,card.required_height())
-        self.grid.set_card_height(card_height)
-        self.update_launch_button()
+        self.update_launch_button(totals)
+        self.grid.set_card_height(max((card.required_height() for card in self.cards.values()),default=244))
         self.update_tray()
         if self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==1 and time.monotonic()-self.statistics.last_refresh>=10: self.statistics.refresh(live=True)
 
@@ -1797,6 +1826,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
 
     def close(self):
         if self.closed: return
+        if getattr(self,'todo_widget',None):self.todo_widget.close()
         self.notifications_page.close_draft()
         self.budget_editor.drafts.close()
         self.statistics.flush_view()

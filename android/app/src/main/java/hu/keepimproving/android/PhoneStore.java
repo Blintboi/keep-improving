@@ -12,12 +12,13 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 final class PhoneStore extends SQLiteOpenHelper {
-    PhoneStore(Context context) { super(context,"usage.sqlite3",null,6); }
+    private final Context context;
+    PhoneStore(Context context) { super(context,"usage.sqlite3",null,8); this.context=context.getApplicationContext(); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         db.execSQL("CREATE TABLE usage (day TEXT NOT NULL, package TEXT NOT NULL, name TEXT NOT NULL, game INTEGER NOT NULL, millis INTEGER NOT NULL, PRIMARY KEY(day,package))");
         db.execSQL("CREATE TABLE remote (device TEXT PRIMARY KEY, revision TEXT NOT NULL, payload TEXT NOT NULL)");
-        features(db); PhoneCompanion.schema(db);PhoneShared.schema(db);SessionCounts.schema(db);
+        features(db); PhoneCompanion.schema(db);PhoneShared.schema(db);SessionCounts.schema(db);PhoneTodos.schema(db);BraveSiteTracker.schema(db);
     }
     private void features(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS rules (kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id))");
@@ -26,6 +27,8 @@ final class PhoneStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS coverage (id TEXT PRIMARY KEY,package TEXT NOT NULL,start INTEGER NOT NULL,finish INTEGER NOT NULL)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
+        if(oldVersion<8)BraveSiteTracker.schema(db);
+        if(oldVersion<7)PhoneTodos.schema(db);
         if(oldVersion<6)SessionCounts.schema(db);
         if(oldVersion<2)features(db); PhoneCompanion.schema(db);PhoneShared.schema(db);
         // The service raised the obsolete 20/day allowance. Recheck a cached long
@@ -65,7 +68,7 @@ final class PhoneStore extends SQLiteOpenHelper {
         return id;
     }
     String name() { return get("name",Build.MODEL); }
-    void resetCursor(long now) { put("cursor",Long.toString(now)); put("active",""); put("activity",""); }
+    void resetCursor(long now) { put("cursor",Long.toString(now)); put("active",""); put("activity",""); put("usage_screen_on",""); put("usage_keyguard_locked",""); }
     void add(UsageLedger.Slice slice,String name,boolean game) {
         SQLiteDatabase db=getWritableDatabase();
         db.execSQL("INSERT OR IGNORE INTO usage VALUES (?,?,?,?,0)",new Object[]{slice.day(),slice.pkg(),name,game?1:0});
@@ -81,14 +84,23 @@ final class PhoneStore extends SQLiteOpenHelper {
         return rows;
     }
     JSONObject snapshot(String code) throws Exception {
-        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{JSONObject result=snapshotLocked(code);db.setTransactionSuccessful();return result;}finally{db.endTransaction();}
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{JSONObject result=snapshotLocked(code);BraveSiteTracker.appendSharedDailyTotals(this,result,code);db.setTransactionSuccessful();return result;}finally{db.endTransaction();}
+    }
+    JSONObject localSnapshot(String code) throws Exception {
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try {JSONObject result=snapshotLocked(code);BraveSiteTracker.appendLocal(this,result);db.setTransactionSuccessful();return result;}
+        finally {db.endTransaction();}
     }
     private JSONObject snapshotLocked(String code) throws Exception {
         String started=get("started",LocalDate.now().toString());
         long revision=Math.max(number("revision",0)+1,System.currentTimeMillis()*1_000_000L);
         put("revision",Long.toString(revision));
-        return new JSONObject().put("format",SyncProtocol.STATISTICS).put("group",code).put("device",device()).put("name",name())
-            .put("started",started).put("revision",revision).put("rows",rows(true)).put("activity_started",started).put("activity",rows(false)).put("sessions",SessionCounts.snapshot(this)).put("focus_rounds",PhoneCompanion.localRounds(this)).put("remote_commands",PhoneCompanion.commands(this)).put("scoped_rules",PhoneShared.snapshot(this,code));
+        JSONArray apps=new JSONArray();for(var app:AppCatalog.list(context,this)){if(apps.length()>=1000)break;apps.put(new JSONArray().put(app.pkg()).put(app.name()).put(app.game()).put(app.excluded()));}
+        JSONObject shared=PhoneShared.snapshot(this,code);
+        JSONObject snapshot=new JSONObject().put("android_apps",apps).put("format",SyncProtocol.STATISTICS).put("group",code).put("device",device()).put("name",name())
+            .put("started",started).put("revision",revision).put("rows",rows(true)).put("activity_started",started).put("activity",rows(false)).put("sessions",SessionCounts.snapshot(this)).put("focus_rounds",PhoneCompanion.localRounds(this)).put("remote_commands",PhoneCompanion.commands(this)).put("scoped_rules",PhoneShared.legacy(shared)).put("scoped_rules_v2",shared);
+        new PhoneTodos(this,code.equals("00000000000000000000000000000000")?"":code).addToSnapshot(snapshot);
+        return snapshot;
     }
     JSONObject known() throws Exception {
         JSONObject result=new JSONObject();
@@ -102,7 +114,7 @@ final class PhoneStore extends SQLiteOpenHelper {
             for(int i=0;i<entries.length();i++) {
                 JSONObject entry=entries.getJSONObject(i); String device=entry.getString("device"); long revision=Long.parseLong(entry.getString("revision"));
                 try(Cursor c=db.rawQuery("SELECT revision FROM remote WHERE device=?",new String[]{device})) { if(c.moveToFirst()&&Long.parseLong(c.getString(0))>=revision) continue; }
-                if(code!=null){JSONObject snapshot=SyncProtocol.decode(entry,code);PhoneShared.merge(this,snapshot,code);PhoneCompanion.accept(this,snapshot);}
+                if(code!=null){JSONObject snapshot=SyncProtocol.decode(entry,code);PhoneShared.merge(this,snapshot,code);PhoneCompanion.accept(this,snapshot);if(snapshot.has("todos"))new PhoneTodos(this,code).merge(PhoneTodos.snapshotRecords(snapshot));}
                 ContentValues row=new ContentValues(); row.put("device",device); row.put("revision",Long.toString(revision)); row.put("payload",entry.getString("payload"));
                 db.insertWithOnConflict("remote",null,row,SQLiteDatabase.CONFLICT_REPLACE);
             }

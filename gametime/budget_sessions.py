@@ -72,7 +72,13 @@ def local_counts(store,settings,key,members,minute,days=8):
     first=today-timedelta(days=days-1);start=reset_at(first,minute,wall).timestamp()
     rows=list(store.db.execute('SELECT kind,key,start,finish FROM activity_sessions WHERE finish>=?',(start,)))
     catalog=Catalog(settings,store.games(True),store.overrides(),store.rules())
+    resolved={}
     def resolve(path):
-        game=catalog.resolve(path);return game.id if game else ''
+        # The same executable occurs in many visits and all eight day windows.
+        # Resolve it once per export, while keeping each new export sensitive
+        # to catalog and per-game exclusion changes.
+        if path not in resolved:
+            game=catalog.resolve(path);resolved[path]=game.id if game else ''
+        return resolved[path]
     return {str(day):count(rows,members,reset_at(day,minute,wall).timestamp(),reset_at(day+timedelta(days=1),minute,wall).timestamp(),resolve)
             for day in (first+timedelta(days=i) for i in range(days))}

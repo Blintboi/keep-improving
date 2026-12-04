@@ -12,10 +12,10 @@ def budgets(store,settings=None):
     s=settings or store.settings(); result=[]
     sources=[dict(id='shared-games',name='Shared game budget',scope='shared',seconds=s.limit_seconds,warning_seconds=s.warning_seconds,enabled=s.game_budget_enabled,members=[dict(kind='category',value='games')])]
     for game in store.games():
-        if game.id in s.game_limits:sources.append(dict(id='game:'+game.id,name=game.name,scope='game',seconds=s.game_limits[game.id],enabled=bool(s.budget_active_days.get('game:'+game.id,list(range(7)))),members=[dict(kind='game',value=game.id)]))
+        if game.id in s.game_limits:sources.append(dict(id='game:'+game.id,name=game.name,scope='game',seconds=s.game_limits[game.id],enabled=True,members=[dict(kind='game',value=game.id)]))
     for rule in s.wellbeing_rules:sources.append({**rule,'scope':'group'})
     for source in sources:
-        key=source['id'];days=s.budget_active_days.get(key,list(range(7)))
+        key=source['id'];source['enabled']=source['enabled'] and s.budget_switches.get(key,True);days=s.budget_active_days.get(key,list(range(7)))
         result.append({**source,'days':days,'usage_limit':s.budget_usage_limits.get(key,True),'reset_minute':s.budget_reset_overrides.get(key,s.budget_reset_minute),'plan':s.restriction_plans.get(key),**({'devices':s.budget_devices[key]} if key in s.budget_devices else {})})
     return result
 
@@ -96,13 +96,14 @@ def candidate(store,focus,item):
     if kind=='budget':
         if value is None:
             if old is None:return s,None
+            s=replace(s,budget_switches={k:v for k,v in s.budget_switches.items() if k!=key})
             if old['scope']=='shared':return replace(s,game_budget_enabled=False).validate(),None
             if old['scope']=='game':limits=dict(s.game_limits);limits.pop(key[5:],None);return replace(s,game_limits=limits).validate(),None
             return replace(s,wellbeing_rules=[r for r in s.wellbeing_rules if r['id']!=key]).validate(),None
         if not isinstance(value,dict) or value.get('id')!=key or value.get('scope') not in ('shared','game','group'):raise ValueError('Invalid budget.')
         if old and value['scope']!=old['scope']:raise ValueError('Invalid budget scope.')
         if not old and value['scope']!='group':raise ValueError('New budgets must be groups.')
-        seconds=value['seconds'];enabled=value['enabled'];days=value['days'] if enabled or value['scope']!='game' else []
+        seconds=value['seconds'];enabled=value['enabled'];days=value['days']
         if type(enabled) is not bool or type(seconds) not in (int,float) or not 0<=seconds<=86400:raise ValueError('Invalid budget limit.')
         # Advanced plans and loss-of-work confirmations remain exactly as configured on the PC.
         if value.get('plan')!=(old or {}).get('plan'):raise ValueError('Advanced restriction plans must be changed on the PC.')
@@ -111,7 +112,12 @@ def candidate(store,focus,item):
         if value.get('devices') is not None:
             from .device_scopes import normalize
             changes['budget_devices']={**s.budget_devices,key:normalize(value['devices'],s,budget=True)}
-        if value['scope']=='shared':changes.update(limit_seconds=seconds,warning_seconds=min(s.warning_seconds,seconds),game_budget_enabled=enabled)
+        if value['scope'] in ('shared','game'):
+            from .budget_access import set_switch
+            changes['budget_switches']=dict(s.budget_switches);set_switch(changes['budget_switches'],key,enabled)
+        if value['scope']=='shared':
+            warning=s.warning_seconds if seconds==0 or 0<s.warning_seconds<seconds else seconds*5/6
+            changes.update(limit_seconds=seconds,warning_seconds=warning,game_budget_enabled=s.game_budget_enabled or enabled)
         elif value['scope']=='game':changes['game_limits']={**s.game_limits,key[5:]:seconds}
         else:
             from .wellbeing import target

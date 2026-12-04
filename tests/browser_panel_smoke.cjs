@@ -166,6 +166,61 @@ async function until(fn, label, timeout = 25000) {
         "horizontal overflow " + name,
       );
     };
+    if (process.argv.includes("--member-layout")) {
+      for (const lang of ['hu','en']) {
+        await page.evaluate(`document.querySelector('#language').value='${lang}';document.querySelector('#language').dispatchEvent(new Event('change'))`);
+        await until(()=>page.evaluate(`document.documentElement.lang==='${lang}'`),'member language');
+        const hu=lang==='hu';await click(hu?'Keretek':'Budgets');await click(hu?'Új hozzáadása':'Add new');
+        await click(hu?'Tag hozzáadása':'Add member');
+        const domain=hu?'Domain vagy webcím':'Domain or website URL';
+        for(const width of [360,660,1000]) {
+          await page.call('Emulation.setDeviceMetricsOverride',{width,height:740,deviceScaleFactor:1,mobile:false});
+          await fill(domain,'https://unlisted.example.org/a?q=b');
+          await shot(`member-${lang}-${width}`);
+          assert.equal(await page.evaluate("[...document.querySelectorAll('dialog .activity-choice')].some(b=>b.textContent.includes('unlisted.example.org'))"),true,'full URL offers a new domain');
+          const aligned=await page.evaluate(`(()=>{const entry=document.querySelector('dialog .member-entry');const input=entry.querySelector('input').getBoundingClientRect(),add=entry.querySelector('button').getBoundingClientRect(),list=document.querySelector('dialog .scroll-list').getBoundingClientRect();return (add.left-input.right>=8||add.top-input.bottom>=8)&&list.top-Math.max(add.bottom,input.bottom)>=8&&entry.scrollWidth<=entry.clientWidth+1;})()`);
+          assert.ok(aligned,'clear space between input, action and results');
+          await fill(domain,' ExAmPlE ');
+          assert.equal(await page.evaluate("[...document.querySelectorAll('dialog .activity-choice')].some(b=>b.textContent.includes('example.com'))"),true,'known site search');
+          await fill(domain,'zzzznoresult');
+          assert.equal(await page.evaluate("document.querySelector('dialog .scroll-list').textContent.trim().length>0 && !document.querySelector('dialog .activity-choice')"),true,'empty state');
+        }
+        await fill(domain,'https://unlisted.example.org/a?q=b');
+        await page.evaluate("document.querySelector('dialog .activity-choice').click()");
+        assert.ok(await page.evaluate("!document.querySelector('dialog').open && document.querySelector('form').innerText.includes('unlisted.example.org')"),'new website added to draft');
+        await click(hu?'Tag hozzáadása':'Add member');
+        await page.evaluate("(()=>{const s=document.querySelector('dialog select');s.value='app';s.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        await click(hu?'Alkalmazás kiválasztása':'Choose application');
+        await page.evaluate("document.querySelector('dialog details').open=true");
+        assert.ok(await page.evaluate(`(()=>{const d=document.querySelector('dialog details'),i=d.querySelector('input').getBoundingClientRect(),b=d.querySelector('button').getBoundingClientRect();return b.top-i.bottom>=8;})()`),'manual executable field and button clear the focus ring');
+        await page.evaluate("document.querySelector('dialog .footer button:last-child').click()");
+        await click(hu?'Mégse':'Cancel');
+      }
+      console.log('Member search and spacing verified in Hungarian and English at three sizes.');return;
+    }
+    if (process.argv.includes("--budget-layout")) {
+      for (const lang of ["hu", "en"]) {
+        await page.evaluate(`document.querySelector('#language').value='${lang}';document.querySelector('#language').dispatchEvent(new Event('change'))`);
+        await until(() => page.evaluate(`document.documentElement.lang==='${lang}'`), "budget layout language");
+        await click(lang === "hu" ? "Keretek" : "Budgets");
+        for (const width of [360, 600, 800, 1000]) {
+          await page.call("Emulation.setDeviceMetricsOverride", {width, height:800, deviceScaleFactor:1, mobile:false});
+          await until(() => page.evaluate("document.querySelector('.budget-row input')"), "budget controls");
+          await shot(`budget-cards-${lang}-${width}`);
+          assert.ok(await page.evaluate(`[...document.querySelectorAll('.budget-row')].every(row=>{
+            const title=row.querySelector('h3').getBoundingClientRect();
+            const control=row.querySelector('input').getBoundingClientRect();
+            const box=row.getBoundingClientRect();
+            return title.width>=110 && (innerWidth>760 || title.bottom<=control.top) &&
+              [...row.querySelectorAll('button:not([hidden]), input')].every(el=>{
+                const r=el.getBoundingClientRect();return r.left>=box.left && r.right<=box.right;
+              });
+          })`), `readable budget name and aligned controls at ${width} in ${lang}`);
+        }
+      }
+      console.log("Budget card layouts passed at four widths in both languages");
+      return;
+    }
     if (process.argv.includes("--scroll")) {
       await page.evaluate("import(chrome.runtime.getURL('scroll-position.js')).then(module=>{window.scrollTools=module;return true})");
       for(const width of [1000,600]) {
@@ -259,7 +314,8 @@ async function until(fn, label, timeout = 25000) {
     await fill('Gép neve','Unsaved fixture name');
     await delay(10500);
     assert.equal(await page.evaluate("document.querySelector('input[maxlength=\"80\"]').value"),'Unsaved fixture name','live refresh retains linking input');
-    await shot('linking-hu-1280');
+      assert.ok(await page.evaluate(`(()=>{const code=document.querySelector('input[type="password"][autocomplete="off"]'),actions=code.closest('.field').nextElementSibling;return actions.getBoundingClientRect().top-code.getBoundingClientRect().bottom>=8;})()`),'linking actions clear the connection code field');
+      await shot('linking-hu-1280');
     await click('Vissza');
     await until(() => page.evaluate("document.querySelector('#heading').textContent==='Statisztikák' && document.querySelector('.metric')"), 'linking returns to statistics');
     assert.equal(
@@ -419,7 +475,7 @@ async function until(fn, label, timeout = 25000) {
     await click("Tag hozzáadása");
     await fill("Domain vagy webcím", "https://example.com/path");
     await click("Hozzáadás");
-    await click("Művelet hozzáadása");
+    await click("Figyelmeztetés");
     await fill("Mikor", "usage", "select");
     await fill("Használat után (perc)", "10");
     await fill("Mikor", "sessions", "select");
@@ -432,6 +488,7 @@ async function until(fn, label, timeout = 25000) {
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].some(n=>n.firstChild.textContent==='Engedélyezett munkamenetek')"),false);
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field input')].some(n=>n.value==='Munka miatt')"),true);
     await fill('Napi alkalmak','2');
+    await click("Szünet");
     await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Kérdés').scrollIntoView({block:'start'})");
     await shot('opening-choices-hu-1280');
     await click("Módosítások mentése");
@@ -442,6 +499,13 @@ async function until(fn, label, timeout = 25000) {
         ),
       "budget saved",
     );
+    const switchForBudget = "[...document.querySelectorAll('.budget-row')].find(row=>row.querySelector('h3')?.textContent==='Böngészős keret')?.querySelector('input[type=checkbox]')";
+    for (const enabled of [false,true]) {
+      await page.evaluate("window.testBudgetSwitch=("+switchForBudget+");window.testBudgetSwitch.click()");
+      await until(()=>page.evaluate("!window.testBudgetSwitch.isConnected && ("+switchForBudget+")?.checked==="+enabled),"budget switch");
+      await page.call("Page.reload");
+      await until(()=>page.evaluate("("+switchForBudget+")?.checked==="+enabled),"saved budget switch after reload");
+    }
     await click("Értesítések");
     await click("Új hozzáadása");
     await fill("Cím", "Megmaradó piszkozat");
@@ -494,7 +558,7 @@ async function until(fn, label, timeout = 25000) {
     await until(
       () =>
         page.evaluate(
-          "document.querySelector('#status').textContent==='Mentve.'",
+          "document.querySelector('.operation-feedback').textContent==='Mentve.'",
         ),
       "settings saved",
     );
@@ -549,6 +613,7 @@ async function until(fn, label, timeout = 25000) {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    assert.ok(await page.evaluate(`(()=>{const button=document.querySelector('.popup .full'),row=button.nextElementSibling;return row.getBoundingClientRect().top-button.getBoundingClientRect().bottom>=8;})()`),'popup shortcuts clear the primary action');
     await shot("popup-en");
     const timers = () => page.evaluate("[...document.querySelectorAll('#timers .card')].map(n=>({key:n.dataset.timerKey,text:n.textContent,time:n.querySelector('strong').textContent}))");
     const scenario = async (items, language = "en") => {

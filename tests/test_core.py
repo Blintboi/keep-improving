@@ -335,6 +335,16 @@ class TrackerTests(unittest.TestCase):
         replacement.tick(Sample(self.start + timedelta(hours=2), 7200, self.a.root + r"\game.exe", "new"))
         self.assertEqual(sum(replacement.totals(self.day).values()), 5)
 
+    def test_work_choice_preserves_game_history_and_separate_game_limit(self):
+        for sec in range(7):
+            self.tracker.tick(Sample(self.start+timedelta(seconds=sec),sec,self.a.root+r"\game.exe","visit",
+                                     exempt_budgets=('shared-games',) if sec<4 else ()))
+        self.tracker.close()
+        restored=Tracker(self.store,self.catalog)
+        self.assertEqual(restored.totals(self.day)[self.a.id],6)
+        self.assertEqual(restored.game_quota_total(self.start,self.a.id),6)
+        self.assertEqual(restored.quota_totals(self.start)[self.a.id],2)
+
     def test_checkpoints_at_ten_seconds_without_writing_each_second(self):
         for sec in range(10):
             self.sample(sec, self.a)

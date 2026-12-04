@@ -33,6 +33,7 @@ final class PhoneShared {
         return switch(v.optString("mode")){case "all"->true;case "device"->device.equals(v.optString("device"));case "group"->{JSONObject g=groups(s).optJSONObject(v.optString("group"));yield g!=null&&PhoneRules.contains(g.optJSONArray("devices"),device);}default->false;};
     }
     static JSONObject empty(){JSONObject v=new JSONObject();set(v,"records",new JSONObject());set(v,"usage",new JSONArray());return v;}
+    static JSONObject legacy(JSONObject payload){JSONObject result=PhoneRules.copy(payload);JSONObject records=result.optJSONObject("records");for(String id:keys(records)){JSONObject r=records.optJSONObject(id);if(r.optString("kind").equals("budget")&&r.optJSONObject("value")!=null)r.optJSONObject("value").remove("plan");}return result;}
     static void validate(JSONObject payload) throws Exception {
         JSONObject records=payload.getJSONObject("records");JSONArray usage=payload.getJSONArray("usage");if(records.length()>500||usage.length()>2000||payload.toString().getBytes(StandardCharsets.UTF_8).length>240000)throw new IllegalArgumentException("size");
         for(String id:keys(records)){
@@ -43,6 +44,8 @@ final class PhoneShared {
             if(!(v.get("enabled") instanceof Boolean))throw new IllegalArgumentException("enabled");
             if(v.has("days")){JSONArray days=v.getJSONArray("days");Set<Integer> selected=new HashSet<>();for(int i=0;i<days.length();i++){Object raw=days.get(i);int day=days.getInt(i);if(!(raw instanceof Integer||raw instanceof Long)||day<0||day>6||!selected.add(day))throw new IllegalArgumentException("days");}}
             if(kind.equals("budget")){
+                if(v.has("plan")&&!v.isNull("plan")&&v.optJSONObject("plan")==null)throw new IllegalArgumentException("plan");
+                SharedPlan.validate(v.optJSONObject("plan"));
                 for(String key:List.of("enforce","usage_limit"))if(!(v.get(key) instanceof Boolean))throw new IllegalArgumentException(key);
                 double seconds=v.getDouble("seconds");if(!Double.isFinite(seconds)||seconds<0||seconds>86400||v.getString("name").isBlank()||v.getString("name").length()>80)throw new IllegalArgumentException("budget");
                 PhoneRules.bounded(v,"reset_minute",0,1439);JSONArray days=v.getJSONArray("days"),members=v.getJSONArray("members");Set<Integer> seen=new HashSet<>();for(int i=0;i<days.length();i++){int d=days.getInt(i);if(d<0||d>6||!seen.add(d))throw new IllegalArgumentException("days");}if(members.length()==0||members.length()>200)throw new IllegalArgumentException("members");
@@ -60,12 +63,13 @@ final class PhoneShared {
     static JSONObject portable(PhoneStore s,String kind,JSONObject local,JSONObject previous){
         JSONObject v=new JSONObject();set(v,"devices",local.optJSONObject("devices"));
         if(kind.equals("budget")){
-            for(String key:new String[]{"name","enabled"})set(v,key,local.opt(key));set(v,"seconds",local.optInt("minutes")*60);set(v,"enforce",local.optBoolean("block"));set(v,"usage_limit",local.optBoolean("limit"));set(v,"reset_minute",local.optInt("renewal",(int)s.number("day_start",0)));
+            for(String key:new String[]{"name","enabled"})set(v,key,local.opt(key));set(v,"seconds",local.optDouble("seconds",local.optDouble("minutes")*60));set(v,"enforce",local.optBoolean("block"));set(v,"usage_limit",local.optBoolean("limit"));set(v,"reset_minute",local.optInt("renewal",(int)s.number("day_start",0)));
             JSONArray days=new JSONArray(),members=new JSONArray();for(int i=0;i<7;i++)if((local.optInt("days")&(1<<i))!=0)days.put(i);set(v,"days",days);
             String category=local.optString("category");for(String c:List.of("games","apps"))if(category.equals(c)||category.equals("all")){JSONObject m=new JSONObject();set(m,"kind","category");set(m,"value",c);members.put(m);}
             JSONArray apps=local.optJSONArray("apps");if(apps!=null)for(int i=0;i<apps.length();i++){JSONObject m=new JSONObject();set(m,"kind","android");set(m,"value",apps.optString(i));members.put(m);}
             JSONArray old=previous==null?null:previous.optJSONArray("members");if(old!=null)for(int i=0;i<old.length();i++){JSONObject m=old.optJSONObject(i);if(m!=null&&!m.optString("kind").equals("android")&&(!m.optString("kind").equals("category")||m.optString("value").equals("sites")))members.put(m);}
             set(v,"members",members);
+            JSONObject plan=SharedPlan.export(local);set(v,"plan",plan==null?JSONObject.NULL:plan);
         }else{
             JSONArray days=new JSONArray();for(int i=0;i<7;i++)if((local.optInt("days",127)&(1<<i))!=0)days.put(i);set(v,"days",days);for(String k:new String[]{"title","text","enabled"})set(v,k,local.opt(k));set(v,"icon","preset:"+local.optString("icon","bell"));set(v,"minute",local.optInt("clock"));set(v,"count",local.optInt("rounds",4));set(v,"timeout",local.optInt("timeout"));set(v,"template",local.optString("_template"));set(v,"trigger",switch(local.optString("trigger")){case "clock"->"time";case "rounds"->"pomodoros";case "startup"->"startup";default->local.optString("trigger");});
             JSONObject action=new JSONObject();set(action,"kind",local.optString("action").equals("focus")?"pomodoro":"none");if(action.optString("kind").equals("pomodoro")){set(action,"work",local.optInt("work"));set(action,"short_break",local.optInt("short"));set(action,"long_break",local.optInt("long"));set(action,"rounds",local.optInt("cycles"));}set(v,"action",action);
@@ -81,7 +85,7 @@ final class PhoneShared {
         try{JSONObject check=empty();set(check,"records",records);validate(check);}catch(Exception ex){throw new IllegalArgumentException("shared rule",ex);}s.put("shared_records:"+connection(s),records.toString());s.put("shared_aliases:"+connection(s),aliases.toString());
     }
     static void merge(PhoneStore s,JSONObject snapshot,String code) throws Exception {
-        String conn=connection(code);if(!conn.equals(connection(s))){clear(s);s.put("shared_connection",conn);}JSONObject payload=snapshot.optJSONObject("scoped_rules");if(payload==null)return;validate(payload);
+        String conn=connection(code);if(!conn.equals(connection(s))){clear(s);s.put("shared_connection",conn);}JSONObject payload=snapshot.optJSONObject(snapshot.has("scoped_rules_v2")?"scoped_rules_v2":"scoped_rules");if(payload==null)return;validate(payload);
         JSONObject records=records(s),incoming=payload.getJSONObject("records");for(String id:keys(incoming)){JSONObject r=incoming.getJSONObject(id),old=records.optJSONObject(id);if(old!=null&&!old.getString("kind").equals(r.getString("kind")))throw new IllegalArgumentException("kind");if(old==null||r.getLong("clock")>old.getLong("clock")||r.getLong("clock")==old.getLong("clock")&&r.getString("device").compareTo(old.getString("device"))>0)set(records,id,r);}
         JSONObject check=empty();set(check,"records",records);validate(check);s.put("shared_records:"+conn,records.toString());
         var db=s.getWritableDatabase();String device=snapshot.getString("device");db.delete("shared_remote_usage","device=?",new String[]{device});JSONArray usage=payload.getJSONArray("usage");for(int i=0;i<usage.length();i++){JSONArray r=usage.getJSONArray(i);db.execSQL("INSERT INTO shared_remote_usage VALUES (?,?,?,?,?)",new Object[]{device,r.getString(0),r.getString(1),r.getInt(2),Math.round(r.getDouble(3)*1000)});}db.delete("shared_remote_sessions","device=?",new String[]{device});JSONArray sessions=payload.optJSONArray("session_usage");if(sessions!=null)for(int i=0;i<sessions.length();i++){JSONArray r=sessions.getJSONArray(i);db.execSQL("INSERT INTO shared_remote_sessions VALUES (?,?,?,?,?)",new Object[]{device,r.getString(0),r.getString(1),r.getInt(2),r.getLong(3)});}s.put("shared_received_at",Long.toString(System.currentTimeMillis()));apply(s);
@@ -93,9 +97,10 @@ final class PhoneShared {
             JSONObject v=entry.optJSONObject("value"),local=null;
             if(v!=null){local=old==null?(kind.equals("budget")?PhoneRules.budget():PhoneRules.reminder()):PhoneRules.copy(old);set(local,"id",nativeId);set(local,"devices",v.optJSONObject("devices"));set(local,"enabled",v.optBoolean("enabled"));set(local,"_shared",id);set(local,"_sharedClock",entry.optLong("clock"));set(local,"_sharedWriter",entry.optString("device"));if(!local.has("_sharedSince"))set(local,"_sharedSince",System.currentTimeMillis());
                 if(kind.equals("budget")){
-                    set(local,"name",v.optString("name"));set(local,"minutes",(int)Math.ceil(v.optDouble("seconds")/60));set(local,"limit",v.optBoolean("usage_limit"));set(local,"block",v.optBoolean("enforce"));set(local,"renewal",v.optInt("reset_minute"));int days=0;JSONArray d=v.optJSONArray("days");for(int i=0;i<d.length();i++)days|=1<<d.optInt(i);set(local,"days",days);
+                    set(local,"name",v.optString("name"));set(local,"minutes",(int)Math.ceil(v.optDouble("seconds")/60));set(local,"seconds",v.optDouble("seconds"));set(local,"limit",v.optBoolean("usage_limit"));set(local,"block",v.optBoolean("enforce"));set(local,"renewal",v.optInt("reset_minute"));int days=0;JSONArray d=v.optJSONArray("days");for(int i=0;i<d.length();i++)days|=1<<d.optInt(i);set(local,"days",days);
                     JSONArray members=v.optJSONArray("members"),apps=new JSONArray();boolean games=false,applications=false;for(int i=0;i<members.length();i++){JSONObject m=members.optJSONObject(i);if(m.optString("kind").equals("android"))apps.put(m.optString("value"));if(m.optString("kind").equals("category")){games|=m.optString("value").equals("games");applications|=m.optString("value").equals("apps");}}
-                    set(local,"category",games&&applications?"all":games?"games":applications?"apps":"");set(local,"apps",apps);
+                    set(local,"category",games&&applications?"all":games?"games":applications?"apps":"");set(local,"apps",apps);set(local,"_braveSites",BraveSiteTracker.sitesFromMembers(members));
+                    SharedPlan.apply(local,v);
                 }else{
                     JSONArray selectedDays=v.optJSONArray("days");int selectedMask=selectedDays==null?127:0;if(selectedDays!=null)for(int i=0;i<selectedDays.length();i++)selectedMask|=1<<selectedDays.optInt(i);set(local,"days",selectedMask);set(local,"title",v.optString("title"));set(local,"text",v.optString("text"));set(local,"icon",v.optString("icon","preset:bell").replace("preset:",""));set(local,"clock",v.optInt("minute"));set(local,"rounds",v.optInt("count",4));set(local,"timeout",v.optInt("timeout"));set(local,"_template",v.optString("template"));set(local,"trigger",switch(v.optString("trigger")){case "time"->"clock";case "pomodoros"->"rounds";default->v.optString("trigger");});
                     JSONObject action=v.optJSONObject("action");if(action.optString("kind").equals("pomodoro")){set(local,"action","focus");set(local,"work",action.optInt("work"));set(local,"short",action.optInt("short_break"));set(local,"long",action.optInt("long_break"));set(local,"cycles",action.optInt("rounds"));}else if(old==null||!old.optString("action").equals("app"))set(local,"action","none");
@@ -107,12 +112,31 @@ final class PhoneShared {
     }
     static JSONObject snapshot(PhoneStore s,String code) throws Exception {
         if(code.isEmpty()||code.equals("00000000000000000000000000000000"))return empty();String conn=connection(code);if(!connection(s).equals(conn)){clear(s);s.put("shared_connection",conn);}observe(s);apply(s);JSONObject payload=empty();set(payload,"records",records(s));JSONArray usage=new JSONArray();JSONArray rules=s.rules("budget");
-        for(int i=0;i<rules.length();i++){JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");if(id.isEmpty()||!applies(s,r.optJSONObject("devices")))continue;localUsed(s,r,System.currentTimeMillis());try(Cursor c=s.getReadableDatabase().rawQuery("SELECT day,minute,millis FROM shared_usage WHERE id=? AND day>=?",new String[]{id,LocalDate.now().minusDays(7).toString()})){while(c.moveToNext())usage.put(new JSONArray().put(id).put(c.getString(0)).put(c.getInt(1)).put(c.getLong(2)/1000.0));}}
-        JSONArray sessions=new JSONArray();for(int i=0;i<rules.length();i++){JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");if(id.isEmpty()||!applies(s,r.optJSONObject("devices")))continue;int minute=r.optInt("renewal",(int)s.number("day_start",0));LocalDate today=LocalDate.parse(PhoneRules.day(System.currentTimeMillis(),minute,ZoneId.systemDefault()));for(int n=0;n<8;n++){String day=today.minusDays(n).toString();long count=SessionCounts.budget(s,r,day,minute);if(count>0)sessions.put(new JSONArray().put(id).put(day).put(minute).put(count));}}
+        for(int i=0;i<rules.length();i++){
+            JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");
+            if(id.isEmpty()||!applies(s,r.optJSONObject("devices")))continue;
+            long now=System.currentTimeMillis();appLocalUsed(s,r,now);
+            int minute=r.optInt("renewal",(int)s.number("day_start",0));
+            LocalDate today=LocalDate.parse(PhoneRules.day(now,minute,ZoneId.systemDefault()));
+            Map<String,Long> totals=new TreeMap<>();
+            try(Cursor c=s.getReadableDatabase().rawQuery("SELECT day,millis FROM shared_usage WHERE id=? AND minute=? AND day>=?",new String[]{id,Integer.toString(minute),today.minusDays(7).toString()})){
+                while(c.moveToNext())totals.put(c.getString(0),c.getLong(1));
+            }
+            if(BraveSiteTracker.hasSites(r))for(int n=0;n<8;n++){
+                String day=today.minusDays(n).toString();long measured=BraveSiteTracker.budgetMillis(s,r,day,minute);
+                if(measured>0)totals.merge(day,measured,Long::sum);
+            }
+            for(var entry:totals.entrySet())usage.put(new JSONArray().put(id).put(entry.getKey()).put(minute).put(entry.getValue()/1000.0));
+        }
+        JSONArray sessions=new JSONArray();for(int i=0;i<rules.length();i++){JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");if(id.isEmpty()||!applies(s,r.optJSONObject("devices")))continue;int minute=r.optInt("renewal",(int)s.number("day_start",0));LocalDate today=LocalDate.parse(PhoneRules.day(System.currentTimeMillis(),minute,ZoneId.systemDefault()));for(int n=0;n<8;n++){String day=today.minusDays(n).toString();long count=SessionCounts.budget(s,r,day,minute)+BraveSiteTracker.budgetSessions(s,r,day,minute);if(count>0)sessions.put(new JSONArray().put(id).put(day).put(minute).put(count));}}
         set(payload,"session_usage",sessions);
         set(payload,"usage",usage);validate(payload);return payload;
     }
     static long localUsed(PhoneStore s,JSONObject rule,long now){
+        int minute=rule.optInt("renewal",(int)s.number("day_start",0));
+        return appLocalUsed(s,rule,now)+BraveSiteTracker.budgetMillis(s,rule,PhoneRules.day(now,minute,ZoneId.systemDefault()),minute);
+    }
+    private static long appLocalUsed(PhoneStore s,JSONObject rule,long now){
         String id=rule.optString("_shared");int minute=rule.optInt("renewal",(int)s.number("day_start",0));String day=PhoneRules.day(now,minute,ZoneId.systemDefault());if(id.isEmpty())return s.used(rule,day);String marker="shared_seed:"+id;int old=(int)s.number(marker,-1);
         if(old!=minute){long seed=s.used(rule,PhoneRuntime.day(s,now));if(old>=0)try(Cursor c=s.getReadableDatabase().rawQuery("SELECT millis FROM shared_usage WHERE id=? AND day=?",new String[]{id,PhoneRules.day(now,old,ZoneId.systemDefault())})){if(c.moveToFirst())seed=c.getLong(0);}s.getWritableDatabase().delete("shared_usage","id=?",new String[]{id});s.getWritableDatabase().execSQL("INSERT INTO shared_usage VALUES (?,?,?,?)",new Object[]{id,day,minute,seed});s.put(marker,Integer.toString(minute));}
         try(Cursor c=s.getReadableDatabase().rawQuery("SELECT millis FROM shared_usage WHERE id=? AND day=? AND minute=?",new String[]{id,day,Integer.toString(minute)})){return c.moveToFirst()?c.getLong(0):0;}
@@ -122,12 +146,12 @@ final class PhoneShared {
         try(Cursor c=s.getReadableDatabase().rawQuery("SELECT device,millis FROM shared_remote_usage WHERE id=? AND day=? AND minute=?",new String[]{id,day,Integer.toString(minute)})){while(c.moveToNext())if(!c.getString(0).equals(s.device())&&applies(s,rule.optJSONObject("devices"),c.getString(0)))total+=c.getLong(1);}return total;
     }
     static long sessions(PhoneStore s,JSONObject rule,long now){
-        int minute=rule.optInt("renewal",(int)s.number("day_start",0));String day=PhoneRules.day(now,minute,ZoneId.systemDefault());long total=SessionCounts.budget(s,rule,day,minute);String id=rule.optString("_shared");
+        int minute=rule.optInt("renewal",(int)s.number("day_start",0));String day=PhoneRules.day(now,minute,ZoneId.systemDefault());long total=SessionCounts.budget(s,rule,day,minute)+BraveSiteTracker.budgetSessions(s,rule,day,minute);String id=rule.optString("_shared");
         JSONObject scope=rule.optJSONObject("devices");if(id.isEmpty()||scope!=null&&!scope.optString("accounting","shared").equals("shared"))return total;
         try(Cursor c=s.getReadableDatabase().rawQuery("SELECT device,count FROM shared_remote_sessions WHERE id=? AND day=? AND minute=?",new String[]{id,day,Integer.toString(minute)})){while(c.moveToNext())if(!c.getString(0).equals(s.device())&&applies(s,scope,c.getString(0)))total+=c.getLong(1);}return total;
     }
     static void credit(PhoneStore s,UsageLedger.Slice slice,boolean game){
-        JSONArray rules=s.rules("budget");ZoneId zone=ZoneId.systemDefault();for(int i=0;i<rules.length();i++){JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");if(id.isEmpty()||!PhoneRules.matches(r,slice.pkg(),game))continue;int minute=r.optInt("renewal");localUsed(s,r,slice.start());
+        JSONArray rules=s.rules("budget");ZoneId zone=ZoneId.systemDefault();for(int i=0;i<rules.length();i++){JSONObject r=rules.optJSONObject(i);String id=r.optString("_shared");if(id.isEmpty()||!PhoneRules.matches(r,slice.pkg(),game))continue;int minute=r.optInt("renewal");appLocalUsed(s,r,slice.start());
             long start=slice.start(),end=start+slice.millis();while(start<end){long next=Math.min(end,PhoneRules.nextDay(start,minute,zone));String day=PhoneRules.day(start,minute,zone);long visible=CoverageLedger.visible(s.coverage(slice.pkg(),start,next),start,next);s.getWritableDatabase().execSQL("INSERT OR IGNORE INTO shared_usage VALUES (?,?,?,0)",new Object[]{id,day,minute});s.getWritableDatabase().execSQL("UPDATE shared_usage SET millis=millis+? WHERE id=? AND day=?",new Object[]{visible,id,day});start=next;}
         }
     }

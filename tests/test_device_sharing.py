@@ -40,6 +40,39 @@ class SharedDeviceTests(unittest.TestCase):
         self.assertTrue(scopes.applies(self.b.settings().budget_devices[next(iter(self.b.settings().budget_devices))],self.b.settings()))
         self.assertFalse(scopes.applies(self.c.settings().budget_devices[next(iter(self.c.settings().budget_devices))],self.c.settings()))
         self.assertIsNotNone(sharing.state(self.b,conn)[id]['value'])
+
+    def test_choice_time_survives_old_phone_edits_and_can_be_enabled_again(self):
+        from gametime.restriction_policy import new_plan,step
+        from gametime.session_choices import defaults
+        self.share();value=defaults();value['options'][0]['count_time']=False
+        why=step('notify',2,popup=True);why.update(time_mode='sessions',session_choice=value)
+        self.a.save_settings(replace(self.a.settings(),restriction_plans={'shared-games':dict(new_plan(),steps=[why])}))
+        snapshot=self.transfer(0,1)
+        shared=next(iter(snapshot['choice_time']))
+        portable=snapshot['scoped_rules_v2']['records'][shared]
+        self.assertNotIn('count_time',portable['value']['plan']['steps'][0]['session_choice']['options'][0])
+        def work(store):
+            plan=next(iter(store.settings().restriction_plans.values()))
+            return plan['steps'][0]['session_choice']['options'][0]
+        self.assertIs(work(self.b)['count_time'],False)
+        legacy=self.data[1].snapshot(CODE,'Phone');legacy.pop('choice_time')
+        row=legacy['scoped_rules_v2']['records'][shared];row['clock']+=100;row['value']['seconds']=3700
+        self.data[0].ingest(legacy,CODE);sharing.apply(self.a)
+        self.assertEqual(self.a.settings().limit_seconds,3700);self.assertIs(work(self.a)['count_time'],False)
+        settings=self.a.settings();settings.restriction_plans['shared-games']['steps'][0]['session_choice']['options'][0].pop('count_time')
+        self.a.save_settings(settings);self.transfer(0,1)
+        self.assertTrue(work(self.b).get('count_time',True))
+    def test_shared_switch_round_trip_keeps_schedule_and_saved_warning(self):
+        self.share()
+        self.a.save_settings(replace(self.a.settings(),budget_active_days={'shared-games':[1,4]},
+            budget_switches={'shared-games':False},warning_seconds=self.a.settings().limit_seconds-1))
+        self.transfer(0,1)
+        s=self.b.settings();rule=s.wellbeing_rules[0];self.assertFalse(rule['enabled'])
+        self.assertEqual(s.budget_active_days[rule['id']],[1,4])
+        self.b.save_settings(replace(s,wellbeing_rules=[dict(rule,enabled=True)]));self.transfer(1,0)
+        s=self.a.settings();self.assertTrue(s.game_budget_enabled);self.assertNotIn('shared-games',s.budget_switches)
+        self.assertEqual(s.budget_active_days['shared-games'],[1,4]);self.assertEqual(s.warning_seconds,s.limit_seconds-1)
+
     def test_edit_and_delete_converge(self):
         self.share();self.transfer(0,1);s=self.b.settings();rules=deepcopy(s.wellbeing_rules);rules[0]['seconds']=1200
         self.b.save_settings(replace(s,wellbeing_rules=rules));self.transfer(1,0)

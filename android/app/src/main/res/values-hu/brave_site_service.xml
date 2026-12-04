@@ -1,0 +1,4 @@
+<resources>
+    <string name="brave_site_label">Keep Improving: Brave webhelyidő</string>
+    <string name="brave_site_description">Választható időmérés a beállított Brave-webhelyeken. A Keep Improving csak a Brave látható címsorát ellenőrzi. Nem ment teljes címeket, kereséseket vagy oldaltartalmat. A szolgáltatás bármikor kikapcsolható az Android kisegítő lehetőségeinél.</string>
+</resources>

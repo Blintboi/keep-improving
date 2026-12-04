@@ -232,9 +232,25 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertEqual(legacy['mode'],'blocklist'); self.assertGreater(legacy['remaining'],0)
         modern=self.post({'browser':'brave','domain':'example.com','focused':True,'private':False,'restriction_version':1})
         from gametime import __version__
-        self.assertEqual(modern,dict(policy,extension_version=__version__,continuity_version=1,local_sites=[],bridge_port=self.bridge.port))
+        self.assertEqual(modern,dict(policy,extension_version=__version__,continuity_version=1,
+                                     choice_cover_version=1,choice_time_version=1,local_sites=[],bridge_port=self.bridge.port))
+        self.assertFalse(self.bridge.choice_covered(r'C:\Brave\brave.exe'))
         policy['restrictions'][0]['grant']={'subject':'site:example.com:token','until':9999999999}
         self.bridge.update(policy); self.assertFalse(self.post()['active'])
+
+    def test_choice_visit_only_follows_the_current_nonprivate_browser(self):
+        path=r'C:\Brave\brave.exe'; token='a'*32
+        data=dict(browser='brave',domain='example.com',focused=True,private=False,choice_version=1)
+        self.assertEqual(self.post(data)['choice_time_version'],1)
+        self.assertIsNone(self.bridge.choice_visit(path))
+        self.post(dict(data,choice_visit=token))
+        self.assertEqual(self.bridge.choice_visit(path),('brave',token))
+        self.assertIsNone(self.bridge.choice_visit(r'C:\Edge\msedge.exe'))
+        for change in (dict(focused=False),dict(private=True),dict(choice_version=0),dict(domain=''),dict(choice_visit='invalid')):
+            with self.assertRaises(HTTPError) as error:self.post({**data,'choice_visit':token,**change})
+            self.assertEqual(error.exception.code,400)
+        self.post(dict(data,focused=False))
+        self.assertIsNone(self.bridge.choice_visit(path))
 
     def test_loopback_observations_require_explicit_registration_and_never_track_bridge(self):
         host='127.0.0.1:8766';owned=f'127.0.0.1:{self.bridge.port}'

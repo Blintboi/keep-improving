@@ -26,6 +26,8 @@ class TimerActions:
         website=self.browser_bridge.website(current.path) if current and self.browser_bridge else ''
         atom=self.wellbeing.atom(current,website) if current and abs(now-current.wall.timestamp())<3 else None
         redirect=getattr(self.browser_bridge,'redirect_budget',lambda path:'')(current.path) if current and self.browser_bridge else ''
+        measured=self.wellbeing.current[0] if self.wellbeing.current else None
+        exempt=measured.exempt_budgets if measured and current and current.identity==measured.identity else ()
         member=foreground_target(self.settings,atom) if atom else None
         scopes=[]
         if atom:
@@ -51,7 +53,7 @@ class TimerActions:
             present=set()
             for subject in scopes:
                 relevant=[m for m in budget.members if (m['kind']=='site' or m=={'kind':'category','value':'sites'})==subject.startswith('site:')]
-                if budget.key==redirect or not applies(relevant,atom): continue
+                if budget.key==redirect or budget.key in exempt or not applies(relevant,atom): continue
                 if overlays:
                     if not activity_settings(self.settings,member,rule).overlay_enabled: continue
                 elapsed=0

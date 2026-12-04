@@ -27,6 +27,7 @@ class BudgetAccess:
     def saved(self,settings):
         self.active_days=deepcopy(settings.budget_active_days); self.usage_limits=dict(settings.budget_usage_limits)
         self.changed_days=set(); self.changed_limits=set()
+        self.switches=dict(settings.budget_switches); self.changed_switches=set()
         self.device_scopes=deepcopy(settings.budget_devices);self.changed_scopes=set()
 
     def choose(self,key):
@@ -67,6 +68,7 @@ class BudgetAccess:
 
     def discard(self,key,settings):
         for destination,source,changed in ((self.active_days,settings.budget_active_days,self.changed_days),
+                                           (self.switches,settings.budget_switches,self.changed_switches),
                                            (self.usage_limits,settings.budget_usage_limits,self.changed_limits),
                                            (self.device_scopes,settings.budget_devices,self.changed_scopes)):
             if key in source: destination[key]=deepcopy(source[key])
@@ -74,13 +76,14 @@ class BudgetAccess:
             changed.discard(key)
 
     def remove(self,key):
+        self.switches.pop(key,None); self.changed_switches.add(key)
         self.active_days.pop(key,None); self.usage_limits.pop(key,None)
         self.changed_days.add(key); self.changed_limits.add(key)
         self.device_scopes.pop(key,None);self.changed_scopes.add(key)
 
     def values(self,base):
         result={}
-        for field,draft,changed in (('budget_active_days',self.active_days,self.changed_days),('budget_usage_limits',self.usage_limits,self.changed_limits),('budget_devices',self.device_scopes,self.changed_scopes)):
+        for field,draft,changed in (('budget_active_days',self.active_days,self.changed_days),('budget_usage_limits',self.usage_limits,self.changed_limits),('budget_devices',self.device_scopes,self.changed_scopes),('budget_switches',self.switches,self.changed_switches)):
             values=deepcopy(getattr(base,field))
             for key in changed:
                 if key in draft: values[key]=deepcopy(draft[key])

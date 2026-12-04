@@ -505,6 +505,23 @@ dialog .scroll-list {
   overflow: auto;
   padding-right: 5px;
 }
+.member-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.member-picker input.search { max-width: none; }
+.member-picker .stack > button { justify-self: start; }
+.member-picker .activity-choice { text-align: start; overflow-wrap: anywhere; }
+.dashboard :is(details,.subcard,.card):not(.grid,.stack,.row) > :is(.field,.check) + :is(.field,.check,button,.row),
+.dashboard :is(details,.subcard,.card):not(.grid,.stack,.row) > :is(button,.row) + :is(.field,.check) {
+  margin-block-start: 12px;
+}
+@media (max-width: 480px) {
+  .member-entry { grid-template-columns: minmax(0, 1fr); }
+  .member-entry > button { justify-self: start; }
+}
 .subcard {
   border: 1px solid var(--border);
   border-radius: 13px;
@@ -549,6 +566,7 @@ summary {
 .popup .full {
   width: 100%;
 }
+.popup .full + .row { margin-top: 12px; }
 .popup-break-line { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .popup-break-title { flex:1; min-width:0; }
 .popup-break-line button { flex-shrink:0; }
@@ -1332,10 +1350,12 @@ nav {
 }
 .focus-tabs {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 10px;
 }
 .dashboard .focus-tabs button {
-  border-radius: 0;
+  border-radius: 8px 8px 0 0;
   padding: 9px 18px;
   background: #192126;
   color: #a7b9b9;
@@ -1478,6 +1498,18 @@ nav {
   }
   .game-summary strong {
     font-size: 27px;
+  }
+}
+@media (max-width: 900px) {
+  .dashboard .budget-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .budget-row .grow,
+  .dashboard .budget-row .budget-amount {
+    flex: 1 0 100%;
+    max-width: 100%;
+    text-align: left;
   }
 }
 @media (max-width: 760px) {

@@ -43,6 +43,20 @@ class WellbeingTests(unittest.TestCase):
         self.tick(2,self.browser,'example.com'); self.tick(3,self.browser,'example.com')
         self.assertEqual(self.totals(),dict(mixed=3,app=3,site=2,**{'all-sites':3}))
 
+    def test_work_visit_exempts_only_selected_budgets_across_restart(self):
+        member=[target('site','example.com')]
+        self.configure([rule(key,member) for key in ('work','redirect','other')])
+        self.catalog.settings=replace(self.catalog.settings,budget_reset_overrides={'work':240})
+        for sec in range(7):
+            sample=Sample(self.start+timedelta(seconds=sec),sec,self.browser,'visit',
+                          exempt_budgets=('work',) if sec<4 else ())
+            self.engine.tick(sample,'example.com','redirect' if sec<2 else '')
+        expected={'work':2,'redirect':4,'other':6}
+        self.assertEqual(self.totals(),expected)
+        self.engine.flush()
+        restored=Wellbeing(self.store,self.catalog,self.focus)
+        self.assertEqual({s.rule['id']:s.used for s in restored.states(self.start)},expected)
+
     def test_mixed_group_spends_across_games_apps_and_sites_without_counting_games_as_apps(self):
         game=Game('game','Example','Steam',r'C:\Games\Example'); self.catalog.games={game.id:game}
         game_path=game.root+r'\game.exe'

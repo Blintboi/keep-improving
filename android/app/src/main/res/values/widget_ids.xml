@@ -1,0 +1,18 @@
+<resources>
+    <item type="id" name="todo_editor_title" />
+    <item type="id" name="todo_editor_save" />
+    <!-- Retain historic IDs across launcher upgrades. -->
+    <item type="id" name="todo_filter" />
+    <item type="id" name="todo_add" />
+    <item type="id" name="todo_more" />
+    <item type="id" name="todo_actions" />
+    <item type="id" name="todo_up" />
+    <item type="id" name="todo_down" />
+    <item type="id" name="todo_promise" />
+    <item type="id" name="todo_child" />
+    <item type="id" name="todo_delete" />
+    <item type="id" name="todo_confirmation" />
+    <item type="id" name="todo_delete_question" />
+    <item type="id" name="todo_cancel" />
+    <item type="id" name="todo_confirm" />
+</resources>

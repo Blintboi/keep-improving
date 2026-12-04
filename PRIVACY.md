@@ -165,3 +165,25 @@ The GitHub account, hosting providers and any GitHub Issues you submit are also 
 Cloud quotas or outages do not erase local history. For the protocol, operator controls and known limitations, see [Security](SECURITY.md). The hosted service's concise [data-handling page](https://jtvdbqwmejrckjejjrdl.supabase.co/functions/v1/statistics-sync/about) is also available without signing in.
 
 The Overview remembers view choices and list-search text locally in the profile database. These view preferences are not included in synchronized snapshots.
+
+### Optional Brave measurement on Android
+
+The separate Brave accessibility service is off until you enable it in Android
+settings. It reads only the visible, non-editing Brave address bar to identify a
+domain. Only domains (or explicitly configured loopback endpoints) that belong
+to an enabled, applicable linked website budget can be recorded. Address paths,
+search terms, full URLs and page contents are not stored or transmitted. The
+existing app covering service still does not read window content.
+
+Per-domain time and session history stay in the local phone database by default
+and are included in a statistics export you explicitly save. Connected devices
+still receive the existing encrypted per-budget aggregate. If you separately
+enable "Sync website totals" on Android, the existing encrypted statistics sync
+also includes the name and total elapsed time per day for sites still in an
+enabled budget that applies to that phone. It does not include website-specific
+session counts, visit timestamps, full addresses or page contents. This setting
+applies to the current connection group and is off again after unlinking or
+changing the connection. When switched off, the next successful snapshot
+replacement no longer includes those website totals. The local statistics stay
+on the phone. Phone measurement can be turned off separately in Accessibility
+settings without disabling app covering.

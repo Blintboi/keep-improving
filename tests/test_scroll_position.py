@@ -22,7 +22,7 @@ class ScrollPositionTests(TestCase):
         settings=replace(self.app.settings,wellbeing_rules=rules,budget_setup_completed=True)
         self.store.save_settings(settings);self.app.settings=self.app.catalog.settings=settings;editor=self.app.budget_editor;editor.saved(settings)
         self.app.resize(1000,700);self.app.open_budget();self.pump(.1);bar=self.app.budget_scroll.verticalScrollBar();bar.setValue(700);before=bar.value();self.assertGreater(before,0)
-        editor.enable_rule(rules[12]['id']);self.pump(.05);self.assertEqual(bar.value(),before)
+        editor.toggle_budget(rules[12]['id'],True);self.pump(.05);self.assertEqual(bar.value(),before)
         editor.show_editor(rules[12]['id']);self.pump(.05);self.assertEqual(bar.value(),0)
         editor.show_list();self.pump(.05);self.assertEqual(bar.value(),before)
 

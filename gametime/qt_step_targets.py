@@ -6,7 +6,7 @@ from .qt_widgets import label,NoWheelComboBox,NoWheelDoubleSpinBox
 
 class TargetFields(QWidget):
     def __init__(self,card,scope):
-        super().__init__(); self.card=card; self.scope=scope; self.loading=True
+        super().__init__(card); self.card=card; self.scope=scope; self.loading=True
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Maximum)
         t=card.owner.app.t
         outer=QVBoxLayout(self); outer.setContentsMargins(0,4,0,4); outer.setSpacing(10)
@@ -18,14 +18,16 @@ class TargetFields(QWidget):
         self.sound=QCheckBox(t('Sound')); self.popup=QCheckBox(t('Popup'))
         warning_row.addWidget(self.sound); warning_row.addWidget(self.popup); warning_row.addStretch(); box.addWidget(self.warnings)
         self.regular=QWidget(); row=QHBoxLayout(self.regular); row.setContentsMargins(0,0,0,0)
-        row.addWidget(label(t('Action'),'muted'),1); self.mode=NoWheelComboBox(); self.mode.setAccessibleName(t('Application action' if scope=='app' else 'Website action'))
+        row.addWidget(label(t('Action'),'muted'),1); self.mode=NoWheelComboBox(); self.mode.setAccessibleName(t('Website action' if scope=='site' else 'Application action'))
         choices=(('restrict','Close application'),) if scope=='app' else (('cover','Blocking overlay'),('redirect','Open another website'),('close','Close browser tab'))
+        if scope=='android':choices=(('cover','Blocking overlay'),)
         for value,name in choices: self.mode.addItem(t(name),value)
         row.addWidget(self.mode,2); box.addWidget(self.regular)
         self.break_controls=QWidget(); breaks=QVBoxLayout(self.break_controls); breaks.setContentsMargins(0,0,0,0); breaks.setSpacing(10)
         row=QHBoxLayout(); row.addWidget(label(t('During the break'),'muted'),1)
         self.break_mode=NoWheelComboBox(); self.break_mode.setAccessibleName(t('During the break'))
         choices=(('minimize','Minimize application'),('cover','Cover and mute'),('close','Close application')) if scope=='app' else (('cover','Blocking overlay'),('redirect','Open another website'),('close','Close browser tab'))
+        if scope=='android':choices=(('cover','Blocking overlay'),)
         for value,name in choices: self.break_mode.addItem(t(name),value)
         row.addWidget(self.break_mode,2); breaks.addLayout(row)
         row=QHBoxLayout(); row.addWidget(label(t('Break length (minutes)'),'muted'),1)
@@ -55,12 +57,14 @@ class TargetFields(QWidget):
         mode=options.get('mode',value['kind'])
         if mode in ('notify','break'): mode='restrict' if self.scope=='app' else 'cover'
         if self.scope=='site' and mode in ('minimize','restrict'): mode='cover'
+        if self.scope=='android':mode='cover'
         if self.mode.findData(mode)<0:
             names={'minimize':'Minimize application','cover':'Cover and mute','close':'Close application'}
             self.mode.addItem(self.card.owner.app.t('Previous: {action}',action=self.card.owner.app.t(names[mode])),mode)
             self.mode.view().setRowHidden(self.mode.count()-1,True)
         self.mode.setCurrentIndex(self.mode.findData(mode))
         mode=options.get('break_mode',value.get('break_mode','minimize'))
+        if self.scope=='android':mode='cover'
         if self.scope=='app' and mode=='redirect' or self.scope=='site' and mode=='minimize': mode='cover'
         self.break_mode.setCurrentIndex(self.break_mode.findData(mode))
         self.break_minutes.setValue(options.get('break_minutes',value.get('break_minutes',5)))
@@ -83,7 +87,7 @@ class TargetFields(QWidget):
                 else: item.pop('redirect_url',None)
         else:
             if 'targets' not in item:
-                item['targets']={scope:{'enabled':False} for scope in ('app','site') if scope not in card.targets}
+                item['targets']={scope:{'enabled':False} for scope in ('app','site','android') if scope not in card.targets}
             options=item['targets'].setdefault(self.scope,{})
             options[key]=value
             if key in ('mode','break_mode'):
@@ -101,11 +105,12 @@ class TargetFields(QWidget):
         is_break=kind=='break'; notice=kind=='notify'
         titles={'site': ('Warn when using websites','Pause websites','Restrict websites'),
                 'app': ('Warn when using applications and games','Pause applications and games','Restrict applications and games')}
-        self.enabled.setText(t(titles[self.scope][0 if notice else 1 if is_break else 2]))
+        titles['android']=titles['app']
+        self.enabled.setText(('Android · ' if self.scope=='android' else '')+t(titles[self.scope][0 if notice else 1 if is_break else 2]))
         # A new restriction already applies to every selected activity type.
         # Keep an explicit opt-in only for a previously disabled legacy target.
         self.enabled.setVisible(notice or is_break or not active)
-        self.heading.setText(t('Applications and games' if self.scope=='app' else 'Websites'))
+        self.heading.setText('Android' if self.scope=='android' else t('Applications and games' if self.scope=='app' else 'Websites'))
         self.heading.setVisible(not notice and not is_break and active)
         self.enabled.setToolTip(t('Apply this action to websites in this budget.' if self.scope=='site' else
                                   'Apply this action to applications and games in this budget.'))
@@ -115,7 +120,8 @@ class TargetFields(QWidget):
         self.redirect_controls.setVisible(not notice and self.scope=='site' and mode=='redirect')
         saving=not notice and ((self.scope=='app' and (not is_break or mode=='close')) or (self.scope=='site' and not is_break and mode=='cover'))
         self.allowance.setVisible(saving)
-        if notice: note=''
+        if self.scope=='android': note='Android apps are covered during restrictions. Enable app covering on the phone.'
+        elif notice: note=''
         elif self.scope=='site':
             if mode=='redirect': note='Websites in this budget open the chosen address; leave it empty to open a new tab.'
             elif mode=='close': note='The affected browser tab closes.'
@@ -131,6 +137,7 @@ class TargetFields(QWidget):
         self.note.setText(t(note)); self.note.setVisible(bool(note))
 
     def needs_consent(self):
+        if self.scope=='android':return False
         if self.card.value.get('session_choice'): return False
         if not self.enabled.isChecked() or self.card.value['kind']=='notify': return False
         is_break=self.card.value['kind']=='break'

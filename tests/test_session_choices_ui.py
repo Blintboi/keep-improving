@@ -52,6 +52,91 @@ class ChoiceInterfaceTests(unittest.TestCase):
         runtime.state.plans['choice']['steps'].append(step('cover',0,usage=True))
         self.assertTrue(request(self.app,data(5))['blocked'])
 
+    def overlapping_questions(self,site):
+        from gametime.session_choices import defaults
+        gate,first,current=self.configure_gate(site=site)
+        runtime=self.app.restrictions
+        second=deepcopy(first);second['id']='other-step';second['session_choice']=defaults()
+        second['session_choice']['options'].reverse()
+        second['session_choice']['options'][0]['limit']=1
+        before=runtime.state.budgets['choice']
+        after=replace(before,key='second',name='Second')
+        plans={'choice':dict(new_plan(),steps=[first]),'second':dict(new_plan(),steps=[second])}
+        self.app.settings=replace(self.app.settings,restriction_plans=plans)
+        runtime.state.update(before.day,1000,[before,after],plans)
+        return gate,first,second,current
+
+    def test_one_browser_answer_respects_both_overlapping_limits_and_retry(self):
+        from gametime.browser_choices import request
+        gate,first,second,_=self.overlapping_questions(True)
+        data=dict(browser='brave',domain='example.com',visit='1'*32)
+        question=request(self.app,data)['choice']
+        opt=next(o for o in question['options'] if o['label']=='Just checking')
+        self.assertEqual(opt['remaining'],1)
+        answer=dict(data,budget=question['budget'],step=question['step'],choice=opt['id'])
+        for _ in range(2):
+            result=request(self.app,answer,True)
+            self.assertTrue(result['accepted']);self.assertIsNone(result['choice'])
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM session_choices').fetchone()[0],2)
+        data['visit']='2'*32
+        question=request(self.app,data)['choice']
+        self.assertEqual(next(o for o in question['options'] if o['label']=='Just checking')['remaining'],0)
+        self.assertFalse(request(self.app,dict(answer,**data),True)['accepted'])
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM session_choices').fetchone()[0],2)
+        second['session_choice']['question']='A different reason?'
+        work=next(o for o in first['session_choice']['options'] if o['limit'] is None)
+        result=request(self.app,dict(data,budget='choice',step=first['id'],choice=work['id']),True)
+        self.assertTrue(result['accepted']);self.assertEqual(result['choice']['question'],'A different reason?')
+
+    def test_native_overlapping_questions_close_after_one_answer_and_renew(self):
+        gate,first,second,current=self.overlapping_questions(False)
+        self.assertTrue(gate.tick(current,''))
+        choice=next(o['id'] for o in gate.pending[1]['session_choice']['options'] if o['label']=='Just checking')
+        self.assertTrue(gate.choose(choice));self.assertFalse(gate.screen.isVisible())
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM session_choices').fetchone()[0],2)
+        self.assertFalse(gate.tick(current,''))
+        self.app.settings=replace(self.app.settings,restriction_plans={**self.app.settings.restriction_plans,'unrelated':new_plan()})
+        self.assertFalse(gate.tick(current,''))
+        rt=self.app.restrictions
+        rt.state.budgets={key:replace(b,day='2026-11-12') for key,b in rt.state.budgets.items()}
+        self.assertTrue(gate.tick(current,''))
+
+    def test_editing_allowance_preserves_the_accepted_native_visit(self):
+        gate,step,current=self.configure_gate()
+        self.assertTrue(gate.tick(current,''))
+        answer=step['session_choice']['options'][0]['id']
+        self.assertTrue(gate.choose(answer))
+        edited=deepcopy(step)
+        edited['session_choice']['options'][0]['limit']=5
+        self.app.restrictions.state.plans['choice']=dict(new_plan(),steps=[edited])
+        self.assertFalse(gate.tick(current,''))
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM session_choices').fetchone()[0],1)
+
+    def test_click_uses_only_budgets_that_still_cover_the_foreground_app(self):
+        gate,first,second,current=self.overlapping_questions(False)
+        self.assertTrue(gate.tick(current,''))
+        state=self.app.restrictions.state
+        state.budgets['second']=replace(state.budgets['second'],members=(target('app','another.exe'),))
+        self.assertTrue(gate.choose(first['session_choice']['options'][0]['id']))
+        self.assertEqual(list(self.store.db.execute('SELECT budget FROM session_choices')),[('choice',)])
+
+    def test_visible_browser_question_costs_no_site_or_application_time(self):
+        from datetime import timedelta
+        from unittest.mock import Mock
+        from gametime.focus import app_key
+        app=self.app;bridge=Mock();bridge.website.return_value='example.com';bridge.redirect_budget.return_value='';bridge.media.return_value=[]
+        path=r'C:\Fixtures\brave.exe';start=datetime.now().astimezone()
+        with patch.object(app,'browser_bridge',bridge):
+            for second in range(10):
+                bridge.choice_covered.return_value=second<6
+                sample=Sample(start+timedelta(seconds=second),100+second,path,'1234:1')
+                tracked=app.focus_tick(sample)
+                self.assertEqual(tracked.path,'' if second<6 else path)
+                if second<6:self.assertIsNone(app.wellbeing.current[1])
+        for kind,key in [('app',app_key(path)),('site','example.com')]:
+            self.assertEqual(sum(v for (_,k,n),v in app.focus.pending.items() if (k,n)==(kind,key)),3)
+        self.assertEqual(sum(app.wellbeing.pending.values()),3)
+
     def test_compatible_browser_uses_website_choice_without_native_window(self):
         from unittest.mock import Mock
         gate,s,current=self.configure_gate(site=True)
@@ -87,6 +172,7 @@ class ChoiceInterfaceTests(unittest.TestCase):
         self.assertTrue(request(self.app,data(2))['blocked'])
 
     def test_editor_roundtrip_and_timing_change_in_both_languages(self):
+        from PySide6.QtWidgets import QCheckBox
         for language in ('hu','en'):
             self.app.set_language(language)
             self.app.open_budget(member=target('site','example.com'));editor=self.app.budget_editor
@@ -94,6 +180,9 @@ class ChoiceInterfaceTests(unittest.TestCase):
             card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
             self.assertTrue(card.kind.isHidden());self.assertTrue(card.session_limit.isHidden());self.assertTrue(card.consent.isHidden())
             card.choices.remember_minutes.setValue(15)
+            metered=next(w for w in card.choices.rows_box.itemAt(0).widget().findChildren(QCheckBox)
+                         if w.text()==self.app.t('Count time toward this budget'))
+            self.assertTrue(metered.isChecked());metered.click()
             card.choices.question.setText('Miért?');card.choices.option_widgets[1][0].setText('Csak úgy')
             card.choices.allocation.setCurrentIndex(card.choices.allocation.findData('activity'))
             card.choices.option_widgets[1][2].setValue(2)
@@ -101,6 +190,7 @@ class ChoiceInterfaceTests(unittest.TestCase):
             self.app.save_budgets();self.assertFalse(self.app.budget_error.text())
             self.assertEqual(self.store.settings().restriction_plans[key]['steps'][-1]['session_choice'],expected)
             editor.show_editor(key);card=editor.steps.cards[-1]
+            self.assertIs(card.value['session_choice']['options'][0]['count_time'],False)
             self.assertEqual(card.choices.allocation.currentData(),'activity')
             self.assertEqual(card.choices.remember_minutes.value(),15)
             card.choices.add.click();self.assertEqual(len(card.value['session_choice']['options']),3)
@@ -147,6 +237,26 @@ class ChoiceInterfaceTests(unittest.TestCase):
         self.assertEqual(gate.screen.leave_button.text(),'Use another application')
         self.assertFalse(gate.choose(casual));self.assertTrue(gate.choose(work))
         self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{casual:2,work:1})
+
+    def test_native_active_metered_session_returns_to_chooser_for_break(self):
+        gate,s,current=self.configure_gate()
+        work,casual=s['session_choice']['options'];work['count_time']=False
+        state=self.app.restrictions.state;b=state.budgets['choice'];plan=state.plans['choice']
+        plan['steps'].append(step('break',10,usage=True,break_mode='cover',break_minutes=1))
+        state.update(b.day,1000,[b],{'choice':plan})
+        self.assertTrue(gate.tick(current,''));self.assertTrue(gate.choose(casual['id']))
+        state.update(b.day,1010,[replace(b,used=10)],{'choice':plan})
+        self.assertFalse(state.action('choice','app:'+current.path))
+        self.assertTrue(gate.tick(current,''))
+        self.assertFalse(gate.screen.choice_buttons[casual['id']].isEnabled())
+        self.assertFalse(gate.choose(casual['id']))
+        self.assertTrue(gate.choose(work['id']))
+        self.assertEqual(gate.exemptions(current,''),('choice',))
+        state.update(b.day,1071,[replace(b,used=10)],{'choice':plan})
+        self.assertFalse(gate.tick(current,''))
+        self.assertEqual(gate.exemptions(current,''),('choice',))
+        gate.reset();self.assertTrue(gate.tick(current,''))
+        self.assertTrue(gate.screen.choice_buttons[casual['id']].isEnabled())
 
     def test_cancel_no_charge_and_new_restriction_prevents_acceptance(self):
         gate,s,current=self.configure_gate();gate.tick(current,'');gate.leave()

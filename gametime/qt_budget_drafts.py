@@ -32,19 +32,20 @@ class BudgetDrafts(QObject):
     def wire(self):
         for widget in self.editor.findChildren(QWidget):
             if widget.property('draftConnected'): continue
-            connected=False
             for name in ('textEdited','valueChanged','timeChanged','toggled','activated','clicked'):
                 signal=getattr(widget,name,None)
                 if signal is not None:
-                    signal.connect(self.queue); connected=True
-            if connected: widget.setProperty('draftConnected',True)
+                    signal.connect(self.queue)
+            # Labels, containers and helper widgets need inspecting only once,
+            # just like editable controls. New widgets are discovered next time.
+            widget.setProperty('draftConnected',True)
         self.editor.schedule.selection_changed.connect(self.queue) if not getattr(self,'_schedule_connected',False) else None
         self._schedule_connected=True
 
     def eventFilter(self,watched,event):
-        if not self.closed and isinstance(watched,QWidget) and (watched is self.editor or self.editor.isAncestorOf(watched)):
-            if event.type()==QEvent.ChildAdded: self.queue()
-            elif event.type() in (QEvent.FocusOut,QEvent.KeyRelease,QEvent.MouseButtonRelease): self.queue()
+        if self.closed or self.loading:return False
+        if event.type() not in (QEvent.ChildAdded,QEvent.FocusOut,QEvent.KeyRelease,QEvent.MouseButtonRelease):return False
+        if isinstance(watched,QWidget) and (watched is self.editor or self.editor.isAncestorOf(watched)):self.queue()
         return False
 
     def queue(self,*args):
@@ -56,8 +57,8 @@ class BudgetDrafts(QObject):
         data.update({name:sorted(getattr(e,name)) for name in SETS})
         data['periods']=deepcopy(e.periods.items)
         data['schedule']={'plans':deepcopy(e.schedule._plans),'edits':deepcopy(e.schedule._edits)}
-        data['access']={name:deepcopy(getattr(e.access,name)) for name in ('active_days','usage_limits','device_scopes')}
-        data['access'].update({name:sorted(getattr(e.access,name)) for name in ('changed_days','changed_limits','changed_scopes')})
+        data['access']={name:deepcopy(getattr(e.access,name)) for name in ('active_days','usage_limits','device_scopes','switches')}
+        data['access'].update({name:sorted(getattr(e.access,name)) for name in ('changed_days','changed_limits','changed_scopes','changed_switches')})
         return data
 
     def restore(self,data):
@@ -69,8 +70,8 @@ class BudgetDrafts(QObject):
         e.periods.items=deepcopy(state['periods'])
         e.schedule._plans={int(k):v for k,v in state['schedule']['plans'].items()}
         e.schedule._edits={int(k):v for k,v in state['schedule']['edits'].items()}; e.schedule.load_selection()
-        for name in ('active_days','usage_limits','device_scopes'): setattr(e.access,name,deepcopy(state['access'].get(name,{})))
-        for name in ('changed_days','changed_limits','changed_scopes'): setattr(e.access,name,set(state['access'].get(name,[])))
+        for name in ('active_days','usage_limits','device_scopes','switches'): setattr(e.access,name,deepcopy(state['access'].get(name,getattr(e.access,name))))
+        for name in ('changed_days','changed_limits','changed_scopes','changed_switches'): setattr(e.access,name,set(state['access'].get(name,[])))
         self.raw=data.get('raw',{})
         e.refresh(data.get('key')); e.views.setCurrentIndex(data.get('view',0)); self.apply_raw()
 
@@ -97,8 +98,14 @@ class BudgetDrafts(QObject):
         if e.periods.is_computer(e.current) or e.current=='shared-games':
             result.update({'schedule:'+key:w.lineEdit() for key,w in schedule._fields.items() if hasattr(w,'lineEdit')})
         for card in e.steps.cards:
-            result['step:'+card.value['id']]=card.minutes.lineEdit()
-            result['sessions:'+card.value['id']]=card.session_limit.lineEdit()
+            # Hidden values belong to another timing mode. Replaying them on
+            # save can emit valueChanged and overwrite the selected mode.
+            mode=card.value.get('time_mode')
+            if mode=='sessions':
+                if not card.value.get('session_choice'):
+                    result['sessions:'+card.value['id']]=card.session_limit.lineEdit()
+            elif mode!='clock':
+                result['step:'+card.value['id']]=card.minutes.lineEdit()
         return result
 
     def flush(self):
@@ -158,7 +165,7 @@ class BudgetDrafts(QObject):
         if dialog.exec()!=QDialog.Accepted: return
         self.loading=True
         try:
-            e.current=None; e.schedule.saved(e.app.settings); e.saved(e.app.settings); e.show_list()
+            e.current=None; e.saved(e.app.settings,show_list=True); e.show_list()
         finally: self.loading=False
 
     def close(self):

@@ -49,6 +49,34 @@ public class PhoneUsageTest {
             assertEquals(5,reopened.rows(false).getJSONArray(0).getDouble(4),.001);
         }
     }
+    @Test public void upgradeSeedsScreenGateAndExportsOnlyUnlockedUsage() throws Exception {
+        Context c=RuntimeEnvironment.getApplication();long now=System.currentTimeMillis();
+        allow(c,AppOpsManager.MODE_ALLOWED);
+        Shadows.shadowOf(c.getSystemService(UserManager.class)).setUserUnlocked(true);
+        long base=now-30000;
+        event(c,base,UsageEvents.Event.SCREEN_NON_INTERACTIVE);
+        event(c,base+100,UsageEvents.Event.KEYGUARD_SHOWN);
+        event(c,base+2000,UsageEvents.Event.ACTIVITY_RESUMED);
+        event(c,base+12000,UsageEvents.Event.SCREEN_INTERACTIVE);
+        event(c,base+13000,UsageEvents.Event.ACTIVITY_RESUMED);
+        event(c,base+16000,UsageEvents.Event.KEYGUARD_HIDDEN);
+        event(c,base+18000,UsageEvents.Event.ACTIVITY_PAUSED);
+        try(var store=new PhoneStore(c)) {
+            store.put("enabled","true");store.resetCursor(base+1000);
+            store.put("sessions_since",Long.toString(base));
+            store.put("active","com.example.game");store.put("activity","Game");
+            PhoneUsage.collect(c,store);
+            assertEquals(2,store.rows(false).getJSONArray(0).getDouble(4),.001);
+            assertEquals(1,SessionCounts.snapshot(store).getJSONArray("rows").getJSONArray(0).getLong(3));
+        }
+        try(var reopened=new PhoneStore(c)) {
+            PhoneUsage.collect(c,reopened);
+            assertEquals(2,reopened.localSnapshot("00000000000000000000000000000000")
+                .getJSONArray("activity").getJSONArray(0).getDouble(4),.001);
+            assertEquals("true",reopened.get("usage_screen_on",""));
+            assertEquals("false",reopened.get("usage_keyguard_locked",""));
+        }
+    }
     @Test public void pausedAndLockedMeasurementPreserveCursor() {
         Context c=RuntimeEnvironment.getApplication();allow(c,AppOpsManager.MODE_ALLOWED);
         try(PhoneStore store=new PhoneStore(c)) {

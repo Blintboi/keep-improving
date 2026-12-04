@@ -56,6 +56,7 @@ class BackgroundMedia:
         for path,identity in audible:
             if not self.enabled({'kind':'app','value':path}) or app.focus.settings.app_excluded(path):continue
             observed=replace(sample,path=path,identity=identity,interactive=True)
+            if getattr(app,'opening_choice_covers',lambda sample:False)(observed) is True:continue
             atom=app.wellbeing.atom(observed)
             if atom and not atom[0]:media.append(atom);self.targets.append((observed,atom))
         bridge=getattr(app,'browser_bridge',None)
@@ -73,8 +74,11 @@ class BackgroundMedia:
     def tick(self,sample,foreground,redirect=''):
         from .idle_tracking import allows_interval,timeout
         app=self.app;media=self.observations(sample);previous=self.previous
-        tagged=foreground
-        if tagged and redirect:tagged=(tagged[0],tagged[1],tagged[2]+'\0'+redirect)
+        from .wellbeing import tagged_atom
+        tagged=tagged_atom(foreground,redirect,sample.exempt_budgets)
+        if foreground and sample.exempt_budgets:
+            media=tuple(tagged_atom(item,'',sample.exempt_budgets) if item[1]==foreground[1]
+                and item[2].split('\0')[0] in ('',foreground[2]) else item for item in media)
         self.previous=(sample,tagged,media,app.focus.previous[1] if app.focus.previous else "")
         if not previous or not app.focus.settings.tracking:return
         prev,old,playing,prev_site=previous;seconds=sample.awake-prev.awake;wall=(sample.wall-prev.wall).total_seconds()

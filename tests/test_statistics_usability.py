@@ -61,6 +61,50 @@ class StatisticsUsabilityTests(unittest.TestCase):
                 page.scroll.verticalScrollBar().setValue(0);self.pump(.03);self.assertTrue(self.app.grab().save(str(output/f'desktop-{metric}-{lang}.png')))
             page.scroll.ensureWidgetVisible(page.games_table);self.pump(.03);self.assertTrue(self.app.grab().save(str(output/f'desktop-details-{lang}.png')))
 
+    def test_everything_includes_phone_apps_and_split_brave_without_counting_twice(self):
+        from gametime.statistics_sync import FORMAT
+        from gametime.quota import current_day
+        today=current_day(self.app.settings).isoformat();group='ab'*16;phone='12'*16
+        settings=replace(self.app.settings,statistics_sync_group=group,statistics_sync_enabled=False)
+        self.store.save_settings(settings);self.app.settings=self.app.catalog.settings=settings
+        self.assertTrue(self.app.statistics_data.ingest(dict(format=FORMAT,group=group,device=phone,name='Phone',revision=1,started=today,
+            rows=[],activity_started=today,activity=[
+                [today,'app','android:com.brave.browser','Brave',900],
+                [today,'app','android:com.sample.reader','Reader',420],
+                [today,'site','example.com','example.com',120],
+            ]),group))
+        self.app.switch_page(1);page=self.app.statistics
+        page.period.setCurrentIndex(page.period.findData('today'));page.refresh()
+        self.assertEqual(page.category.currentData(),'all')
+        self.assertEqual(page.devices.currentData(),'all')
+        self.assertEqual(page.report.total,1320)
+        self.assertIn('Phone: ',page.device_time_summary.text())
+        self.assertEqual({row[1]:row[4] for row in page.computer_history if row[5]==phone},
+                         {'activity:app:android:com.sample.reader':420,'activity:site:example.com':120,
+                          'activity:browser:other':780})
+        page.category.setCurrentIndex(page.category.findData('apps'))
+        self.assertEqual(page.report.total,1320)
+        page.category.setCurrentIndex(page.category.findData('websites'))
+        self.assertEqual(page.report.total,120)
+
+    def test_everything_retains_phone_websites_without_a_brave_app_row(self):
+        from gametime.statistics_sync import FORMAT
+        from gametime.quota import current_day
+        today=current_day(self.app.settings).isoformat();group='ab'*16;phone='12'*16
+        settings=replace(self.app.settings,statistics_sync_group=group,statistics_sync_enabled=False)
+        self.store.save_settings(settings);self.app.settings=self.app.catalog.settings=settings
+        self.assertTrue(self.app.statistics_data.ingest(dict(format=FORMAT,group=group,device=phone,name='Phone',
+            revision=1,started=today,rows=[],activity_started=today,android_apps=[],
+            activity=[[today,'site','example.com','example.com',120]]),group))
+        self.app.switch_page(1);page=self.app.statistics
+        page.period.setCurrentIndex(page.period.findData('today'));page.refresh()
+        self.assertEqual(page.category.currentData(),'all')
+        self.assertEqual(page.report.total,120)
+        self.assertEqual({row[1]:row[4] for row in page.computer_history if row[5]==phone},
+                         {'activity:site:example.com':120})
+        page.category.setCurrentIndex(page.category.findData('websites'))
+        self.assertEqual(page.report.total,120)
+
     def test_overview_starts_with_everything_and_compact_filters(self):
         page=self.app.statistics; today=date.today().isoformat()
         self.store.add_usage({(today,self.games[0].id):120})

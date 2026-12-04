@@ -89,6 +89,9 @@ def validate_snapshot(value, group):
         if 'preferences' in value:
             from .preferences_sync import validate
             validate(value['preferences'])
+        if 'android_apps' in value:
+            from .android_activities import validate
+            validate(value['android_apps'])
         if 'focus_rounds' in value:
             from .companion_sync import validate_focus
             validate_focus(value['focus_rounds'])
@@ -104,6 +107,15 @@ def validate_snapshot(value, group):
         if 'scoped_rules' in value:
             from .device_sharing import validate
             validate(value['scoped_rules'])
+        if 'scoped_rules_v2' in value:
+            from .device_sharing import validate
+            validate(value['scoped_rules_v2'])
+        if 'choice_time' in value:
+            from .device_sharing import join_choice_time
+            join_choice_time(value['scoped_rules_v2'],value['choice_time'])
+        if 'todos' in value or 'todo_recurrence' in value:
+            from .todos import snapshot_records
+            snapshot_records(value)
         if 'budget_clocks' in value or 'budget_usage' in value:
             clocks=value['budget_clocks']; usage=value['budget_usage']
             if not isinstance(clocks,list) or len(clocks)>2200 or not isinstance(usage,list) or len(usage)>MAX_ROWS: raise ValueError()
@@ -252,8 +264,13 @@ class StatisticsData:
         from .companion_sync import focus_rows
         value['focus_rounds']=focus_rows(self.store)
         if settings.statistics_sync_enabled and settings.statistics_sync_group==group:
-            from .device_sharing import snapshot as shared_snapshot
-            value['scoped_rules']=shared_snapshot(self.store,settings)
+            from .todos import Todos
+            value.update(Todos(self.store,group).snapshot())
+            from .device_sharing import snapshot as shared_snapshot,legacy_payload,split_choice_time,choice_options
+            value['scoped_rules_v2'],exemptions=split_choice_time(shared_snapshot(self.store,settings))
+            if any(any(choice_options(r)) for r in value['scoped_rules_v2']['records'].values()):
+                value['choice_time']=exemptions
+            value['scoped_rules']=legacy_payload(value['scoped_rules_v2'])
             from .companion_sync import snapshot as companion_snapshot
             value['companion']=companion_snapshot(self.store,self.focus)
             exists=self.store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='independent_budget_clock'").fetchone()
@@ -271,7 +288,10 @@ class StatisticsData:
                     if portable not in portable_clocks:
                         portable_clocks[portable]=minute; clocks.append([portable,minute])
                 since=(date.today()-timedelta(days=8)).isoformat()
-                for local,day,gid,seconds in self.store.db.execute("SELECT budget,day,item,seconds FROM independent_budget_usage WHERE budget LIKE 'quota:%' AND day>=?",(since,)):
+                for local,day,gid,seconds in self.store.db.execute("""SELECT q.budget,q.day,q.item,q.seconds-COALESCE(e.seconds,0)
+                        FROM independent_budget_usage q LEFT JOIN independent_budget_usage e
+                        ON e.budget='unmetered:'||substr(q.budget,7) AND e.day=q.day AND e.item=q.item
+                        WHERE q.budget LIKE 'quota:%' AND q.day>=?""",(since,)):
                     if local not in selected or gid not in games or seconds<=0: continue
                     identity=(selected[local],day,games[gid]); grouped[identity]=grouped.get(identity,0)+seconds
                 value['budget_clocks']=sorted(clocks)
@@ -315,18 +335,27 @@ class StatisticsData:
         old = self.store.db.execute('SELECT revision FROM statistics_devices WHERE group_id=? AND device_id=?', key).fetchone()
         if old and old[0] >= value['revision']:
             return False
+        from .todos import Todos,snapshot_records
+        tasks=Todos(self.store,group) if 'todos' in value else None
         with self.store.db:
+            if tasks is not None: tasks.merge(snapshot_records(value))
             self.store.db.execute('INSERT OR REPLACE INTO statistics_devices VALUES (?,?,?,?,?)',
                                   (*key, value['name'], value['revision'], value['started']))
             background_key='statistics_background:'+key[0]+':'+key[1]
+            if 'android_apps' in value:
+                self.store.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',
+                    ('statistics_android_catalog:'+key[0]+':'+key[1],json.dumps(value['android_apps'],ensure_ascii=False)))
             self.store.db.execute('DELETE FROM settings WHERE key=?',(background_key,))
             if value.get('background_activity'):self.store.db.execute('INSERT INTO settings VALUES (?,?)',(background_key,json.dumps(value['background_activity'])))
             session_key='statistics_sessions:'+key[0]+':'+key[1]
             self.store.db.execute('DELETE FROM settings WHERE key=?',(session_key,))
             if 'sessions' in value:self.store.db.execute('INSERT INTO settings VALUES (?,?)',(session_key,json.dumps(value['sessions'])))
-            if 'scoped_rules' in value:
+            if 'scoped_rules' in value or 'scoped_rules_v2' in value:
                 from .device_sharing import merge
-                merge(self.store,group,value['device'],value['scoped_rules'])
+                from .device_sharing import join_choice_time
+                payload=value.get('scoped_rules_v2',value.get('scoped_rules'))
+                if 'choice_time' in value:payload=join_choice_time(payload,value['choice_time'])
+                merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value)
             self.store.db.execute('DELETE FROM statistics_remote WHERE group_id=? AND device_id=?', key)
             self.store.db.executemany('INSERT INTO statistics_remote VALUES (?,?,?,?,?,?,?)',
                                      [(*key, *row) for row in value['rows']])
@@ -437,7 +466,6 @@ class StatisticsData:
 
     def activity_history_by_computer(self, start, end, group, scope='all', category='all', local_name=''):
         """Return local and imported daily activity without republishing imports."""
-        from .focus import BROWSERS
         from .activity_identity import is_idle_app
         rows = [(*row, 'local', local_name or computer_name())
                 for row in self.focus.history(start, end, category)] if self.focus and scope in ('all', 'local') else []
@@ -446,11 +474,19 @@ class StatisticsData:
                  FROM statistics_activity a JOIN statistics_devices d
                  ON a.group_id=d.group_id AND a.device_id=d.device_id
                  WHERE a.group_id=? AND a.day>=? AND a.day<=?'''
-        args = [local_group(group), str(start), str(end)]
+        group_id = local_group(group)
+        args = [group_id, str(start), str(end)]
         if scope != 'all': sql += ' AND a.device_id=?'; args.append(scope)
         by_device = {}
+        android_devices = set()
         for day, kind, item, name, seconds, identity, device_name in self.store.db.execute(sql, args):
-            if kind == 'app' and (is_idle_app(item) or self.focus and self.focus.settings.app_excluded(item)): continue
+            if kind == 'app':
+                # Android already applies its own measurement policy. Windows'
+                # executable-path filter rejects package IDs and hid all phone apps.
+                is_android=len(item)<=263 and re.fullmatch(r'android:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+',item)
+                if is_android: android_devices.add(identity)
+                if not is_android and (is_idle_app(item) or self.focus and self.focus.settings.app_excluded(item)):
+                    continue
             by_device.setdefault((identity, device_name), []).append((day, kind, item, name, seconds))
         for (identity, device_name), items in by_device.items():
             apps = [(day, 'activity:app:'+item, name, 'Application', seconds) for day, kind, item, name, seconds in items if kind == 'app']
@@ -461,7 +497,11 @@ class StatisticsData:
                 from .media_history import combined_history
                 row=self.store.db.execute('SELECT value FROM settings WHERE key=?',('statistics_background:'+local_group(group)+':'+identity,)).fetchone()
                 background={(day,kind,key):seconds for day,kind,key,seconds in json.loads(row[0])} if row else {}
-                selected=combined_history(apps,sites,background)
+                suffix = group_id+':'+identity
+                # A phone can report website time before it has an app-usage row.
+                android_brave = bool(sites) and (identity in android_devices or self.store.db.execute(
+                    'SELECT 1 FROM settings WHERE key=?',('statistics_android_catalog:'+suffix,)).fetchone() is not None)
+                selected=combined_history(apps,sites,background,android_brave=android_brave)
             else: selected = []
             rows.extend((*row, identity, device_name) for row in selected)
         return rows

@@ -112,6 +112,7 @@ class Settings:
     wellbeing_rules: list = field(default_factory=list)
     restriction_plans: dict = field(default_factory=dict)
     budget_active_days: dict = field(default_factory=dict)
+    budget_switches: dict = field(default_factory=dict)
     budget_usage_limits: dict = field(default_factory=dict)
     budget_devices: dict = field(default_factory=dict)
     device_groups: dict = field(default_factory=dict)

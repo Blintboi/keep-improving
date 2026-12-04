@@ -1,0 +1,5 @@
+<resources>
+    <string name="tasks">Teendők</string>
+    <string name="add_task">Teendő hozzáadása</string>
+    <string name="todo_widget_description">Pipáld ki a teendőt, vagy koppints a címére a teendőlista megnyitásához.</string>
+</resources>

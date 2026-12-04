@@ -1,0 +1,4 @@
+<resources>
+    <string name="brave_site_label">Keep Improving: Brave site time</string>
+    <string name="brave_site_description">Optional website time for configured Brave domains. Keep Improving checks only the visible Brave address bar. It does not save full addresses, searches, or page contents. Disable this service at any time in Android Accessibility settings.</string>
+</resources>

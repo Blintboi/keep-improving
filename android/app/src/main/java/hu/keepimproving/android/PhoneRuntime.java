@@ -34,7 +34,12 @@ final class PhoneRuntime {
             JSONArray rules=store.rules("budget"),reminders=store.rules("reminder");List<PhoneRules.Notice> notices=new ArrayList<>();List<PhoneFocus.Completion> completions=new ArrayList<>();List<BudgetView> views=new ArrayList<>();
             String pkg=ShieldService.foregroundPackage();if(pkg.isEmpty())pkg=store.get("active","");
             boolean interactive=context.getSystemService(PowerManager.class).isInteractive()&&!context.getSystemService(KeyguardManager.class).isKeyguardLocked();
+            BraveSiteService.Window window=BraveSiteService.window();
+            String cardPackage=interactive?budgetCardPackage(pkg,window):"";
+            boolean systemPanel=interactive&&"com.android.systemui".equals(cardPackage);
             if(!interactive||AppCatalog.safe(context,pkg))pkg="";boolean game=game(context,store,pkg);
+            boolean braveEnabled=BraveSiteTracker.active(context,store);
+            String braveHost=braveEnabled&&pkg.equals(BraveSiteTracker.PACKAGE)?BraveSiteTracker.current(store,time.wall()):"";
             long next=Long.MAX_VALUE;Decision decision=Decision.clear(pkg);List<String> blocked=new ArrayList<>(),breaks=new ArrayList<>();String title="";long until=0;int allowance=60;
             var db=store.getWritableDatabase();db.beginTransaction();
             try {
@@ -44,8 +49,12 @@ final class PhoneRuntime {
                 if(focus.optBoolean("running"))next=time.wall()+focus.optLong("remaining");
                 for(int i=0;i<rules.length();i++) {
                     JSONObject rule=rules.optJSONObject(i);if(rule==null)continue;String id=rule.optString("id");
-                    JSONObject state=store.json("budget:"+id,new JSONObject());long used=PhoneShared.used(store,rule,time.wall());boolean matches=PhoneRules.matches(rule,pkg,game);int ruleRenewal=rule.optInt("renewal",renewal);
-                    JSONObject effective=rule;if(!PhoneShared.applies(store,rule.optJSONObject("devices"))){effective=PhoneRules.copy(rule);PhoneRules.set(effective,"enabled",false);}
+                    JSONObject state=store.json("budget:"+id,new JSONObject());long used=PhoneShared.used(store,rule,time.wall());boolean matches=PhoneRules.matches(rule,pkg,game)||BraveSiteTracker.matches(rule,braveHost);int ruleRenewal=rule.optInt("renewal",renewal);
+                    JSONObject effective=rule;
+                    if(!braveEnabled&&BraveSiteTracker.hasSites(rule)){effective=PhoneRules.copy(rule);effective.remove("_braveSites");}
+                    if(!PhoneShared.applies(store,rule.optJSONObject("devices"))||BraveSiteTracker.hasSites(rule)&&!PhoneRules.hasPhoneBudgetTarget(effective)){
+                        if(effective==rule)effective=PhoneRules.copy(rule);PhoneRules.set(effective,"enabled",false);
+                    }
                     long sessions=PhoneRules.sessionSteps(effective)?PhoneShared.sessions(store,rule,time.wall()):0;
                     var result=PhoneRules.evaluate(effective,state,used,sessions,time.wall(),ruleRenewal,zone,matches&&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&store.get("enabled","false").equals("true"),notices);
                     store.put("budget:"+id,state.toString());views.add(new BudgetView(rule,used,result,sessions));
@@ -57,7 +66,7 @@ final class PhoneRuntime {
                     }
                 }
                 boolean focusBlock=focus.optBoolean("running")&&focus.optString("phase").equals("work")&&PhoneRules.contains(config.optJSONArray("apps"),pkg);
-                if(focus.optBoolean("running")&&focus.optString("phase").equals("work"))for(var view:views)if(PhoneRules.contains(config.optJSONArray("groups"),view.rule.optString("id"))&&PhoneRules.matches(view.rule,pkg,game))focusBlock=true;
+                if(focus.optBoolean("running")&&focus.optString("phase").equals("work"))for(var view:views)if(PhoneRules.contains(config.optJSONArray("groups"),view.rule.optString("id"))&&(PhoneRules.matches(view.rule,pkg,game)||BraveSiteTracker.matches(view.rule,braveHost)))focusBlock=true;
                 if(!pkg.isEmpty()) {
                     if(focusBlock)decision=new Decision(pkg,true,true,false,"",time.wall()+focus.optLong("remaining"),0,List.of());
                     else if(!blocked.isEmpty())decision=new Decision(pkg,true,false,false,title,0,allowance,blocked);
@@ -81,9 +90,19 @@ final class PhoneRuntime {
             } finally {db.endTransaction();}
             State result=new State(focus,config,views,reminders,PhoneCompanion.rounds(store,day),next,decision);
             PhoneAlarms.schedule(context,next);PhoneNotifications.deliver(context,store);PhoneNotifications.timer(context,focus);
-            PhoneNotifications.budget(context,store,result,pkg,game,time.wall());
+            String cardHost=braveEnabled&&BraveSiteTracker.PACKAGE.equals(cardPackage)
+                    ?BraveSiteTracker.current(store,time.wall()):"";
+            PhoneNotifications.budget(context,store,result,cardPackage.equals(BraveSiteTracker.PACKAGE)?cardPackage:pkg,
+                    game,cardHost,time.wall(),systemPanel);
             return result;
         }
+    }
+    static String budgetCardPackage(String foreground,BraveSiteService.Window window) {
+        // Prefer a fresh Brave root over a stale System UI foreground event, only for the card.
+        String system="com.android.systemui";
+        if(system.equals(foreground)&&window==BraveSiteService.Window.BRAVE)return BraveSiteTracker.PACKAGE;
+        if(BraveSiteTracker.PACKAGE.equals(foreground)&&window==BraveSiteService.Window.SYSTEM_PANEL)return system;
+        return foreground;
     }
     static void changed(Context context) {context.sendBroadcast(new Intent(CHANGED).setPackage(context.getPackageName()));ShieldService.refreshSoon();}
     static boolean command(Context context,String action,String expected) {

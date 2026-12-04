@@ -6,6 +6,7 @@ from .quota import budget_day,budget_minute,reset_at
 
 def active(settings,key,wall=None):
     from .device_scopes import applies,budget
+    if not settings.budget_switches.get(key,True):return False
     if not applies(budget(settings,key),settings):return False
     days=settings.budget_active_days.get(key)
     return days is None or bool(days) and budget_day(settings,key,wall).weekday() in days
@@ -39,12 +40,18 @@ def clock_remaining(settings,key,wall=None,subject=None):
 
 
 def validate(settings):
-    for mapping in (settings.budget_active_days,settings.budget_usage_limits):
+    for mapping in (settings.budget_active_days,settings.budget_usage_limits,settings.budget_switches):
         if not isinstance(mapping,dict) or len(mapping)>2200 or any(
                 not isinstance(key,str) or not key or len(key)>2053 or '\0' in key for key in mapping):
             raise ValueError('Invalid budget availability settings.')
     for days in settings.budget_active_days.values():
         if not isinstance(days,list) or any(type(day) is not int or not 0<=day<7 for day in days) or len(days)!=len(set(days)):
             raise ValueError('Choose valid active days for the budget.')
-    if any(type(value) is not bool for value in settings.budget_usage_limits.values()):
+    if any(type(value) is not bool for mapping in (settings.budget_usage_limits,settings.budget_switches) for value in mapping.values()):
         raise ValueError('Invalid budget availability settings.')
+
+
+def set_switch(switches,key,enabled):
+    if type(enabled) is not bool:raise ValueError('Invalid budget switch.')
+    if enabled:switches.pop(key,None)
+    else:switches[key]=False

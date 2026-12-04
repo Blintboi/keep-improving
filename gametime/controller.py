@@ -348,17 +348,30 @@ class MonitorActions:
         return shared or (cap is not None and budget_access.active(settings,'game:'+game.id,wall) and budget_access.usage_enabled(settings,'game:'+game.id) and self.tracker.game_quota_total(wall,game.id)>=cap and not granted('game:'+game.id))
 
     def launch_restricted(self, game):
+        return self._launch_restricted(game,datetime.now().astimezone())
+
+    def launch_restrictions(self,games):
+        """One current policy snapshot for visible cards; launches check afresh."""
+        games=list(games)
+        if not games:return {}
+        wall=datetime.now().astimezone();runtime=getattr(self,'restrictions',None)
+        if runtime:runtime.prepare(wall)
+        paths=self.store.launch_executables()
+        return {game.id:self._launch_restricted(game,wall,paths=paths,prepared=True) for game in games}
+
+    def _launch_restricted(self,game,wall,*,paths=None,prepared=False):
         if not self.catalog.enabled(game): return False
-        if self.restriction_reached(game=game): return True
+        if self.restriction_reached(wall,game=game): return True
         wellbeing=getattr(self,'wellbeing',None)
         if wellbeing:
             from .focus import app_key
-            atom=(game.id,app_key(self.store.launch_executable(game.id)),'')
+            path=self.store.launch_executable(game.id) if paths is None else paths.get(game.id,'')
+            atom=(game.id,app_key(path),'')
             from .restriction_policy import legacy_active
-            if any(state.usage_limit and legacy_active(self.settings.restriction_plans,state.rule['id']) and state.rule['enforce'] and state.used>=state.rule['seconds'] for state in wellbeing.states(datetime.now().astimezone(),atom)): return True
+            if any(state.usage_limit and legacy_active(self.settings.restriction_plans,state.rule['id']) and state.rule['enforce'] and state.used>=state.rule['seconds'] for state in wellbeing.states(wall,atom)): return True
             runtime=getattr(self,'restrictions',None)
             if runtime:
-                runtime.prepare(datetime.now().astimezone())
+                if not prepared:runtime.prepare(wall)
                 # A save grant belongs to an already-running process; it must
                 # not authorize a new launch of the same executable.
                 return any(runtime.state.action(key,'app:'+atom[1],'') for key in runtime.matching(atom))
@@ -502,9 +515,9 @@ class MonitorActions:
             media=getattr(self,'background_media',None)
             if media:current=media.tracking_sample(current)
             focus_tick = getattr(self, 'focus_tick', None)
-            if focus_tick: focus_tick(current)
+            accounting_sample=focus_tick(current) if focus_tick else None
             was_playing = self.tracker.active is not None
-            self.tracker.tick(current)
+            self.tracker.tick(accounting_sample or current)
             activity_changed = getattr(self, 'statistics_activity_changed', None)
             if activity_changed and was_playing != (self.tracker.active is not None):
                 activity_changed(self.tracker.active is not None)

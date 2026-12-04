@@ -1,7 +1,7 @@
 """Activity-scoped drafts for the countdown appearance editor."""
 from copy import deepcopy
 from dataclasses import replace
-from .activities import activity_key,activity_target,activity_settings,has_budget,known_activities,matching_rules
+from .activities import activity_key,activity_target,activity_settings,countdown_rule,has_budget,known_activities,matching_rules
 from .wellbeing import target,applies
 
 FIELDS=('overlay_enabled','overlay_x','overlay_y','overlay_font_size','overlay_screen','overlay_color_normal','overlay_color_warning','overlay_opacity')
@@ -25,7 +25,7 @@ class CountdownTargets:
     def rule(self,key):
         if not key or not key.startswith(('app:','site:')): return None
         rules=matching_rules(self.app.settings,self.member(key))
-        return min(rules,key=lambda r:r['seconds']) if rules else None
+        return countdown_rule(self.member(key),rules)
 
     def profile(self,key):
         if not key: return {}
@@ -75,7 +75,7 @@ class BudgetCountdownTargets:
         if self.key.startswith('game:'): return
         rule=editor.rule(self.key)
         members=rule['members'] if rule else [target('category','games')]
-        choices={activity_key(m):(m,editor.member_name(m)) for m in members if m['kind']!='category'}
+        choices={activity_key(m):(m,editor.member_name(m)) for m in members if m['kind'] not in ('category','android')}
         candidates=[(target('game',g.id),g.name) for g in app.catalog.games.values() if g.installed and app.catalog.enabled(g)]
         candidates.extend(known_activities(app.store,app.settings,app.catalog))
         for member,name in candidates:
@@ -87,7 +87,13 @@ class BudgetCountdownTargets:
 
     def rows(self): return self._rows
     def game_id(self,key): return key[5:] if key.startswith('game:') else None
-    def rule(self,key): return self.editor.rule(self.key) or {'seconds':self.editor.steps.base_limit()}
+    def rule(self,key):
+        if self.key=='shared-games':
+            schedule=self.editor.schedule
+            return {'seconds':schedule._plans[min(schedule._selected or {0})]['limit_seconds']}
+        if self.key.startswith('game:'):
+            return {'seconds':self.editor.game_limits.get(self.key[5:],1800)}
+        return self.editor.rule(self.key)
     def supports_rtss(self,key=None):
         if key and key!=self.key: return key.startswith('game:')
         rule=self.editor.rule(self.key)

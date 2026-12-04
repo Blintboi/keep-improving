@@ -79,21 +79,27 @@ def countdown_font(point_size):
     return font
 
 
-def countdown_size(point_size,device=None,caption='',detail=''):
+def countdown_labels(translate):
+    """Reserve every event label and the optional total before placing the HUD."""
+    from .timer_view import LABELS
+    return tuple(translate(label) for label in LABELS.values())+(translate('Daily budget left: {time}',time='00:00:00'),)
+
+
+def countdown_size(point_size,device=None,caption='',detail='',*,labels=()):
     metrics=QFontMetrics(countdown_font(point_size),device)
     small=QFontMetrics(countdown_font(max(8,point_size*.55)),device)
     reserved=re.sub(r'\d{2,}:\d{2}(?::\d{2})?$','00:00:00',detail)
-    return QSize(max(metrics.horizontalAdvance('00:00:00'),small.horizontalAdvance(caption),small.horizontalAdvance(reserved))+8,
-                 metrics.height()+8+(small.height()+2)*bool(caption)+(small.height()+2)*bool(detail))
+    return QSize(max(metrics.horizontalAdvance('00:00:00'),*(small.horizontalAdvance(text) for text in (caption,reserved,*labels)))+8,
+                 metrics.height()+8+(small.height()+2)*bool(caption or labels)+(small.height()+2)*bool(detail or labels))
 
 
-def draw_countdown(painter,rect,point_size,text,caption='',detail='',scale=1,device=None):
+def draw_countdown(painter,rect,point_size,text,caption='',detail='',scale=1,device=None,*,stable=False):
     small=countdown_font(max(1,max(8,point_size*.55)*scale)); height=QFontMetrics(small,device).height()+2*scale
     area=QRectF(rect).adjusted(4*scale,4*scale,-4*scale,-4*scale)
-    if caption:
+    if caption or stable:
         painter.setFont(small); painter.drawText(area.adjusted(0,0,0,-area.height()+height),Qt.AlignCenter,caption)
         area.adjust(0,height,0,0)
-    if detail:
+    if detail or stable:
         painter.setFont(small); painter.drawText(area.adjusted(0,area.height()-height,0,0),Qt.AlignCenter,detail)
         area.adjust(0,0,0,-height)
     painter.setFont(countdown_font(max(1,point_size*scale))); painter.drawText(area,Qt.AlignCenter,text)
@@ -120,6 +126,7 @@ class CountdownOverlay(QWidget):
         self.opacity = .72
         self.color='#ffffff'
         self.caption=''; self.detail=''
+        self._layout_language=None; self._layout_labels=()
         self._raised_at = 0
         self._native_styles()
 
@@ -136,12 +143,14 @@ class CountdownOverlay(QWidget):
     def present(self, remaining, total, settings, screen, preview=False, warning=None,timer=None):
         caption=str(timer.label(self.owner.t)) if timer else ''
         detail=str(timer.secondary(self.owner.t)) if timer else ''
-        reserved=re.sub(r'\d{2,}:\d{2}(?::\d{2})?$','00:00:00',detail)
-        font_state=(settings.overlay_font_size,self.logicalDpiY(),caption,reserved)
+        language=self.owner.settings.language
+        if self._layout_language!=language:
+            self._layout_language=language; self._layout_labels=countdown_labels(self.owner.t)
+        font_state=(settings.overlay_font_size,self.logicalDpiY(),self._layout_labels)
         if getattr(self,'_font_state',None)!=font_state:
             self._font_state=font_state; self.font_size=settings.overlay_font_size
             self.timer_font=countdown_font(self.font_size)
-            self.setFixedSize(countdown_size(self.font_size,self,caption,detail)); self.update()
+            self.setFixedSize(countdown_size(self.font_size,self,labels=self._layout_labels)); self.update()
         if (self.caption,self.detail)!=(caption,detail):
             self.caption=caption; self.detail=detail; self.update()
         if warning is None: warning=total>=settings.warning_seconds
@@ -173,7 +182,7 @@ class CountdownOverlay(QWidget):
         painter.setPen(color)
         seconds = self.seconds
         text = f"{seconds//3600:02d}:{seconds%3600//60:02d}:{seconds%60:02d}"
-        draw_countdown(painter,self.rect(),self.font_size,text,self.caption,self.detail,device=self)
+        draw_countdown(painter,self.rect(),self.font_size,text,self.caption,self.detail,device=self,stable=True)
 
 
 class PositionPicker(QWidget):
@@ -205,9 +214,10 @@ class PositionPicker(QWidget):
         return monitor.adjusted(margin_x, margin_y, -margin_x, -margin_y)
 
     def hud_size(self):
-        caption,detail=self.hud_labels(); key=(self.font_size,self.logicalDpiY(),caption,detail)
+        caption,detail=self.hud_labels(); labels=countdown_labels(self.translate) if self.translate else ()
+        key=(self.font_size,self.logicalDpiY(),caption,detail,labels)
         if getattr(self,'_size_key',None)!=key:
-            self._size_key=key; self._hud_size=countdown_size(self.font_size,self,caption,detail)
+            self._size_key=key; self._hud_size=countdown_size(self.font_size,self,caption,detail,labels=labels)
         return self._hud_size
 
     def hud_labels(self):

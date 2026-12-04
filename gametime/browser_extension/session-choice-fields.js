@@ -30,6 +30,11 @@ export function choiceFields(step, changed, redraw) {
       check('Unlimited', option.limit===null, unlimited=>{option.limit=unlimited?null:2;changed();redraw();}));
     if (option.limit!==null) row.append(field('Daily sessions',option.limit,n=>{option.limit=n;changed();},
       {type:'number',min:1,max:10000,step:1,required:true}));
+    row.append(check('Count time toward this budget',option.count_time!==false,enabled=>{
+      if(enabled) delete option.count_time;
+      else option.count_time=false;
+      changed();
+    }));
     box.append(row);
   }
   const add = button('Add choice',()=>{
