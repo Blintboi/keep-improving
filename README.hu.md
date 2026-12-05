@@ -1,10 +1,10 @@
 # Keep Improving — 2.50.10
 
-**[Letöltés Windows x64-re — 2.50.10](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe)** · [SHA-256](downloads/GameTimeMonitor-Setup.exe.sha256) · [English](README.md)
+**[Keep Improving letöltése Windows x64-re — 2.50.10](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Kompatibilitási letöltés](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [English](README.md)
 
 **[Android telepítő — 0.7.17 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Telefonos útmutató](android/README.hu.md)
 
-Lásd, mire megy el az időd, döntsd el, milyen gyakran térsz vissza, és iktass be szüneteket. A Keep Improving az előtérbeli használatot méri, időkereteket, napi munkamenetkorlátokat, emlékeztetőket és fókuszidőzítőt kínál. Ingyenes, nyílt forráskódú, magyar és angol felülettel.
+A Keep Improving ingyenes, nyílt forráskódú képernyőidő-figyelő Windowsra és Androidra. Megmutatja, mennyi időt töltesz alkalmazásokban, játékokban és webhelyeken. Beállíthatsz időkereteket, szüneteket és fókuszidőzítőt. Használhatod egy eszközön vagy titkosított szinkronnal több eszközön. A felület magyarul és angolul is elérhető.
 
 ![Áttekintés időadatokkal, mért munkamenetekkel és napi tevékenységdiagrammal](docs/images/statistics-hu.png)
 *A képek az aktuális Windows-alkalmazásból, külön bemutatóprofillal készültek. Minden időadat, keret és választás példa; személyes előzmény és kapcsolódási kód nem szerepel rajtuk.*
@@ -102,7 +102,7 @@ Az Android-alkalmazás saját alkalmazásmérést, munkamenetkorlátokat, szüne
 
 Windows alatt az **Áttekintés → Gépek és szinkron**, Androidon a **Beállítások → Eszközök és szinkron** részen kapcsolhatsz össze eszközöket. A kapcsolati kód létrehozásához GitHub-belépés szükséges; a többi eszközön ugyanezt a kódot használd. Az előzmények és a támogatott beállítások feltöltés előtt titkosítódnak. A kódot tartsd titokban.
 
-A keret egy eszközre, eszközcsoportra vagy minden kapcsolt eszközre vonatkozhat. A kijelölt eszközök közös keretet fogyasztanak; a párhuzamos használat összeadódik. Az Android-alkalmazást és a Windows-programot külön kell kijelölni. A távoli használat és szerkesztés szinkronizálás után érkezik meg. Kapcsolat nélkül az utolsó átvett összesítés számít, ezért a közös határ átmenetileg túlléphető. A felület mutatja a szinkron állapotát; a háttérbeli kézbesítést az Android ütemezése és a szolgáltatás kvótái is befolyásolják.
+A keret egy eszközre, eszközcsoportra vagy minden kapcsolt eszközre vonatkozhat. Közös elszámolásnál nincs külön keret eszközönként: például 10 perc a gépen és 5 perc a kapcsolt telefonon szinkron után 15 percnek számít. Csak a kijelölt eszközök fogyasztják a keretet, és az egyidejű használatuk is összeadódik. Az Android-alkalmazást és a Windows-programot külön kell kijelölni. A távoli használat és szerkesztés szinkronizálás után érkezik meg. Kapcsolat nélkül az utolsó átvett összesítés számít, ezért a közös határ átmenetileg túlléphető. A felület mutatja a szinkron állapotát; a háttérbeli kézbesítést az Android ütemezése és a szolgáltatás kvótái is befolyásolják.
 
 ## Adatok, frissítés és segítség
 

@@ -52,15 +52,19 @@ For each new application version:
    the Windows installer from the matching source.
 2. Update `downloads/GameTimeMonitor-Setup.exe` with that verified installer.
    Regenerate `downloads/GameTimeMonitor-Setup.exe.sha256` using the stable
-   download filename.
+   download filename. Also update `downloads/KeepImproving-Windows-Setup.exe`
+   with the exact same bytes and refresh its filename-specific SHA-256 file.
 3. Update the version shown at the very beginning of both `README.md` and
    `README.hu.md`. Keep their direct installer links visible at the top and
-   pointing to the current file in `downloads/`. Use the full GitHub
-   `/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe` URL. Do not use a
+   pointing to the branded file in `downloads/`. Keep the old fixed
+   `GameTimeMonitor-Setup.exe` direct compatibility link in the opening lines for
+   existing updater clients. Use full GitHub `/raw/refs/heads/main/downloads/`
+   URLs. Before push and after publication, check that both installer paths give
+   the same size and SHA-256 as `downloads/latest.json`. Do not use a
    relative installer link with `?raw=true`: it navigates through the blob page
    and the user has reported a GitHub error page during that download flow.
 4. Keep `downloads/latest.json` matched to the verified installer (version,
-   byte size, SHA-256 and the fixed README download URL). The build generates it;
+   byte size, SHA-256 and the fixed compatibility download URL). The build generates it;
    include it in the same public delivery so older installed clients can detect
    the new version. Never point it at an unpublished or unverified installer.
 5. Commit the matching source, installer, checksum, update manifest and README updates together,

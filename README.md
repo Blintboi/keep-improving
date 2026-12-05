@@ -1,10 +1,10 @@
 # Keep Improving — 2.50.10
 
-**[Download for Windows x64 — 2.50.10](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe)** · [SHA-256](downloads/GameTimeMonitor-Setup.exe.sha256) · [Magyar](README.hu.md)
+**[Download Keep Improving for Windows x64 — 2.50.10](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Compatibility download](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [Magyar](README.hu.md)
 
 **[Download for Android — 0.7.17 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Phone setup](android/README.md)
 
-See where your time goes, choose how often you return, and make room for breaks. Keep Improving measures foreground activity and offers time budgets, daily session limits, reminders and focus timers. It is free and open source, with English and Hungarian interfaces.
+Keep Improving is a free, open-source screen-time tracker for Windows and Android. See how much time you spend in apps, games and websites, set time limits and breaks, and start a focus timer when you want to get to work. Use it on one device or link your devices for encrypted sync. The app is available in English and Hungarian.
 
 ![Overview with time, measured sessions and a daily activity chart](docs/images/statistics-en.png)
 *Screenshots show the current Windows application with an isolated demonstration profile. All usage, budgets and choices are examples; no personal history or connection codes are shown.*
@@ -102,7 +102,7 @@ Android has its own application measurement, session limits, breaks, focus timer
 
 Link devices using **Overview → Computers & sync** on Windows and **Settings → Devices & sync** on Android. Sign in with GitHub to create a connection code, then use that code on your other devices. History and supported settings are encrypted before upload; keep the code private.
 
-Budgets can select a device, a device group or all linked devices. Selected devices share the allowance; simultaneous usage adds together. An Android app and a Windows executable must be selected separately. Remote usage and edits appear after synchronization. Offline devices use the last received totals, so a shared limit can temporarily be exceeded. The interface reports sync status; background delivery also depends on Android scheduling and service quotas.
+Budgets can select a device, a device group or all linked devices. With shared accounting, selected devices draw from one allowance, not one allowance each. For example, 10 minutes on a PC and 5 minutes on a linked phone count as 15 minutes after sync. Devices outside the budget do not consume it; simultaneous use on two selected devices adds together. An Android app and a Windows executable must be selected separately. Remote usage and edits appear after synchronization. Offline devices use the last received totals, so a shared limit can temporarily be exceeded. The interface reports sync status; background delivery also depends on Android scheduling and service quotas.
 
 ## Data, updates and help
 
