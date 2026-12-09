@@ -144,17 +144,6 @@ export function budgetEditor(ctx, source) {
           ),
         );
       else {
-        basic.append(
-          el("div", { class: "separator" }),
-          check("Limit daily usage", b.usage, (v) => {
-            b.usage = v;
-            changed();
-            redraw();
-          }),
-          ...(b.usage
-            ? [number("Daily limit (minutes)", b, "seconds", 0, 1440, 60)]
-            : []),
-        );
         const members = el("div", { class: "list" });
         for (const [i, m] of b.members.entries()) {
           const name =
@@ -226,6 +215,14 @@ export function budgetEditor(ctx, source) {
         body.append(
           actionsEditor(ctx, b, redraw, changed),
           card(
+            check("Use a daily minute limit", b.usage, (v) => {
+              b.usage = v;
+              changed();
+              redraw();
+            }),
+            b.usage ? number("Daily limit (minutes)", b, "seconds", 0, 1440, 60) : null,
+          ),
+          card(
             el("h2", {}, t("Countdown appearance")),
             check("Show countdown", b.overlay, (v) => {
               b.overlay = v;
@@ -249,6 +246,13 @@ export function budgetEditor(ctx, source) {
 }
 
 function actionsEditor(ctx, b, redraw, changed) {
+  const members = b.members || [];
+  const types = new Set(members.map(m => m.kind === 'category' ? (m.value === 'sites' ? 'site' : 'app')
+    : ['game','app'].includes(m.kind) ? 'app' : m.kind));
+  if (b.kind === 'shared' || b.kind === 'game') types.add('app');
+  const scopes = ['app','site'].filter(scope=>types.has(scope));
+  const multipleTypes = types.size>1;
+  const singleMember = b.kind === 'game' || (b.kind !== 'shared' && members.length===1 && members[0].kind!=='category');
   function addAction(kind) {
     b.plan??={...clone(ctx.state.default_plan),legacy:true,legacy_warning:true};
     if(b.plan.steps.length>=20)return;
@@ -258,15 +262,27 @@ function actionsEditor(ctx, b, redraw, changed) {
     step.targets=kind==='restrict'?{app:{enabled:true,mode:'cover'},site:{enabled:true,mode:'cover'}}:
       {app:{enabled:true},site:{enabled:true}};
     if(kind==='break')Object.assign(step,{time_mode:'usage',offset:1800,break_mode:'cover',break_minutes:5});
+    else if(!b.usage)Object.assign(step,{time_mode:'usage',offset:b.seconds>0?b.seconds:3600});
     b.plan.steps.push(step);changed();redraw();
   }
+  const needsConsent = step => {
+    if (step.session_choice || step.kind === 'notify') return false;
+    const cases = step.targets ? ['app','site'].filter(scope=>step.targets[scope]?.enabled!==false) : [null];
+    return cases.some(scope=>{
+      const options = step.targets?.[scope] || {};
+      let mode = step.kind==='break' ? options.break_mode ?? step.break_mode : options.mode ?? step.kind;
+      if (scope==='site' && ['minimize','restrict'].includes(mode)) mode='cover';
+      return mode==='close' || step.kind!=='break' && (mode==='restrict' ||
+        ['cover','minimize'].includes(mode) && (options.extension_minutes ?? b.plan.extension_minutes)>0);
+    });
+  };
   const box = card(
     el(
       "div",
       { class: "row spread" },
       el("h2", {}, t("Actions")),
-      el('div',{class:'row'},...['notify','break','restrict'].map((kind,index)=>{
-        const add=button(['Warning','Break','Restriction'][index],()=>addAction(kind));add.disabled=(b.plan?.steps.length || 0)>=20;return add;
+      el('div',{class:'row'},...['restrict','break','notify'].map((kind,index)=>{
+        const add=button(['Restriction','Break','Warning'][index],()=>addAction(kind),kind==='restrict'?'primary':'');add.disabled=(b.plan?.steps.length || 0)>=20;return add;
       })),
     ),
   );
@@ -323,6 +339,7 @@ function actionsEditor(ctx, b, redraw, changed) {
     box.append(legacy);
   }
   if (!b.plan) return box;
+  const consent = el("div", {});
   for (const [index, s] of b.plan.steps.entries()) {
     // Earlier panels wrote a restriction-only default into unsaved break drafts.
     if (s.kind==="break") {
@@ -416,7 +433,8 @@ function actionsEditor(ctx, b, redraw, changed) {
                   ]
                 : [
                     ["usage", "After usage (minutes)"],
-                    ["relative", "Relative to limit (minutes)"],
+                    ...(b.usage || !['usage','clock','sessions'].includes(s.time_mode)
+                      ? [["relative", "Relative to limit (minutes)"]] : []),
                     ["clock", "At a time of day"],
                     ["sessions", "Daily session limit"],
                   ],
@@ -447,19 +465,10 @@ function actionsEditor(ctx, b, redraw, changed) {
             ),
       ),
     );
-    if(s.time_mode==='sessions') section.append(choiceFields(s,changed,redraw));
+    if(s.time_mode==='sessions') section.append(choiceFields(s,changed,redraw,scopes,{singleMember,multipleTypes}));
     if (s.session_choice) {box.append(section);continue;}
     if(s.time_mode==='sessions') section.append(helpNote("The action starts on the next session after the allowed count. The count resets at the budget renewal.",
       ...(type==='break'?["After the break, the same number of new sessions is allowed before the next break."]:[])));
-    if (type === "notify")
-      section.append(
-        el(
-          "div",
-          { class: "row" },
-          check("Sound", s.sound, (v) => (s.sound = v)),
-          check("Popup", s.popup, (v) => (s.popup = v)),
-        ),
-      );
     if (type === "break")
       section.append(
         number("Break length (minutes)", s, "break_minutes", 1, 1440),
@@ -470,10 +479,10 @@ function actionsEditor(ctx, b, redraw, changed) {
       }),
       ...(s.allow_early_break?[helpNote('After the full break, a fresh usage interval begins. Unused minutes do not carry over; the daily budget is not reset.')]:[]));
     const targets = el("div", { class: "grid" });
-    for (const scope of ["app", "site"]) {
+    for (const scope of scopes) {
       const options = s.targets?.[scope] || {},
         target = card(
-          check(
+          multipleTypes || options.enabled === false ? check(
             scope === "app" ? "Apply to applications" : "Apply to websites",
             options.enabled !== false,
             (v) => {
@@ -482,7 +491,7 @@ function actionsEditor(ctx, b, redraw, changed) {
               changed();
               redraw();
             },
-          ),
+          ) : null,
         );
       if (options.enabled !== false && type !== "notify") {
         const modeKey = type === "break" ? "break_mode" : "mode",
@@ -531,34 +540,40 @@ function actionsEditor(ctx, b, redraw, changed) {
               { type: "url", required: true },
             ),
           );
-        target.append(
+        if (type !== "break" ? ["cover","minimize"].includes(mode) : mode === "close") target.append(
           field(
             "Save allowance (minutes)",
             options.extension_minutes ?? b.plan.extension_minutes,
             (v) => {
               s.targets ??= {};
               (s.targets[scope] ??= { enabled: true }).extension_minutes = v;
+              consent.hidden = !b.plan.steps.some(needsConsent);
             },
             { type: "number", min: 0, max: 60, required: true },
           ),
         );
-      } else if (type === "notify")
+      } else if (type === "notify" && options.enabled !== false)
         target.append(
           check("Sound", options.sound ?? s.sound, (v) => {
-            s.targets ??= {};
-            (s.targets[scope] ??= { enabled: true }).sound = v;
+            if (options.sound === undefined && !multipleTypes) s.sound = v;
+            else { s.targets ??= {}; (s.targets[scope] ??= {}).sound = v; }
+            // Keep the existing backend requirement without a second set of toggles.
+            if (!s.sound && !s.popup) s.popup = true;
+            changed(); redraw();
           }),
           check("Popup", options.popup ?? s.popup, (v) => {
-            s.targets ??= {};
-            (s.targets[scope] ??= { enabled: true }).popup = v;
+            if (options.popup === undefined && !multipleTypes) s.popup = v;
+            else { s.targets ??= {}; (s.targets[scope] ??= {}).popup = v; }
+            if (!s.sound && !s.popup) s.sound = true;
+            changed(); redraw();
           }),
         );
       targets.append(target);
     }
-    section.append(targets);
+    if (scopes.length) section.append(targets);
     box.append(section);
   }
-  box.append(
+  consent.append(
     note("Closing may lose unsaved work."),
     check(
       "I allow closing applications and tabs for this budget.",
@@ -566,6 +581,8 @@ function actionsEditor(ctx, b, redraw, changed) {
       (v) => (b.plan.close_confirmed = v),
     ),
   );
+  consent.hidden = !b.plan.steps.some(needsConsent);
+  box.append(consent);
   return box;
 }
 

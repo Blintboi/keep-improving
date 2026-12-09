@@ -19,6 +19,19 @@ def budgets(store,settings=None):
         result.append({**source,'days':days,'usage_limit':s.budget_usage_limits.get(key,True),'reset_minute':s.budget_reset_overrides.get(key,s.budget_reset_minute),'plan':s.restriction_plans.get(key),**({'devices':s.budget_devices[key]} if key in s.budget_devices else {})})
     return result
 
+def tracking_state(focus,paths):
+    # No local filesystem paths are returned in the snapshot.
+    return [len(paths),sum(not focus.settings.app_excluded(path) for path in paths)]
+
+def focus_app_paths(focus,key):
+    from .activity_identity import app_identity,valid_app_path
+    identity=key.removeprefix('app:')
+    if not focus or not key.startswith('app:') or not valid_app_path(identity) or app_identity(identity)!=identity:
+        raise ValueError('Invalid application identity.')
+    paths=focus.tracked_app_paths().get(identity)
+    if not paths:raise ValueError('Application not tracked on this computer.')
+    return paths
+
 def resource(store,focus,kind,key):
     if kind=='budget':return next((b for b in budgets(store) if b['id']==key),None)
     if kind=='notification':
@@ -31,7 +44,9 @@ def resource(store,focus,kind,key):
         value=asdict(store.settings())
         if key not in value:raise ValueError('Unknown setting.')
         return value[key]
-    if kind=='focus':return {k:getattr(focus.settings,k) for k in ('tracking','work','short_break','long_break','rounds')} if focus else None
+    if kind=='focus':
+        if key:return tracking_state(focus,focus_app_paths(focus,key))
+        return {k:getattr(focus.settings,k) for k in ('tracking','work','short_break','long_break','rounds')} if focus else None
     raise ValueError('Unsupported remote change.')
 
 def initialize(store):
@@ -65,7 +80,13 @@ def results(store,group):
     return [dict(id=id,origin=origin,status=status,reason=reason,at=at) for id,origin,status,reason,at in store.db.execute('SELECT id,origin,status,reason,at FROM companion_commands WHERE group_id=? ORDER BY at DESC LIMIT 2000',(local_group(group),))]
 
 def candidate(store,focus,item):
-    s=store.settings();kind=item['kind'];key=item['key'];value=item['value'];old=resource(store,focus,kind,key)
+    s=store.settings();kind=item['kind'];key=item['key'];value=item['value']
+    if kind=='focus' and key:
+        paths=focus_app_paths(focus,key)
+        if digest(tracking_state(focus,paths))!=item['base']:raise ValueError('conflict')
+        if type(value) is not bool:raise ValueError('Invalid application measurement setting.')
+        return s,focus.app_tracking_settings(key.removeprefix('app:'),value,known_only=True,paths=paths).validate()
+    old=resource(store,focus,kind,key)
     if digest(old)!=item['base']:raise ValueError('conflict')
     if kind=='setting':return replace(s,**{key:value}).validate(),None
     if kind=='focus':

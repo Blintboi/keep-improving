@@ -41,6 +41,135 @@ class SharedDeviceTests(unittest.TestCase):
         self.assertFalse(scopes.applies(self.c.settings().budget_devices[next(iter(self.c.settings().budget_devices))],self.c.settings()))
         self.assertIsNotNone(sharing.state(self.b,conn)[id]['value'])
 
+    def test_group_members_share_edits_and_usage_without_outside_credit(self):
+        from gametime.restriction_policy import new_plan,step
+        group='d'*32;conn=scopes.connection(CODE)
+        a,b,c=[s.settings().scope_device for s in self.stores]
+        self.a.save_settings(replace(self.a.settings(),device_groups={group:dict(name='Group',devices=[a,b],connection=conn)}))
+        self.share('group',group)
+        day=date.today().isoformat()
+        self.a.add_usage({(day,'game'):600})
+        self.transfer(0,1);self.transfer(0,2)
+        from gametime.wellbeing import Wellbeing
+        from types import SimpleNamespace
+        for client,seconds in ((self.b,180),(self.c,900)):
+            Wellbeing(client,SimpleNamespace(settings=client.settings()),None)
+            with client.db:client.db.execute("INSERT INTO wellbeing_usage VALUES (?,?,?,?,?)",
+                                             (day,'game','game.exe','',seconds))
+        self.transfer(2,0)
+        s=self.b.settings();rule=s.wellbeing_rules[0];key=rule['id']
+        pause=dict(step('break',900,popup=True),time_mode='usage',break_mode='cover',break_minutes=7)
+        plan=dict(new_plan(legacy=True),steps=[pause])
+        self.b.save_settings(replace(s,wellbeing_rules=[dict(rule,seconds=2100)],
+            budget_active_days={key:[0,1,2,3,4,5,6]},restriction_plans={key:plan}))
+        self.transfer(1,0);self.transfer(0,1)
+        self.assertEqual(self.a.settings().limit_seconds,2100)
+        self.assertEqual(self.b.settings().wellbeing_rules[0]['seconds'],2100)
+        self.assertEqual(self.a.settings().restriction_plans['shared-games'],self.b.settings().restriction_plans[key])
+        self.assertEqual(sharing.remote_seconds(self.a,self.a.settings(),'shared-games',datetime.now()),180)
+        self.assertEqual(sharing.remote_seconds(self.b,self.b.settings(),key,datetime.now()),600)
+        outside=self.c.settings()
+        self.assertFalse(scopes.applies(outside.budget_devices[outside.wellbeing_rules[0]['id']],outside))
+
+    def test_phone_app_receipt_spends_the_corresponding_website_allowance(self):
+        from gametime import shared_choices
+        from gametime.quota import budget_day
+        from gametime.session_choices import ChoiceLedger, defaults
+        from gametime.restriction_policy import new_plan, step
+
+        key='social'; scope=dict(mode='all',connection=scopes.connection(CODE),accounting='shared')
+        members=[dict(kind='site',value=host) for host in ('facebook.com','business.facebook.com','instagram.com')]
+        members+= [dict(kind='android',value=pkg) for pkg in ('com.facebook.katana','com.instagram.android','com.facebook.appmanager')]
+        rule=dict(id=key,name='Social',members=members,seconds=3600,enabled=True,enforce=False,overlay=False)
+        value=defaults();value['allocation']='activity';choice=value['options'][1]['id'];value['options'][1]['limit']=4
+        why=dict(step('notify',2,popup=True,identity='why'),time_mode='sessions',session_choice=value)
+        self.a.save_settings(replace(self.a.settings(),wellbeing_rules=[rule],budget_devices={key:scope},
+                                     restriction_plans={key:dict(new_plan(),steps=[why])},budget_reset_overrides={key:60}))
+        self.transfer(0,1)
+        alias=self.a.db.execute("SELECT id FROM device_rule_alias WHERE native=?",(key,)).fetchone()[0]
+        day=str(budget_day(self.a.settings(),key));ledger=ChoiceLedger(self.a)
+        phone=self.data[1].snapshot(CODE,'Phone')
+        def row(subject,n):return [alias,'why',day,60,choice,shared_choices.subject_key(subject),n]
+        phone['opening_counts']=[row('app:com.facebook.katana',1),row('app:com.instagram.android',2),
+                                 row('app:com.facebook.appmanager',4)]
+        self.assertTrue(self.data[0].ingest(phone,CODE))
+        def remaining(site):return ledger.options(key,'why',day,value,'site:'+site)[1]['remaining']
+        self.assertEqual(3,remaining('facebook.com'))
+        self.assertEqual(2,remaining('instagram.com'))
+        self.assertEqual(4,remaining('business.facebook.com'))
+        self.assertTrue(ledger.choose(key,'why',day,'pc',value,choice,0,'site:facebook.com'))
+        phone['opening_counts'].append(row('site:facebook.com',2));phone['revision']+=1
+        self.assertTrue(self.data[0].ingest(phone,CODE))
+        self.assertFalse(self.data[0].ingest(phone,CODE))
+        self.assertEqual(0,remaining('facebook.com'))
+        self.assertFalse(ledger.choose(key,'why',day,'next',value,choice,1,'site:facebook.com'))
+        self.assertIsNone(ledger.options(key,'why',day,value,'site:facebook.com')[0]['remaining'])
+        rule=dict(rule,members=[m for m in members if m['value']!='com.facebook.katana'])
+        self.a.save_settings(replace(self.a.settings(),wellbeing_rules=[rule]))
+        self.assertEqual(1,remaining('facebook.com'))
+
+    def test_opening_choices_share_the_selected_site_and_exclude_outside_devices(self):
+        from gametime import shared_choices
+        from gametime.quota import budget_day
+        from gametime.session_choices import ChoiceLedger, defaults
+        from gametime.restriction_policy import new_plan, step
+        from gametime.statistics_cloud import seal, unseal
+        group='d'*32;conn=scopes.connection(CODE)
+        a,b,c=[s.settings().scope_device for s in self.stores]
+        self.a.save_settings(replace(self.a.settings(),device_groups={group:dict(name='Group',devices=[a,b],connection=conn)}))
+        self.share('group',group)
+        key='shared-games'
+        value=defaults();value['allocation']='activity';value['options'][1]['limit']=4
+        choice=value['options'][1]['id'];why=step('notify',2,popup=True,identity='why')
+        why.update(time_mode='sessions',session_choice=value)
+        self.a.save_settings(replace(self.a.settings(),restriction_plans={key:dict(new_plan(),steps=[why])}))
+        self.transfer(0,1);self.transfer(0,2)
+        peer=next(iter(self.b.settings().restriction_plans))
+        outside=next(iter(self.c.settings().restriction_plans))
+        first,second,third=[ChoiceLedger(s) for s in self.stores]
+        day=str(budget_day(self.a.settings(),key));site='site:search.google.com';other='site:example.test'
+        def select(ledger,k,v,subject=site):return ledger.choose(k,'why',day,v,value,choice,0,subject)
+        def remaining(ledger,k,subject=site,d=day):return ledger.options(k,'why',d,value,subject)[1]['remaining']
+        self.assertEqual(4,remaining(second,peer))
+        self.assertTrue(select(first,key,'pc'))
+        self.assertTrue(select(first,key,'pc'))
+        self.assertTrue(select(third,outside,'outside'))
+        self.assertEqual([],self.transfer(2,0)['opening_counts'])
+        outbound=self.data[0].snapshot(CODE,'Desktop')
+        self.assertEqual(1,len(outbound['opening_counts']))
+        self.assertEqual(shared_choices.subject_key(site),outbound['opening_counts'][0][5])
+        self.assertNotIn(site,str(outbound['opening_counts']))
+        entry=dict(device=outbound['device'],revision=str(outbound['revision']),payload=seal(outbound,CODE))
+        self.assertTrue(self.data[1].ingest(unseal(entry,CODE),CODE))
+        self.assertFalse(self.data[1].ingest(outbound,CODE))
+        with self.assertRaises(ValueError):
+            self.data[1].ingest(dict(outbound,revision=outbound['revision']+1,opening_counts=outbound['opening_counts']*2),CODE)
+        self.assertEqual(3,remaining(second,peer))
+        self.assertEqual(4,remaining(second,peer,other))
+        self.assertEqual(4,remaining(second,peer,d='2027-01-01'))
+        self.assertTrue(select(second,peer,'phone'))
+        returned=self.transfer(1,0)
+        self.assertEqual(1,returned['opening_counts'][0][-1])
+        self.assertEqual(2,remaining(first,key))
+        self.assertTrue(select(first,key,'pc2'));self.assertTrue(select(first,key,'pc3'))
+        self.assertFalse(select(first,key,'pc4'))
+        fresh=self.transfer(0,1)
+        self.assertEqual(0,remaining(second,peer))
+        self.assertFalse(select(second,peer,'too-many'))
+        # Even a valid report from an excluded device cannot charge the group.
+        extra=self.data[2].snapshot(CODE,'Outsider')
+        extra['opening_counts']=fresh['opening_counts']
+        extra['revision']+=1
+        self.assertTrue(self.data[0].ingest(extra,CODE))
+        self.assertEqual(0,remaining(first,key))
+        self.assertEqual(4,first.options(key,'why',day,value,site)[1]['used'])
+        # Older clients omit the optional field; a new authoritative empty set clears it.
+        legacy=dict(returned,revision=returned['revision']+1);legacy.pop('opening_counts')
+        self.assertTrue(self.data[0].ingest(legacy,CODE))
+        self.assertEqual(0,remaining(first,key))
+        self.assertTrue(self.data[0].ingest(dict(legacy,revision=legacy['revision']+1,opening_counts=[]),CODE))
+        self.assertEqual(1,remaining(first,key))
+
     def test_choice_time_survives_old_phone_edits_and_can_be_enabled_again(self):
         from gametime.restriction_policy import new_plan,step
         from gametime.session_choices import defaults
@@ -62,6 +191,53 @@ class SharedDeviceTests(unittest.TestCase):
         settings=self.a.settings();settings.restriction_plans['shared-games']['steps'][0]['session_choice']['options'][0].pop('count_time')
         self.a.save_settings(settings);self.transfer(0,1)
         self.assertTrue(work(self.b).get('count_time',True))
+    def test_null_or_legacy_update_keeps_plan_while_accepting_new_limit(self):
+        from gametime.restriction_policy import new_plan,step
+        self.share()
+        plan=dict(new_plan(legacy=True),steps=[dict(step('break',1800,popup=True),time_mode='usage',
+                                                  break_mode='redirect',break_minutes=30,redirect_url='https://example.com/')])
+        self.a.save_settings(replace(self.a.settings(),restriction_plans={'shared-games':plan}))
+        snap=self.transfer(0,1)
+        shared=next(iter(snap['scoped_rules_v2']['records']))
+        for number,with_null in enumerate((True,False),1):
+            incoming=deepcopy(snap['scoped_rules_v2'])
+            r=incoming['records'][shared];r['clock']+=number*100;r['device']=self.b.settings().scope_device
+            r['value']['seconds']=3600+number*100
+            if with_null:r['value']['plan']=None
+            else:r['value'].pop('plan')
+            sharing.merge(self.a,CODE,r['device'],incoming)
+            sharing.apply(self.a)
+            self.assertEqual(self.a.settings().limit_seconds,3600+number*100)
+            kept=self.a.settings().restriction_plans['shared-games']
+            self.assertEqual(kept['steps'][0]['break_minutes'],30)
+            self.assertEqual(kept['steps'][0]['offset'],1800)
+            self.assertEqual(sharing.state(self.a,scopes.connection(CODE))[shared]['value']['plan'],kept)
+
+    def test_legacy_record_without_local_steps_does_not_get_a_new_revision(self):
+        self.share()
+        connection=scopes.connection(CODE)
+        records=sharing.state(self.a,connection)
+        revision=deepcopy(records)
+        key=next(iter(records))
+        revision[key]['value'].pop('plan',None)
+        with self.a.db:sharing.write(self.a,connection,revision)
+        sharing.observe(self.a,self.a.settings())
+        self.assertEqual(sharing.state(self.a,connection),revision)
+
+    def test_explicit_reset_of_plan_keeps_budget_and_syncs(self):
+        from gametime.restriction_policy import new_plan,step
+        self.share()
+        self.a.save_settings(replace(self.a.settings(),restriction_plans={'shared-games':dict(new_plan(),steps=[step('cover',60,popup=True)])}))
+        self.transfer(0,1)
+        self.a.save_settings(replace(self.a.settings(),restriction_plans={}))
+        sent=self.transfer(0,1)
+        self.assertEqual(self.b.settings().restriction_plans,{})
+        self.assertEqual(self.b.settings().wellbeing_rules[0]['seconds'],3600)
+        record=next(iter(sent['scoped_rules_v2']['records'].values()))
+        self.assertEqual(record['value']['plan'],dict(new_plan(legacy=True),legacy_enforce=True))
+        self.transfer(1,0)
+        self.assertEqual(self.a.settings().restriction_plans,{})
+
     def test_shared_switch_round_trip_keeps_schedule_and_saved_warning(self):
         self.share()
         self.a.save_settings(replace(self.a.settings(),budget_active_days={'shared-games':[1,4]},

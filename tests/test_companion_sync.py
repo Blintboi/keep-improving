@@ -69,6 +69,34 @@ class CompanionTests(unittest.TestCase):
         value=commands.resource(self.store,self.focus,'focus','');value['work']=42
         self.assertTrue(self.apply([self.command('focus','',value)]));self.assertEqual(self.focus.settings.work,42)
         self.assertEqual(self.focus.settings.excluded_apps,[r'c:\private\kept.exe'])
+    def test_targeted_app_tracking_changes_preserve_history_and_reject_stale_edits(self):
+        day=date.today().isoformat()
+        paths=[r'c:\apps\reader.exe',r'd:\portable\reader.exe',r'c:\apps\other.exe']
+        with self.store.db:
+            for path in paths:
+                self.store.db.execute('INSERT INTO activity_items VALUES (?,?,?)',('app',path,'Reader'))
+                self.store.db.execute('INSERT INTO activity_usage VALUES (?,?,?,?)',(day,'app',path,60))
+        key='app:reader.exe'
+        before=companion.snapshot(self.store,self.focus)
+        state=next(a for a in before['activities'] if a['key']=='reader.exe')
+        self.assertIs(state['tracking'],True)
+        self.assertNotIn(paths[0],json.dumps(before))
+        exclude=self.command('focus',key,False,before['hashes']['focus:'+key])
+        wrong={**exclude,'id':uuid.uuid4().hex,'target':'c'*32}
+        self.assertFalse(self.apply([wrong]))
+        self.assertTrue(self.apply([exclude]));self.assertFalse(self.apply([exclude]))
+        self.assertEqual(self.focus.settings.excluded_apps,paths[:2])
+        self.assertEqual(len(self.focus.history(day,day,'apps')),1)
+        self.assertEqual(self.store.db.execute('SELECT SUM(seconds) FROM activity_usage').fetchone()[0],180)
+        self.assertFalse(self.apply([self.command('focus',key,True,exclude['base'])]))
+        fresh=companion.snapshot(self.store,self.focus)
+        self.assertIs(next(a for a in fresh['activities'] if a['key']=='reader.exe')['tracking'],False)
+        self.assertTrue(self.apply([self.command('focus',key,True,fresh['hashes']['focus:'+key])]))
+        self.assertEqual(len(self.focus.history(day,day,'apps')),3)
+        for invalid in ['app:unknown.exe',r'app:C:\apps\other.exe','app:android:com.example.reader']:
+            self.assertFalse(self.apply([self.command('focus',invalid,False,commands.digest([1,1]))]))
+        self.assertEqual(self.focus.settings.excluded_apps,[])
+
     def test_companion_excludes_secrets_and_no_new_executable_actions(self):
         snap=companion.snapshot(self.store,self.focus)
         self.assertFalse(companion.PRIVATE.intersection(snap['settings']))

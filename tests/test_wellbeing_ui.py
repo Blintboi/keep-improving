@@ -60,6 +60,7 @@ class WellbeingInterfaceTests(unittest.TestCase):
     def test_disabling_shared_games_keeps_own_cap_and_does_not_crash_render_or_custom_reminder(self):
         from gametime.budget import remaining_budget,gameplay_budget
         self.app.budget_editor.remove_budget('shared-games'); self.app.game_limits_dialog(self.games[0].id)
+        self.app.budget_editor.usage_limit.setChecked(True)
         self.app.budget_editor.minutes.setValue(30); self.app.save_settings()
         self.assertFalse(self.app.settings_error.text()); now=datetime.now().astimezone()
         self.assertTrue(math.isinf(remaining_budget(self.app.settings,now,8000).remaining))

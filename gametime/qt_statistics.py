@@ -404,6 +404,9 @@ class StatisticsPage(QWidget):
         self.exclude_app_button.setEnabled(False); exclusion_actions.addWidget(self.exclude_app_button)
         exclusion_actions.addWidget(button(t('Excluded applications…'),lambda:self.app.focus_page.excluded_apps_dialog(),'quiet'))
         exclusion_actions.addStretch(); details_box.addLayout(exclusion_actions)
+        self.exclusion_hint=label('','muted'); self.exclusion_hint.setWordWrap(True); self.exclusion_hint.hide()
+        self.exclusion_result=label('','muted'); self.exclusion_result.setWordWrap(True); self.exclusion_result.hide()
+        details_box.addWidget(self.exclusion_hint); details_box.addWidget(self.exclusion_result)
         self.empty_details=label(t('No activity here yet. Try a different period or activity type.'),'muted'); self.empty_details.setWordWrap(True)
         details_box.addWidget(self.empty_details); layout.addWidget(details)
         self.average_note=label('','muted',parent=self); self.average_note.hide()
@@ -441,11 +444,11 @@ class StatisticsPage(QWidget):
         self.save_view(scope='all',detail_scope='all')
 
     def update_exclusion_action(self):
-        rows=self.games_table.selectionModel().selectedRows()
-        keys=getattr(self,'_breakdown_keys',[])
-        self.exclude_app_button.setEnabled(len(rows)==1 and rows[0].row()<len(keys)
-                                           and keys[rows[0].row()][0].startswith('activity:app:')
-                                           and len(self._breakdown_item_ids[rows[0].row()])==1)
+        key,hint=self.selected_exclusion()
+        self.exclude_app_button.setEnabled(bool(key))
+        self.exclusion_hint.setText(self.app.t(hint))
+        self.exclusion_hint.setVisible(bool(hint))
+        if self.games_table.selectionModel().selectedRows(): self.exclusion_result.hide()
         if hasattr(self,'budget_button'):
             members=self.selected_budget_members()
             self.budget_button.setEnabled(bool(members) and len(members)==1)
@@ -484,13 +487,34 @@ class StatisticsPage(QWidget):
         if shared: self.app.open_budget(members=members)
         elif len(members)==1: self.app.open_budget(member=members[0])
 
-    def exclude_selected_application(self):
+    def selected_exclusion(self):
+        from .activity_identity import app_identity,valid_app_path
         rows=self.games_table.selectionModel().selectedRows()
-        keys=getattr(self,'_breakdown_keys',[])
-        if len(rows)!=1 or rows[0].row()>=len(keys): return
-        key=keys[rows[0].row()][0]
-        if key.startswith('activity:app:') and len(self._breakdown_item_ids[rows[0].row()])==1:
-            self.app.focus_page.exclude_application(key[len('activity:app:'):])
+        entries=getattr(self,'_breakdown_item_ids',())
+        if len(rows)!=1 or rows[0].row()>=len(entries): return '', ''
+        row=rows[0].row()
+        prefix='activity:app:'
+        keys=entries[row]
+        if not keys or any(not key.startswith(prefix) for key in keys): return '', ''
+        paths=[key[len(prefix):] for key in keys]
+        if 'local' not in self._breakdown_devices[row]:
+            return '', 'This activity was measured on another device. This button only excludes applications on this computer.'
+        if any(not valid_app_path(path) for path in paths) or len({app_identity(path) for path in paths})!=1:
+            return '', 'Turn off combining to select one application for exclusion.'
+        return paths[0], ''
+
+    def exclude_selected_application(self):
+        key,_=self.selected_exclusion()
+        if not key: return
+        row=self.games_table.selectionModel().selectedRows()[0].row()
+        name=self.games_table.item(row,0).text()
+        try:
+            self.app.focus_page.exclude_application(key)
+        except (ValueError,OSError,SQLiteError):
+            text=self.app.t('Could not exclude the application. No history was deleted.')
+        else:
+            text=self.app.t('{name}: excluded from measurement on this computer. Past records are kept.',name=name)
+        self.exclusion_result.setText(text); self.exclusion_result.show()
 
     def friendly_time(self,seconds):
         seconds=max(0,int(seconds))
@@ -820,5 +844,6 @@ class StatisticsPage(QWidget):
             if keys!=previous and keys[i] in selected: self.games_table.selectRow(i)
         self._breakdown_keys=keys
         self._breakdown_item_ids=[row[7] for row in rows]
+        self._breakdown_devices=[row[6] for row in rows]
         self.update_exclusion_action()
         self.chart.selected=self.selected_day; self.chart.update()

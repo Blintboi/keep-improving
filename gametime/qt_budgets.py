@@ -69,6 +69,8 @@ class TimeBudgets(QWidget):
         self.stack=BudgetStack(); edit_layout.addWidget(self.stack)
         from .qt_restriction_steps import RestrictionBlocks
         self.steps=RestrictionBlocks(self); edit_layout.addWidget(self.steps)
+        self.optional_limit=panel(); optional=QVBoxLayout(self.optional_limit)
+        edit_layout.addWidget(self.optional_limit)
         self.views.addWidget(editor)
         shared=QWidget(); box=QVBoxLayout(shared); self.shared_layout=box; box.setContentsMargins(0,0,0,0); box.setAlignment(Qt.AlignTop)
         box.addWidget(schedule)
@@ -81,10 +83,10 @@ class TimeBudgets(QWidget):
         self.members_note=label('','muted'); self.members_note.setWordWrap(True); form.addWidget(self.members_note)
         self.members_button=button(app.t('Edit members…'),self.edit_members); form.addWidget(self.members_button,0,Qt.AlignLeft)
         self.limit_fields=QWidget(); fields=QHBoxLayout(self.limit_fields); fields.setContentsMargins(0,0,0,0)
-        self.usage_limit=QCheckBox(app.t('Daily limit (minutes)')); self.usage_limit.setAccessibleName(app.t('Use a daily minute limit')); fields.addWidget(self.usage_limit)
+        self.usage_limit=QCheckBox(app.t('Use a daily minute limit')); self.usage_limit.setAccessibleName(app.t('Use a daily minute limit')); fields.addWidget(self.usage_limit)
         self.minutes=NoWheelDoubleSpinBox(); self.minutes.setRange(0,1440); self.minutes.setDecimals(2)
-        self.minutes.setAccessibleName(app.t('Daily limit (minutes)')); fields.addWidget(self.minutes,1); form.addWidget(self.limit_fields)
-        self.zero_limit_note=label(app.t('0 minutes: access is blocked.'),'muted'); self.zero_limit_note.setWordWrap(True); form.addWidget(self.zero_limit_note)
+        self.minutes.setAccessibleName(app.t('Daily limit (minutes)')); fields.addWidget(self.minutes,1); optional.addWidget(self.limit_fields)
+        self.zero_limit_note=label(app.t('0 minutes: access is blocked.'),'muted'); self.zero_limit_note.setWordWrap(True); optional.addWidget(self.zero_limit_note)
         self.minutes.valueChanged.connect(self.controls)
         self.overlay=QCheckBox(app.t('Show countdown while active')); form.addWidget(self.overlay)
         self.appearance=button(app.t('Countdown settings…'),self.edit_countdown,'quiet')
@@ -97,7 +99,7 @@ class TimeBudgets(QWidget):
         self.stack.addWidget(detail)
         self.shared_usage_limit=QCheckBox(app.t('Use a daily minute limit'))
         self.schedule.usage_limit=self.shared_usage_limit
-        self.schedule.controls.layout().insertWidget(0,self.shared_usage_limit)
+        optional.addWidget(self.shared_usage_limit)
         from .qt_budget_access import BudgetAccess
         self.access=BudgetAccess(self); edit_layout.insertWidget(1,self.access.widget)
         self.detail_form=form
@@ -211,7 +213,12 @@ class TimeBudgets(QWidget):
 
     def create_new(self):
         self.collect(); rule=new_rule(str(self.app.t('New budget')),[]); rule['enabled']=True; self.rules.append(rule)
+        self.default_to_actions(rule['id'])
         self.refresh(rule['id']); self.show_editor(); self.name.setFocus(); self.name.selectAll()
+
+    def default_to_actions(self,key):
+        # An absent setting is the legacy opt-in; write False only for a new budget.
+        self.access.usage_limits[key]=False; self.access.changed_limits.add(key)
 
     def create_computer(self):
         self.collect()
@@ -427,11 +434,15 @@ class TimeBudgets(QWidget):
 
     def controls(self,*args):
         usage=self.access.usage_limits.get(self.current,True) if hasattr(self,'access') else True
-        self.minutes.setEnabled(usage); self.overlay.setEnabled(True)
-        self.zero_limit_note.setVisible(usage and self.minutes.value()==0)
-        self.schedule.limit.setEnabled(usage)
+        individual=self.stack.currentIndex()==1
+        shared=self.current=='shared-games'
+        self.optional_limit.setVisible(individual or shared)
+        self.limit_fields.setVisible(individual); self.shared_usage_limit.setVisible(shared)
+        self.minutes.setVisible(usage); self.minutes.setEnabled(usage); self.overlay.setEnabled(True)
+        self.zero_limit_note.setVisible(individual and usage and self.minutes.value()==0)
+        self.schedule._groups['limit_seconds'].setVisible(usage); self.schedule.limit.setEnabled(usage)
         self.schedule.zero_limit_note.setVisible(usage and any(self.schedule._plans[d]['limit_seconds']==0 for d in self.schedule._selected))
-        for widget in (self.limit_fields,self.usage): widget.show()
+        self.usage.show()
         rule=self.rule(self.current)
         self.overlay.hide(); self.appearance.setVisible(bool(self.current and (self.current.startswith('game:') or rule and any(m['kind']!='android' for m in rule['members']))))
         self.tracking.setVisible(bool(rule and not self.app.focus.settings.tracking and any(
@@ -552,17 +563,21 @@ class TimeBudgets(QWidget):
         elif member['kind']=='game':
             gid=member['value']; self.draft_games.add(gid); key='game:'+gid
             if gid not in self.game_limits:
-                self.game_limits[gid]=1800
+                self.game_limits[gid]=1800; self.default_to_actions(key)
         elif member['kind']=='category' and member['value']=='games':
-            key='shared-games'; self.shared_created=True; self.shared_enabled=True
+            key='shared-games'
+            if not self.shared_created:self.default_to_actions(key)
+            self.shared_created=True; self.shared_enabled=True
         elif member['kind']=='category':
             key='category-'+member['value']
             if not any(rule['id']==key for rule in self.rules):
                 rule=deepcopy(self.categories[member['value']]); rule['enabled']=True; self.rules.append(rule)
+                self.default_to_actions(key)
         else:
             rule=next((r for r in self.rules if r['members']==[member]),None)
             if rule is None:
                 rule=new_rule(str(self.member_name(member)),[member]); rule['enabled']=True; self.rules.append(rule)
+                self.default_to_actions(rule['id'])
             key=rule['id']
         self.refresh(key); self.show_editor()
 
@@ -574,6 +589,7 @@ class TimeBudgets(QWidget):
     def create_group(self,members):
         if len(members)==1 and members[0]['kind']=='category': self.open_member(members[0]); return
         self.collect(); rule=new_rule(str(self.app.t('Shared budget')),members); rule['enabled']=True; self.rules.append(rule)
+        self.default_to_actions(rule['id'])
         self.refresh(rule['id']); self.show_editor(); self.name.setFocus(); self.name.selectAll()
 
     def edit_members(self):
@@ -586,6 +602,11 @@ class TimeBudgets(QWidget):
         if (not self.shared_created and not rule['members'] and
                 members==[target('category','games')]):
             self.collect(); identity=rule['id']; minutes=rule['seconds']/60
+            use_daily_limit=self.access.usage_limits.get(identity,True)
+            self.access.usage_limits.pop(identity,None); self.access.changed_limits.add(identity)
+            if use_daily_limit:
+                self.access.usage_limits.pop('shared-games',None); self.access.changed_limits.add('shared-games')
+            else: self.default_to_actions('shared-games')
             self.rules.remove(rule); self.shared_created=self.shared_enabled=True
             self.schedule.select_days(range(7)); self.schedule.change('limit_seconds',minutes*60)
             for day in range(7):
@@ -602,6 +623,7 @@ class TimeBudgets(QWidget):
                 self.reset_changed.update((identity,'shared-games'))
             self.refresh('shared-games'); self.show_editor(); return
         if members==[{'kind':'computer','value':'period'}]:
+            self.access.usage_limits.pop(rule['id'],None); self.access.changed_limits.add(rule['id'])
             self.rules.remove(rule); self.current=None
             self.create_computer(); return
         rule['members']=members

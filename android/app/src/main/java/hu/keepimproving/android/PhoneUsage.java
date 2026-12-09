@@ -57,7 +57,10 @@ final class PhoneUsage {
         var visibility=seed?UsageLedger.visibilityAt(events,start)
             :new UsageLedger.Visibility(Boolean.parseBoolean(display),Boolean.parseBoolean(keyguard));
         if(seed&&!visibility.visible()){pkg="";activity="";}
-        var result=UsageLedger.collect(new UsageLedger.State(start,pkg,activity,visibility),events,now,zone,(int)store.number("day_start",0),observed);
+        // Confirmed application windows close stale foreground slices. Only real
+        // Android lifecycle events go to the session-opening counter below.
+        var accounting=UsageLedger.withWindows(events,ShieldService.windowsSince(start,now));
+        var result=UsageLedger.collect(new UsageLedger.State(start,pkg,activity,visibility),accounting,now,zone,(int)store.number("day_start",0),observed);
         PackageManager pm=context.getPackageManager();
         Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         var launcher=pm.resolveActivity(home,PackageManager.MATCH_DEFAULT_ONLY);

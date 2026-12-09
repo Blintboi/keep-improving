@@ -59,7 +59,7 @@ class BudgetCountdownTests(unittest.TestCase):
 
     def test_individual_budget_rtss_reaches_renderer_without_global_switch(self):
         game=self.games[0]; self.app.open_budget(member=target('game',game.id)); editor=self.app.budget_editor
-        editor.minutes.setValue(20); editor.appearance.click(); window=self.app._dialogs[-1]
+        editor.usage_limit.setChecked(True); editor.minutes.setValue(20); editor.appearance.click(); window=self.app._dialogs[-1]
         self.field(window,'Hide this countdown').setChecked(False)
         self.field(window,'Use RTSS in games').setChecked(True); self.click(window,'Save'); self.app.save_budgets()
         saved=self.store.settings(); self.assertFalse(saved.overlay_rtss_auto)

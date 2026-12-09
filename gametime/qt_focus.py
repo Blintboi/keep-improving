@@ -216,11 +216,10 @@ class FocusPage(QWidget):
         actions.addWidget(add); box.addLayout(actions); dialog.show()
 
     def exclude_application(self, path):
-        values=asdict(self.focus.settings)
-        if path not in values['excluded_apps']: values['excluded_apps'].append(path)
-        self.focus.configure(FocusSettings(**values))
+        self.focus.set_app_tracking(path,False)
+        self.owner.update_focus_policy()
         self.refresh(force=True)
-        if self.owner.pages.currentIndex()==1: self.owner.statistics.refresh()
+        if self.owner.pages.currentIndex()==1: self.owner.statistics.refresh(live=True)
 
     def excluded_apps_dialog(self):
         t=self.owner.t

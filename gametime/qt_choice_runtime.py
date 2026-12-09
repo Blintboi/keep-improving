@@ -46,8 +46,9 @@ class ChoiceScreen(QDialog):
             remaining = option['remaining']
             detail = t('Unlimited') if remaining is None else t('No visits left today') if remaining == 0 else t('{remaining} of {limit} visits left today', remaining=remaining, limit=option['limit'])
             until=option.get('locked_until',0)
-            if until<0: detail=t('Daily time used up')
-            if until>0: detail=t('Available after the break at {time}',time=datetime.fromtimestamp(until).strftime('%H:%M:%S'))
+            if until:
+                reason=t('Daily time used up') if until<0 else t('Available after the break at {time}',time=datetime.fromtimestamp(until).strftime('%H:%M:%S'))
+                detail=detail+' · '+reason if remaining is not None else reason
             enabled=remaining!=0 and not until
             pick = button('', lambda checked=False, identity=option['id']: self.gate.choose(identity), 'primary' if enabled else 'quiet')
             pick.setMinimumHeight(76); pick.setEnabled(enabled)
@@ -71,9 +72,23 @@ class ChoiceRuntime:
     def __init__(self, runtime):
         self.runtime = runtime; self.app = runtime.app
         self.ledger = ChoiceLedger(self.app.store); self.visits = Visits()
+        self.ledger.settings=lambda:self.app.settings
         self.screen = None; self.target = None; self.atom = None; self.entries = []; self.pending = None
         self.settings = None; self.group=[]; self.enabled = False; self.return_grace = 0
         self.web_visits={}
+        self.web_cleanup_day=None
+
+    def remember_web_exemptions(self,browser,host,token,keys):
+        # Other tabs can request a question while the foreground tab stays open.
+        budgets=self.runtime.state.budgets
+        today=datetime.fromtimestamp(self.runtime.state.now).date()
+        if self.web_cleanup_day!=today:
+            self.web_cleanup_day=today
+            self.web_visits={visit:rows for visit,rows in self.web_visits.items()
+                             if any(key in budgets and budgets[key].day==day for key,day in rows)}
+        visit=(browser,host,token)
+        if keys:self.web_visits[visit]=tuple((key,budgets[key].day) for key in keys)
+        else:self.web_visits.pop(visit,None)
 
     def exemptions(self, current, website):
         """Match the accepted purpose to this exact foreground visit."""
@@ -89,8 +104,9 @@ class ChoiceRuntime:
             observed=bridge.choice_visit(current.path)
             if observed:
                 browser,token=observed
-                saved=self.web_visits.get(browser)
-                if saved and saved[:2]==(website,token):result.update(saved[2])
+                for key,day in self.web_visits.get((browser,website,token),()):
+                    budget=self.runtime.state.budgets.get(key)
+                    if budget and budget.day==day:result.add(key)
         return tuple(sorted(result))
 
     def owned(self):
@@ -241,6 +257,9 @@ class ChoiceRuntime:
             return False
         if not self.ledger.choose_group(self.group,identity,self.runtime.state.now):
             self.present(); return False
+        from .shared_choices import shared
+        if any(shared(self.app.settings.budget_devices.get(q.budget),self.app.settings) for q in self.group):
+            self.app.schedule_statistics_event()
         for q in self.group:
             self.visits.current[(q.budget,q.step)]['choice']=self.ledger.recorded(q)
         target = self.target

@@ -32,7 +32,7 @@ final class PhoneEditor {
     void show(String field,boolean visible){for(View v:fields.getOrDefault(field,List.of()))v.setVisibility(visible?View.VISIBLE:View.GONE);}
     void visibility(){
         if(customVisibility!=null)customVisibility.run();
-        if(kind.equals("budget")){show("minutes",value.optBoolean("limit"));show("block",value.optBoolean("limit")&&(value.optJSONObject("_sharedPlan")==null||value.optJSONObject("_sharedPlan").optBoolean("legacy")));}
+        if(kind.equals("budget")){show("minutes",value.optBoolean("limit"));show("cap_hint",value.optBoolean("limit"));show("block",value.optBoolean("limit")&&(value.optJSONObject("_sharedPlan")==null||value.optJSONObject("_sharedPlan").optBoolean("legacy")));}
         if(kind.equals("step")){show("clock",value.optString("mode").equals("clock"));show("minutes",!Set.of("clock","sessions").contains(value.optString("mode")));show("sessions",value.optString("mode").equals("sessions"));show("session_hint",value.optString("mode").equals("sessions"));show("duration",value.optString("kind").equals("break"));show("sound",!value.optString("kind").equals("block"));}
         if(kind.equals("reminder")){show("clock",value.optString("trigger").equals("clock"));show("rounds",value.optString("trigger").equals("rounds"));show("package",value.optString("action").equals("app"));for(String field:new String[]{"work","short","long","cycles","focus_heading"})show(field,value.optString("action").equals("focus"));}
     }
@@ -61,21 +61,100 @@ final class PhoneEditor {
     }
     void devices(boolean budget,String owner){PhoneScopeEditor.add(this,budget,owner);}
     String localDevice(){try(PhoneStore s=new PhoneStore(a)){return s.device();}}
+    static JSONObject newBudget(){JSONObject rule=PhoneRules.budget();PhoneRules.set(rule,"limit",false);return rule;}
     static void budget(MainActivity a,JSONObject original){
         PhoneEditor e=new PhoneEditor(a,"budget",original,a.t("Budget","Keret"));e.text("name",a.t("Name","Név"),100,false);e.toggle("enabled",a.t("Enabled","Bekapcsolva"));e.weekdays();
         e.devices(true,e.localDevice());
         e.select("category",a.t("Include category","Kategória hozzáadása"),new String[]{"","games","apps","all"},new String[]{a.t("Selected applications only","Csak a kijelölt alkalmazások"),a.getString(R.string.games),a.getString(R.string.apps),a.t("All applications","Minden alkalmazás")});e.apps("apps",a.t("Select applications","Alkalmazások kiválasztása"));
+        JSONArray sites=e.value.optJSONArray("_braveSites");
+        if(sites!=null&&sites.length()>0){
+            List<String> names=new ArrayList<>();for(int i=0;i<sites.length();i++)names.add(sites.optString(i));
+            e.hint("Shared Brave sites: "+String.join(", ",names),"Közös Brave-webhelyek: "+String.join(", ",names));
+        }
 
-        e.toggle("limit",a.t("Daily time limit","Napi időkorlát"));e.number("minutes",a.t("Daily allowance (minutes)","Napi keret (perc)"),0,1440);e.toggle("block",a.t("Cover apps when time runs out","Alkalmazások eltakarása lejáratkor"));e.number("allowance",a.t("One-time daily extension (minutes)","Naponta egyszer kérhető hosszabbítás (perc)"),0,60);
-        e.hint("A zero-minute budget blocks immediately. Covering apps requires the separate protection permission.","A nulla perces keret azonnal tilt. Az eltakarás külön védelmi engedélyt igényel.");
-        a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;String kind=switch(step.optString("kind")){case "break"->a.t("Break","Szünet");case "block"->a.t("Cover apps","Eltakarás");default->a.t("Notification","Értesítés");};String when=step.optString("mode").equals("clock")?String.format(Locale.ROOT,"%02d:%02d",step.optInt("clock")/60,step.optInt("clock")%60):step.optString("mode").equals("sessions")?step.optInt("sessions",5)+a.t(" sessions"," munkamenet"):step.optInt("minutes")+a.t(" min"," perc");steps.addView(a.button(kind+" · "+when,()->step(e,index,render[0])));}steps.addView(a.addButton(a.t("Add action","Művelet hozzáadása"),()->step(e,-1,render[0])));};render[0].run();e.dialog.show();
+        a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;
+            if(step.has("session_choice")){steps.addView(a.button(a.t("Opening question","Nyitáskori kérdés")+" · "+step.optJSONObject("session_choice").optString("question"),()->openingQuestion(e,index,render[0])));continue;}
+            String kind=switch(step.optString("kind")){case "break"->a.t("Break","Szünet");case "block"->a.t("Cover apps","Eltakarás");default->a.t("Notification","Értesítés");};String when=step.optString("mode").equals("clock")?String.format(Locale.ROOT,"%02d:%02d",step.optInt("clock")/60,step.optInt("clock")%60):step.optString("mode").equals("sessions")?step.optInt("sessions",5)+a.t(" sessions"," munkamenet"):step.optInt("minutes")+a.t(" min"," perc");steps.addView(a.button(kind+" · "+when,()->step(e,index,render[0])));}steps.addView(a.addButton(a.t("Add action","Művelet hozzáadása"),()->step(e,-1,render[0])));
+            steps.addView(a.addButton(a.t("Add opening question","Nyitáskori kérdés hozzáadása"),()->openingQuestion(e,-1,render[0])));
+        };render[0].run();
+        e.toggle("limit",a.t("Daily time limit","Napi időkorlát"));e.number("minutes",a.t("Daily allowance (minutes)","Napi keret (perc)"),0,1440);e.toggle("block",a.t("Cover apps when time runs out","Alkalmazások eltakarása lejáratkor"));
+        int capHint=e.box.getChildCount();e.hint("A zero-minute budget blocks immediately. Covering apps requires the separate protection permission.","A nulla perces keret azonnal tilt. Az eltakarás külön védelmi engedélyt igényel.");e.tracked("cap_hint",capHint);
+        e.number("allowance",a.t("One-time daily extension (minutes)","Naponta egyszer kérhető hosszabbítás (perc)"),0,60);
+        e.dialog.show();
+    }
+    static void openingQuestion(PhoneEditor parent,int index,Runnable refresh){
+        MainActivity a=parent.a;JSONArray list=parent.value.optJSONArray("steps");
+        JSONObject step=index<0?PhoneRules.step():PhoneRules.copy(list.optJSONObject(index));
+        if(index<0){PhoneRules.set(step,"kind","block");PhoneRules.set(step,"mode","sessions");PhoneRules.set(step,"sessions",1);}
+        JSONObject spec=index<0?PhoneOpeningChoice.defaults(a):PhoneRules.copy(step.optJSONObject("session_choice"));
+        LinearLayout form=a.column();form.setPadding(a.dp(16),a.dp(8),a.dp(16),a.dp(12));
+        EditText question=new EditText(a);question.setText(spec.optString("question"));question.setHint(a.t("Question","Kérdés"));
+        question.setFilters(new InputFilter[]{new InputFilter.LengthFilter(180)});form.addView(question);
+        form.addView(a.text(a.t("Reuse answer for (minutes, 0 = ask every time)","Válasz megjegyzése (perc, 0 = mindig kérdez)"),14,MainActivity.TEXT));
+        EditText remember=new EditText(a);remember.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);remember.setText(""+spec.optInt("remember_minutes"));form.addView(remember);
+        final String[] allocation={spec.optString("allocation","shared")};
+        var apps=parent.value.optJSONArray("apps");
+        var sites=parent.value.optJSONArray("_braveSites");
+        boolean singleLocal=parent.value.optString("_shared").isEmpty()&&parent.value.optString("category").isEmpty()
+            &&(apps==null?0:apps.length())+(sites==null?0:sites.length())==1;
+        if(!singleLocal){
+            form.addView(a.text(a.t("Opening allowances across items in this budget","Megnyitási keret a szabály elemeihez"),14,MainActivity.TEXT));
+            form.addView(a.spinner(new String[]{a.t("One allowance for all items","Közös minden elemhez"),a.t("Separate per app or site","Külön apponként vagy webhelyenként")},allocation[0].equals("activity")?1:0,n->allocation[0]=n==1?"activity":"shared"));
+        }
+        record OptionEntry(String id,LinearLayout row,EditText label,EditText limit,CheckBox counted,Button remove){}
+        List<OptionEntry> entries=new ArrayList<>();LinearLayout options=a.column();form.addView(options);
+        Button addAnswer=a.addButton(a.t("Add answer","Válasz hozzáadása"),()->{});
+        Runnable updateButtons=()->{for(var entry:entries)entry.remove().setVisibility(entries.size()>2?View.VISIBLE:View.GONE);addAnswer.setVisibility(entries.size()<8?View.VISIBLE:View.GONE);};
+        java.util.function.Consumer<JSONObject> add=data->{
+            LinearLayout row=a.column();options.addView(row);
+            EditText label=new EditText(a);label.setText(data.optString("label"));label.setHint(a.t("Answer","Válasz"));
+            label.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});row.addView(label);
+            EditText limit=new EditText(a);limit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            limit.setHint(a.t("Daily openings (blank = unlimited)","Napi megnyitások (üres = korlátlan)"));
+            if(!data.isNull("limit"))limit.setText(data.optString("limit"));row.addView(limit);
+            CheckBox counted=new CheckBox(a);counted.setText(a.t("Count usage toward the time limit","Használat beszámítása a keretbe"));
+            counted.setChecked(data.optBoolean("count_time",true));row.addView(counted);
+            Button remove=a.button(a.t("Remove answer","Válasz törlése"),()->{});
+            var entry=new OptionEntry(data.optString("id",PhoneRules.id()),row,label,limit,counted,remove);entries.add(entry);
+            remove.setOnClickListener(v->{if(entries.size()>2){entries.remove(entry);options.removeView(row);updateButtons.run();}});
+            row.addView(remove);updateButtons.run();
+        };
+        JSONArray rows=spec.optJSONArray("options");for(int i=0;i<rows.length();i++)add.accept(rows.optJSONObject(i));
+        addAnswer.setOnClickListener(v->{if(entries.size()<8)add.accept(new JSONObject());});form.addView(addAnswer);
+        ScrollView scroll=new ScrollView(a);scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(a.t("Opening question","Nyitáskori kérdés")).setView(scroll)
+                .setPositiveButton(R.string.save,null).setNegativeButton(R.string.cancel,null)
+                .setNeutralButton(a.t("Remove question","Kérdés törlése"),(d,w)->{
+                    if(index>=0){JSONArray next=PhoneRules.array(list.toString());next.remove(index);parent.set("steps",next);refresh.run();}
+                }).create();
+        dialog.setOnShowListener(d->{
+            if(index<0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.GONE);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    PhoneRules.set(spec,"question",question.getText().toString().trim());
+                    PhoneRules.set(spec,"allocation",allocation[0]);PhoneRules.set(spec,"remember_minutes",Integer.parseInt(remember.getText().toString()));
+                    JSONArray saved=new JSONArray();
+                    for(var item:entries){
+                        var o=new JSONObject();String text=item.limit().getText().toString().trim();
+                        PhoneRules.set(o,"id",item.id());PhoneRules.set(o,"label",item.label().getText().toString().trim());
+                        PhoneRules.set(o,"count_time",item.counted().isChecked());
+                        PhoneRules.set(o,"limit",text.isEmpty()?JSONObject.NULL:Integer.parseInt(text));saved.put(o);
+                    }
+                    PhoneRules.set(spec,"options",saved);PhoneOpeningChoice.validate(spec);PhoneRules.set(step,"session_choice",spec);
+                    JSONArray next=PhoneRules.array(list.toString());
+                    if(index<0&&next.length()>=20)throw new IllegalArgumentException("steps");
+                    if(index<0)next.put(step);else next.put(index,step);
+                    parent.set("steps",next);refresh.run();dialog.dismiss();
+                }catch(Exception ex){Toast.makeText(a,a.t("Check the question, answers, and numbers.","Ellenőrizd a kérdést, a válaszokat és a számokat."),Toast.LENGTH_LONG).show();}
+            });
+        });dialog.show();
     }
     static void step(PhoneEditor parent,int index,Runnable refresh){
         MainActivity a=parent.a;JSONArray list=parent.value.optJSONArray("steps");JSONObject s=index<0?PhoneRules.step():PhoneRules.copy(list.optJSONObject(index));PhoneEditor e=new PhoneEditor(a,"step",s,a.t("Action","Művelet"));
         e.select("kind",a.t("Action","Művelet"),new String[]{"notify","break","block"},new String[]{a.t("Notify","Értesítés"),a.t("Repeated break","Ismétlődő szünet"),a.t("Cover until daily reset","Eltakarás a napi megújulásig")});
         e.select("mode",a.t("When","Mikor"),new String[]{"usage","clock","relative","sessions"},new String[]{a.t("Used time","Felhasznált idő után"),a.t("Time of day","Adott időpontban"),a.t("Relative to the limit","Lejárathoz képest"),a.t("Daily session limit","Napi munkamenetkorlát")});e.number("minutes",a.t("Minutes (relative: negative = before expiry)","Perc (lejárathoz képest: negatív = előtte)"),-10080,10080);if(!e.value.has("sessions"))PhoneRules.set(e.value,"sessions",5);e.number("sessions",a.t("Allowed sessions","Engedélyezett munkamenetek"),1,10000);int hintStart=e.box.getChildCount();e.hint("The action starts on the next session after the allowed count. The count resets at the budget renewal. After a break, the same number of new sessions is allowed.","A művelet az engedélyezett darabszámot követő munkamenetnél indul. A számláló a keret napi megújulásakor nullázódik. Szünet után ugyanennyi új munkamenet engedélyezett.");e.tracked("session_hint",hintStart);e.clock("clock",a.t("Time of day","Időpont"));e.number("duration",a.t("Break duration (minutes)","Szünet hossza (perc)"),1,1440);e.toggle("sound",a.t("Sound","Hang"));
         e.hint("A usage break repeats after each selected amount of active time. Relative timing requires a daily limit and cannot be used for breaks.","A használati szünet a megadott aktív időnként ismétlődik. Lejárathoz viszonyított időzítéshez napi keret szükséges, és szünetnél nem használható.");
-        e.dialog.setOnShowListener(d->{e.dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{JSONArray next=PhoneRules.array(list.toString());try{if(index<0)next.put(e.value);else next.put(index,e.value);JSONObject test=PhoneRules.copy(parent.value);PhoneRules.set(test,"steps",next);if(test.optString("name").isBlank())PhoneRules.set(test,"name","Draft");if(test.optString("category").isEmpty()&&test.optJSONArray("apps").length()==0)PhoneRules.set(test,"category","all");PhoneRules.validate(test,false);parent.set("steps",next);e.clear();e.dialog.dismiss();refresh.run();}catch(Exception ex){Toast.makeText(a,a.t("Check the timing and values. Maximum 20 steps.","Ellenőrizd az időzítést és az értékeket. Legfeljebb 20 lépés."),Toast.LENGTH_LONG).show();}});e.dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(a.t("Remove step","Lépés törlése"));e.dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(index>=0){JSONArray next=PhoneRules.array(list.toString());next.remove(index);parent.set("steps",next);}e.clear();e.dialog.dismiss();refresh.run();});});e.dialog.show();
+        e.dialog.setOnShowListener(d->{e.dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{JSONArray next=PhoneRules.array(list.toString());try{if(index<0)next.put(e.value);else next.put(index,e.value);JSONObject test=PhoneRules.copy(parent.value);PhoneRules.set(test,"steps",next);if(test.optString("name").isBlank())PhoneRules.set(test,"name","Draft");if(test.optString("category").isEmpty()&&test.optJSONArray("apps").length()==0)PhoneRules.set(test,"category","all");PhoneRules.validate(test,false);parent.set("steps",next);e.clear();e.dialog.dismiss();refresh.run();}catch(Exception ex){Toast.makeText(a,a.t("Check the timing and values. Maximum 20 steps.","Ellenőrizd az időzítést és az értékeket. Legfeljebb 20 lépés."),Toast.LENGTH_LONG).show();}});e.dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(index<0?View.GONE:View.VISIBLE);e.dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(a.t("Remove step","Lépés törlése"));e.dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(index>=0){JSONArray next=PhoneRules.array(list.toString());next.remove(index);parent.set("steps",next);}e.clear();e.dialog.dismiss();refresh.run();});});e.dialog.show();
     }
     static void reminder(MainActivity a,JSONObject original){
         PhoneEditor e=new PhoneEditor(a,"reminder",original,a.t("Reminder","Emlékeztető"));e.text("title",a.t("Title","Cím"),80,false);e.text("text",a.t("Message","Üzenet"),1000,true);e.toggle("enabled",a.t("Enabled","Bekapcsolva"));e.weekdays();

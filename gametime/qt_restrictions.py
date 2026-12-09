@@ -367,6 +367,7 @@ class RestrictionRuntime:
             is_break=not self.state.has_restriction(key,'site:')
             entry=dict(key=key, name=budget.name, domains=domains, all=all_sites, kind='cover' if action=='minimize' else action,
                        minutes=self.state.allowance([key],'site:'), grant=grant, is_break=is_break)
+            if self.state.usage_choice_cover(key,'site:'):entry['choice_cover']=True
             if action=='redirect':
                 redirect=next((step.get('redirect_url','') for step in self.state.due(key,'site:')
                                if step['kind']=='redirect' or step['kind']=='break' and step['break_mode']=='redirect'),None)

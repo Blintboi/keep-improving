@@ -19,7 +19,7 @@
       previousFocus=document.activeElement;host=node('div');host.id='keep-improving-opening-choice';
       root=host.attachShadow({mode:'closed'});dialog=node('dialog');
       dialog.addEventListener('cancel',e=>e.preventDefault());
-      const style=node('style',`:host{all:initial}dialog{box-sizing:border-box;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:24px;background:#101619;color:#edf4f2;font:16px/1.5 'Segoe UI',sans-serif;overflow:auto}dialog::backdrop{background:#101619}main{box-sizing:border-box;max-width:760px;margin:4vh auto;background:#192126;border:1px solid #304047;border-radius:20px;padding:32px}h1{font-size:30px;line-height:1.3;overflow-wrap:anywhere}p{color:#a7b9b9;overflow-wrap:anywhere}.brand{font-size:12px;letter-spacing:2px;color:#7de5bf}button{box-sizing:border-box;width:100%;display:block;margin:12px 0;padding:16px 20px;background:#7de5bf;color:#10291f;border:1px solid transparent;border-radius:12px;font:600 17px/1.4 'Segoe UI',sans-serif;text-align:left;cursor:pointer;overflow-wrap:anywhere}button:hover{background:#a1f3d5}button:focus-visible{outline:3px solid #edf4f2;outline-offset:3px}button:disabled{background:#243132;color:#93a3a7;cursor:default}small{display:block;font-size:14px;font-weight:400;margin-top:5px}.error{color:#f3a7a7}@media(max-width:520px){dialog{padding:12px}main{padding:20px}h1{font-size:25px}}`);
+      const style=node('style',`:host{all:initial}dialog{box-sizing:border-box;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:24px;background:#101619;color:#edf4f2;font:16px/1.5 'Segoe UI',sans-serif;overflow:auto}dialog::backdrop{background:#101619}main{box-sizing:border-box;max-width:760px;margin:4vh auto;background:#192126;border:1px solid #304047;border-radius:20px;padding:32px}h1{font-size:30px;line-height:1.3;overflow-wrap:anywhere}p{color:#c4d2d3;overflow-wrap:anywhere}.brand{font-size:12px;letter-spacing:2px;color:#7de5bf}button{box-sizing:border-box;width:100%;display:block;margin:12px 0;padding:16px 20px;background:#7de5bf;color:#10291f;border:1px solid transparent;border-radius:12px;font:600 17px/1.4 'Segoe UI',sans-serif;text-align:left;cursor:pointer;overflow-wrap:anywhere}button:enabled:hover{background:#a1f3d5}button:focus-visible{outline:3px solid #edf4f2;outline-offset:3px}button:disabled{background:#253336;color:#c4d2d3;border-color:#7c9295;opacity:1;cursor:default}small{display:block;color:inherit;font-size:14px;font-weight:400;margin-top:5px}.error{color:#f3a7a7}@media(max-width:520px){dialog{padding:12px}main{padding:20px}h1{font-size:25px}button{padding:12px 14px}}`);
       root.append(style,dialog);document.documentElement.append(host);
     }
     const main=node('main');main.append(node('p','KEEP IMPROVING'));main.firstChild.className='brand';
@@ -28,13 +28,15 @@
     const controls=[];
     for(const option of value.options) {
       const pick=node('button',option.label);pick.type='button';pick.disabled=option.remaining===0 || !!option.locked_until;
-      let detail=option.remaining==null?(hu?'Korlátlan':'Unlimited'):option.remaining===0?(hu?'Mára elfogyott':'No visits left today'):
+      const balance=option.remaining==null?(hu?'Korlátlan':'Unlimited'):option.remaining===0?(hu?'Elfogytak a mai megnyitások':'No visits left today'):
         hu?`Ma még ${option.remaining} / ${option.limit} alkalom`:`${option.remaining} of ${option.limit} visits left today`;
-      if(option.locked_until<0) detail=hu?'Mára elfogyott az időkeret':'Daily time used up';
+      let reason='';
+      if(option.locked_until<0) reason=hu?'Mára elfogyott az időkeret':'Daily time used up';
       if(option.locked_until>0) {
         const time=new Date(option.locked_until*1000).toLocaleTimeString(hu?'hu-HU':'en');
-        detail=hu?`A szünet után választható (${time})`:`Available after the break at ${time}`;
+        reason=hu?`A szünet után választható (${time})`:`Available after the break at ${time}`;
       }
+      const detail=reason && option.remaining!=null ? balance+' · '+reason : reason||balance;
       pick.append(node('small',detail));controls.push(pick);
       pick.addEventListener('click',async()=>{
         if(busy || current!==value)return;busy=true;controls.forEach(b=>b.disabled=true);

@@ -279,7 +279,7 @@ function newBudget(members = []) {
     enforce: false,
     overlay: true,
     days: [0, 1, 2, 3, 4, 5, 6],
-    usage: true,
+    usage: false,
     plan: clone(state.default_plan),
     appearance: {},
   });

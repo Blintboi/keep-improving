@@ -21,6 +21,58 @@ public class PhoneSharedTest {
     static JSONObject record(String kind,Object v,long clock)throws Exception{return new JSONObject().put("kind",kind).put("value",v).put("clock",clock).put("device",PC);}
     static JSONObject withoutV2(JSONObject value){value.remove("scoped_rules_v2");return value;}
     static JSONObject incoming(PhoneStore s,JSONObject records,JSONArray usage)throws Exception{return withoutV2(s.snapshot(CODE)).put("device",PC).put("name","PC").put("scoped_rules",new JSONObject().put("records",records).put("usage",usage));}
+    @Test public void compatibleDesktopAnswerTimingRepairsExistingRevisionAndSurvivesLegacyEdits() throws Exception {
+        try(PhoneStore s=new PhoneStore(context)){
+            SharedPlanTest helper=new SharedPlanTest();
+            JSONObject plan=helper.plan();
+            JSONArray options=new JSONArray().put(new JSONObject().put("id","work").put("label","Work").put("limit",JSONObject.NULL))
+                    .put(new JSONObject().put("id","checking").put("label","Just checking").put("limit",4));
+            plan.getJSONArray("steps").put(helper.step("why","cover",4).put("time_mode","sessions")
+                    .put("session_choice",new JSONObject().put("question","Why?").put("options",options)));
+            JSONObject rule=record("budget",budget(scope("all",null)).put("plan",plan),3);
+            JSONObject snapshot=incoming(s,new JSONObject().put(RULE,rule),new JSONArray());
+            snapshot.put("scoped_rules_v2",snapshot.getJSONObject("scoped_rules"));
+            snapshot.put("scoped_rules",PhoneShared.legacy(snapshot.getJSONObject("scoped_rules_v2")));
+            PhoneShared.merge(s,snapshot,CODE); // The installed older Android had already accepted revision 3.
+            JSONObject timing=new JSONObject().put(RULE,new JSONObject().put("why",new JSONArray().put("work")));
+            snapshot.put("choice_time",timing);
+            String revision=Long.toString(snapshot.getLong("revision"));
+            JSONObject encrypted=new JSONObject().put("device",PC).put("revision",revision)
+                    .put("payload",SyncCrypto.seal(snapshot.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),CODE,PC,revision));
+            s.accept(new JSONArray().put(encrypted)); // Old client cached the encrypted snapshot intact.
+            s.getWritableDatabase().setVersion(10);s.close();
+            s.restoreChoiceTime(CODE);
+            assertFalse(localWork(s).optBoolean("count_time",true));
+            assertEquals(revision,s.known().getString(PC));
+            assertEquals(0,s.number("restore_choice_time",-1));
+            // A device without a cached payload receives another copy of the same rule revision.
+            rule.put("clock",4);snapshot.put("choice_time",new JSONObject());
+            PhoneShared.merge(s,snapshot,CODE);assertTrue(localWork(s).optBoolean("count_time",true));
+            snapshot.put("choice_time",timing);
+            PhoneShared.merge(s,snapshot,CODE);
+            assertFalse(localWork(s).optBoolean("count_time",true));
+            JSONObject outgoing=s.snapshot(CODE);
+            assertEquals(timing.toString(),outgoing.getJSONObject("choice_time").toString());
+            JSONObject onWire=outgoing.getJSONObject("scoped_rules_v2").getJSONObject("records").getJSONObject(RULE)
+                    .getJSONObject("value").getJSONObject("plan").getJSONArray("steps").getJSONObject(0)
+                    .getJSONObject("session_choice").getJSONArray("options").getJSONObject(0);
+            assertFalse(onWire.has("count_time"));
+            Files.write(Path.of(System.getProperty("keepImprovingReports"),"choice-time-phone.json"),outgoing.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            snapshot.remove("choice_time");rule.put("clock",5);
+            PhoneShared.merge(s,snapshot,CODE);
+            assertFalse(localWork(s).optBoolean("count_time",true));
+            rule.put("clock",6);snapshot.put("choice_time",new JSONObject());
+            PhoneShared.merge(s,snapshot,CODE);
+            assertTrue(localWork(s).optBoolean("count_time",true));
+            snapshot.put("choice_time",new JSONObject().put(RULE,new JSONObject().put("why",new JSONArray().put("unknown"))));
+            assertThrows(Exception.class,()->PhoneShared.merge(s,snapshot,CODE));
+            assertTrue(localWork(s).optBoolean("count_time",true));
+        }
+    }
+    private JSONObject localWork(PhoneStore s)throws Exception{
+        return s.rules("budget").getJSONObject(0).getJSONArray("steps").getJSONObject(0)
+                .getJSONObject("session_choice").getJSONArray("options").getJSONObject(0);
+    }
     @Test public void phoneNameEditPreservesCommonPlanAndExactQuota()throws Exception{
         try(PhoneStore s=new PhoneStore(context)){
             JSONObject plan=new SharedPlanTest().plan();plan.getJSONArray("steps").put(new SharedPlanTest().step("warning","notify",60));
@@ -32,6 +84,28 @@ public class PhoneSharedTest {
             JSONObject exported=s.snapshot(CODE).getJSONObject("scoped_rules_v2").getJSONObject("records").getJSONObject(RULE).getJSONObject("value");
             assertEquals(90.5,exported.getDouble("seconds"),0);assertTrue(exported.getBoolean("enforce"));assertEquals(plan.toString(),exported.getJSONObject("plan").toString());assertEquals(value.getJSONArray("members").toString(),exported.getJSONArray("members").toString());
             String unchanged=PhoneShared.records(s).toString();PhoneShared.observe(s);assertEquals(unchanged,PhoneShared.records(s).toString());
+        }
+    }
+    @Test public void incompleteSharedPlanCannotClearStepsButExplicitEmptyPlanCan()throws Exception{
+        try(PhoneStore s=new PhoneStore(context)){
+            JSONObject plan=new SharedPlanTest().plan();plan.getJSONArray("steps").put(new SharedPlanTest().step("warning","notify",60));
+            JSONObject group=new JSONObject().put("name","Shared group").put("devices",new JSONArray().put(PC).put(s.device())).put("connection",PhoneShared.connection(CODE));
+            JSONObject rows=new JSONObject().put(GROUP,record("group",group,1));
+            JSONObject value=budget(scope("group",GROUP)).put("plan",plan);
+            rows.put(RULE,record("budget",value,2));PhoneShared.merge(s,incoming(s,rows,new JSONArray()),CODE);
+            for(int i=3;i<=4;i++){
+                JSONObject update=budget(scope("group",GROUP)).put("seconds",1200+i);
+                if(i==3)update.put("plan",JSONObject.NULL);
+                rows.put(RULE,record("budget",update,i));PhoneShared.merge(s,incoming(s,rows,new JSONArray()),CODE);
+                JSONObject local=s.rules("budget").getJSONObject(0);
+                assertTrue(PhoneShared.applies(s,local.optJSONObject("devices")));
+                assertEquals(1200+i,local.getDouble("seconds"),0);
+                assertEquals(1,local.getJSONArray("steps").length());
+                assertEquals(plan.toString(),PhoneShared.records(s).getJSONObject(RULE).getJSONObject("value").getJSONObject("plan").toString());
+            }
+            rows.put(RULE,record("budget",budget(scope("group",GROUP)).put("plan",new SharedPlanTest().plan()),5));
+            PhoneShared.merge(s,incoming(s,rows,new JSONArray()),CODE);
+            assertEquals(0,s.rules("budget").getJSONObject(0).getJSONArray("steps").length());
         }
     }
     @Test public void sharedConsumptionIsLocalPlusRemoteAndExportDoesNotEcho()throws Exception{

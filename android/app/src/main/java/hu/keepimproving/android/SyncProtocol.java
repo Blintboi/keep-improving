@@ -22,6 +22,7 @@ public final class SyncProtocol {
         text(value.getString("name"),80); date(value.getString("started"));
         validateRows(value.getJSONArray("rows"),false);
         if(value.has("activity")) { date(value.getString("activity_started")); validateRows(value.getJSONArray("activity"),true); }
+        if(value.has(SharedOpeningCounts.FIELD))SharedOpeningCounts.validate(value.getJSONArray(SharedOpeningCounts.FIELD));
         if(value.has("sessions"))SessionCounts.validate(value.getJSONObject("sessions"));
         if(value.has("todos")||value.has("todo_recurrence"))PhoneTodos.validate(PhoneTodos.snapshotRecords(value));
         return value;

@@ -1,4 +1,4 @@
-# Keep Improving Androidra — 0.7.17
+# Keep Improving Androidra — 0.7.35
 
 **[Letöltés Android 8.0 vagy újabb rendszerre (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](../downloads/KeepImproving-Android.apk.sha256) · [English](README.md) · [Windows-alkalmazás](../README.hu.md)
 

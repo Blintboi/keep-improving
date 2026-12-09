@@ -1,5 +1,257 @@
 # Testing
 
+## Release checks · Windows and extension 2.50.22, Android 0.7.35
+
+The candidate uses the same installer and signed APK that were upgraded
+locally. The current Windows source and extension assets matched the frozen
+bundle in all 164 checks. Both Windows download names have the same digest
+as the update manifest. The Android download matches the APK tested on the
+emulator and installed on the phone. The 0.7.34 candidate was superseded
+during preflight after a reported native-app to Brave foreground handoff issue.
+
+The 2.50.10 public installer was verified against its committed SHA-256 and
+installed with a disposable profile. The old update, download and notification
+modules matched the installed executable. On a private Windows desktop the
+old UI showed the 2.50.22 notice. The previous updater downloaded the exact
+candidate from a local response fixture and prepared its installer. Setup
+preserved usage history, an app exclusion, the game's override, the protected
+test sync code, language and an unfinished budget draft. The 2.50.10 reader
+accepted four Android exports, including opening counts and session data.
+The first attempt to install 2.50.10 inherited the PowerShell 7 Archive
+module in a Windows PowerShell 5 process. The retry used Windows PowerShell's
+native modules for the old installer. The candidate then upgraded that profile
+with the original environment. The commands and logs are under
+`test-reports/publication-2522-0734/`.
+
+All 29 previous-client `test_updates` and `test_update_install` checks passed
+on the private desktop. On a headless Android emulator the previous public
+0.7.17 APK created a task through its UI. After an in-place upgrade directly
+to the initial 0.7.34 candidate, the task was present and the opening question
+appeared again after an answer followed by Home and a rapid return. An
+emulator System UI timeout interrupted the first fixture setup. The successful
+run completed on the original disposable emulator after its UI recovered.
+The installed Brave worker reported 2.50.22 and matched its manifest.
+`packaging/verify_delivery.py` and the additional bilingual download check
+passed locally for both Windows filenames, the APK and all three checksums.
+
+## Home to Brave on Android · 0.7.35
+
+On the physical phone with 0.7.34, WindowManager reported the shield as
+focused while ActivityManager reported the launcher as resumed. The mismatch
+persisted across repeated observations. A separate native app → Home → Brave
+trial showed the site's hard cover correctly, and the calculator accumulated
+no additional time after Home on that trial. The symptom was intermittent.
+
+The opt-in Brave observer now distinguishes the focusable shield from the
+underlying application window, including a launcher resume with no matching
+window-state event. Only Brave's committed address bar provides site identity.
+Confirmed foreground changes correct usage slices without creating additional
+opening-count events. When the separate Brave observer is unavailable, an
+attached native shield checks for a newer activity resume using the existing
+usage grant. The additional regressions exercise the native cover, missed
+Home transition, exhausted site rule and late native pause.
+
+The full `./check.ps1` run for the unchanged desktop and browser passed all
+115 stages (1,353 Windows/Python tests and 117 browser tests). After the
+Android-only handoff change, `./check.ps1 -Platform android -ReportDir
+test-reports/regressions/foreground-0735-final` passed all 193 Android tests
+without skips, lint and Python/Android interchange. The previous Windows
+release also accepted four fresh 0.7.35 exports. `android/build.ps1` produced
+signed version code 50 with SHA-256
+`f5e7d802d2607e9fc215afe21a7d25466f2da0f662aa59a4c6d2a852782968c0`.
+The 0.7.17 → 0.7.35 emulator upgrade retained the task and passed the
+opening-question, navigation and settings checks. The digest of the installed
+APK on the physical phone matched the release copy after `adb install -r`.
+
+On that phone, the protected app → Home → Brave sequence released the home
+screen and displayed the website's own exhausted-budget cover. A separately
+timed calculator visit added 5.254 seconds while foreground and 0 seconds
+after returning Home and using Brave. Encrypted opening receipts stayed
+unchanged. Across three unanswered native launches, the first observed
+shield arrived 297–375 ms after the launch command. No foreground sample
+showed the native app before the shield in these trials. This measurement
+cannot establish what happens on every frame.
+
+The ColorOS launcher kept the original widget binding after installation
+but displayed a widget loading error. Starting Tasks, restarting only the
+launcher process and returning Home restored the original instance. All
+15 launcher checks then passed, including position, visible rows, background,
+scrolling and opening Tasks from the heading, a row or the background.
+This recovery was needed on the physical phone. The update did not directly
+restore the launcher view. The logs are in `test-reports/foreground-0735/`.
+Checking and reopening a disposable task on that widget succeeded. The task
+was then deleted through the application. All 14 physical profile checks
+passed, and the opening receipt export matched the pre-test export.
+
+## Delayed Android opening question · 0.7.34
+
+On the OPPO phone running 0.7.33, three unanswered Facebook launches showed
+the application window before the shield. Sampling the focused window with
+`adb shell dumpsys window` detected gaps of 487, 436 and 442 ms. These are
+sampled window transitions, not frame-accurate timings. The reproduction
+used Home between launches and left the Facebook answers untouched.
+
+The Android service now covers known targets on the foreground event. The
+opening question replaces the contents of that same touchable window. Each
+actual app switch invalidates an old visit even when the rules worker only
+observes the return. The stored per-question recall interval still applies.
+Coverage boundaries are available to accounting while their database writes
+are queued.
+
+`./check.ps1 -Platform android -ReportDir test-reports/regressions/phone-gate-0734-final`
+passed all 191 Android tests, lint and Python/Android interchange against the
+unchanged final source. Two new regressions exercise a busy worker, rapid
+return, an unanswered cover, the handoff in the same window and recall expiry.
+
+`android/build.ps1` produced the signed build 49 with SHA-256
+`0ceb8ac47d34392dd388c80bee32f9d31d706f48a754367784ce3963bedc6423`.
+A headless emulator upgraded from 0.7.33 with its existing task. The first
+emulator boot had an Android System UI timeout before fixture setup and was
+retried. On the successful run a fresh budget was saved through the editor.
+Selecting the first answer released the target app. Home and an immediate
+return displayed the question again and it stayed on screen without an answer.
+The same APK was installed using `adb install -r` on the OPPO. Its installed
+hash and signing identity matched, and both accessibility services reconnected.
+
+## Shared opening reasons on the installed phone · Android 0.7.33
+
+The real Android 0.7.32 upgrade exposed a gap in the native test fixture.
+The fixture's plan carried an inline `count_time: false`. For compatibility
+the desktop actually sends the unmetered option IDs separately in
+`choice_time`. The old phone ignored this field, treated work as metered,
+and showed the ordinary restriction screen when the ten-minute action was
+due. Its opening history still contained one spent visit out of four.
+
+Android now reads and writes the desktop's compatible representation.
+An upgrade reopens the existing encrypted peer snapshots and fills in
+missing exemptions only for the matching rule revision and writer. A
+newer explicit edit can make an option metered again. Earlier clients
+can still read the budget and history. The regression failed against the
+previous implementation. It covers the cached-profile upgrade, a new copy
+of the same revision, an older peer edit, explicit re-enabling, and rejection
+of an unknown option ID. The Android-generated snapshot made the round trip
+through the current desktop and was also accepted by the 2.50.10 reader.
+
+All 189 staged Android tests, lint, assembly and Python/Android interchange
+passed. The exact signed APK upgraded 0.7.32 on a disposable emulator with
+its task intact, then on the existing phone. All fourteen physical profile
+checks passed, including retention of the work exemption. The installed phone
+showed the same remaining openings as the desktop and offered the work option.
+The ten-minute configuration was separately exercised in disposable profiles.
+Evidence is under `test-reports/choice-time-0733/`.
+
+The intermediate 0.7.32 upgrade left the existing ColorOS widget showing
+a loading error. Restarting the launcher process restored it. This was host
+recovery. The final in-place upgrade to 0.7.33 passed all fifteen physical
+widget checks directly. The same widget retained its placement, background
+and visible rows. Its heading, task titles and background opened Tasks,
+and its list scrolled. A disposable task was checked and reopened on the
+launcher and deleted in the app. Two encrypted USB exchanges then succeeded.
+
+The first Windows regression run exposed a timing assumption in the browser
+icon test. A 400 ms native icon lookup reproduced the failure with a valid
+favicon queued on the Qt event loop. The check now waits for both requested
+icons to resolve, with a deadline. The delayed native lookup passed and the
+same check still failed when a favicon reply was deliberately withheld.
+
+The final `./check.ps1 -ReportDir test-reports/regressions/choice-time-0733-final`
+passed all 115 stages on unchanged source, with 1,353 Windows/Python tests,
+117 browser tests and 189 Android tests. The verified 2.50.22 installer
+upgraded the real 2.50.20 installation with Defender real-time protection
+enabled. All 24 desktop preservation and package checks passed. The resident
+desktop bridge reported one spent, three remaining and unmetered work. The
+installed Brave worker was enabled, running and registered at 2.50.22.
+
+## Remaining visits during a time limit · Windows 2.50.22 and Android 0.7.32
+
+Usage from the two devices exceeded a shared time limit while openings
+remained available. The previous chooser replaced the remaining opening
+balance with the time-limit message. A disposable profile reproduced this
+combination with a 600-second limit.
+
+The Windows app, both browser choice surfaces and the Android shield show
+the remaining visits alongside the reason for disabling a metered answer.
+One browser tab's status request previously replaced another tab's saved
+purpose for time accounting. The regression exercises an active unmetered
+work visit, a status request from a different host and a separate visit to
+the same host. The Android regression exercises a native Facebook opening
+after the usage limit, including taking the unmetered work option.
+
+Two headless Brave runs used the frozen Windows package and a temporary
+profile. The already-expired budget showed 3/4, and the same-document
+expiry showed 2/4 after one more test opening. Waiting on the question and
+selecting work left the time unchanged. A hard Focus restriction still
+applied. A separate phone-to-browser run showed 3/4 before answering and
+2/4 after answering and reloading. The packaged installer passed the 105
+profile checks and the 164 frozen-source checks. A quiet native Windows
+PowerShell installation exercised the two-argument ZIP extraction used by
+the installer. Evidence is under `test-reports/opening-status-2522/`.
+
+## Phone navigation and opening questions · Android 0.7.31 (local)
+
+The overview shows today's phone use and remaining budgets. Statistics opens
+from the overview or navigation menu and retains the chart, filters and device
+breakdown. Settings opens one category at a time. Direct links from budgets
+and sync still open the relevant category. A budget's switch sits beside its
+name, including for a PC-managed budget with a queued change.
+
+The opening question uses the PC chooser's dark card and mint answer buttons.
+Each answer has its own opening count or reason for being unavailable. The
+phone uses the budget's stored limit as the denominator. The Android UI
+regressions exercise English and Hungarian layouts, the answer colors and
+touch target, disabled answers, navigation, scroll restoration, queued PC
+edits and cancelling deletion.
+
+On a disposable API 36 emulator, a signed 0.7.30 installation created a task
+before an in-place upgrade to 0.7.31. The installed app retained that task,
+opened Statistics from the overview, returned via Android Back, and opened
+measurement settings independently of sync. The two-language renders and
+device checks are recorded in `test-reports/phone-clarity-0731/`.
+
+## Shared Facebook opening allowance · Windows 2.50.21 and Android 0.7.30
+
+With per-activity allocation, a native Facebook opening receipt reached
+Windows, but the 2.50.20 browser bridge still returned the full allowance
+for facebook.com. The app and website had different activity keys.
+
+Both clients now combine the original per-origin counts when the shared budget
+explicitly includes both the native Facebook app and facebook.com, or both the
+Instagram app and instagram.com. Configured subdomains, other services and
+the Facebook App Manager retain separate balances. Existing receipts and
+snapshots retain their original identities and format.
+
+The new desktop regression failed with four remaining before the fix. The
+phone-to-PC check then decrypted the actual Android snapshot into a disposable
+copy of the desktop profile and found one spent and three remaining. In a
+headless Brave profile, the packaged chooser rendered 3/4, accepted a test
+opening and retained 2/4 after another visit and refresh. Android tests cover
+both native and browser spending, replay and rejection of a stale last choice.
+The physical phone also displayed three remaining after an in-place upgrade
+with its original signing key. Evidence is in `test-reports/activity-pair-2521/`.
+
+## Restriction-first budget creation (Windows 2.50.13 and Android 0.7.19, local)
+
+New ordinary budgets start with their optional daily cap unchecked. Existing
+budget settings are not migrated. The Windows and Chromium editors prioritize
+Restriction; it can work after accumulated use without an expiry limit. The
+Windows application restriction starts with reversible covering, and close
+still requires consent. The Android native editor shows actions before the
+optional cap; the limited remote PC editor is unchanged.
+
+Reproduced the previously checked default in an isolated Qt fixture. The new
+save/reopen test verified no action at 599 seconds and website covering at 600
+seconds with an unlimited daily allowance. Subsequent isolated runs passed 72
+editor/policy/usability tests and seven countdown tests. The Brave smoke used
+both languages at 360, 660 and 1000 pixels and verified that adding Restriction
+keeps the cap off and begins in usage timing. The 28 browser
+continuity/observation tests passed. Android passed 164 unit tests, lint and
+desktop interop; the APK kept its original signing identity. No physical
+Android upgrade was performed.
+
+The Windows package passed the 105 disposable install/upgrade/uninstall checks.
+The broad regression run overlapped fixture and source updates, so it is not an
+unchanged-source full release gate. Nothing from this task was published.
+
 ## Per-answer time budgets · Windows and Chromium 2.50.8 local upgrade
 
 The native and extension editors save time accounting for each opening reason.
@@ -2595,3 +2847,133 @@ secret or vulnerability can exist.
 - On the actual Realme home screen, five visible widget rows were present and scrolling changed them. The heading, task title and background each opened the Tasks screen. Disposable checkbox behavior is exercised by Android widget tests; no personal task was changed for the smoke test. Android 8 is still installable; historical screen and lock events are available starting with Android 9, so the public guide identifies the older-platform precision limit.
 
 - Full unchanged-source regression runner passed all 115 stages (1340 desktop tests, 113 browser tests, Android unit tests and lint, and desktop/Android interoperability). The final release matches the prepared Windows installer and signed Android APK verified above.
+
+
+## Android app budget counter (local 0.7.21, 2026-12-08)
+
+- The notification used to omit restrictions when the daily minutes switch was off. On the Realme (RMX2002), Android 0.7.17 did not post the budget card while Facebook was foreground. On 0.7.20 it posted the existing shared Facebook budget, but a shade close left it paused on that device. Version 0.7.21 re-detects the interrupted Android package using non-content events or the package identity of the already-enabled Brave observer. No additional accessibility capabilities are requested.
+- Ran `android/build.ps1` against 0.7.21: 170 Android unit tests, zero failures or skips, lint, Python-to-Android and Android-to-Python sync fixtures, APK signing and original signer continuity. Regression cases cover different native packages, exclusion of unmatched/disabled/out-of-scope rules, active/paused/restarted time, scheduled restrictions, usage breaks, repeats and openings. Existing Brave and daily allowance checks also pass.
+- Verified exact signed package (code 36; SHA-256 `1b846c92481f684a9a0f99d5c2ea6717254c46055c9d4a7d4a068946797cb41c`) and installed with ADB in place. The original install timestamp and enabled accessibility services were unchanged. On the Realme, Facebook foreground showed the shared countdown; opening the shade kept the card and paused the displayed timer; closing the shade resumed it. No user budget edits or GitHub publication. Native recovery without the separate Brave observer has package-event coverage, not a second physical configuration test.
+
+
+## Android opening questions (local 0.7.22, 2026-12-08)
+
+- Android kept the PC plan but omitted opening choices from its runtime and editor. The Android projection now exposes these steps without treating them as ordinary session limits; database migration 8 to 9 reprojects already imported choices. App and configured Brave-site matching reuse the same question/options, including capped, unlimited, remembered and unmetered options. Opening-answer receipts are device-local, as on Windows; rule config and shared usage accounting remain distinct. Android per-device time accounting no longer adds remote usage against a per-device allowance.
+- Final `android/build.ps1`: 175 tests, zero failures or skips, lint, interop fixtures, signed APK and continuity with original signer. `python -B -m unittest test_session_choices -q`: 14 desktop tests. Android tests cover shared versus per-item opening allowances across a synthetic app and Brave site, same-activity grace without a second receipt, unmetered local app/site usage, preservation of raw statistics, and previously stored rules on upgrade.
+- Verified package code 37, APK SHA-256 `b0f2d5baaeed75e17f81bde9b36f3d86b1936ddf47337b5930da2cc2e232a2b1`. In-place upgrade on Realme 6s preserved original install time and accessibility services. Opened an existing configured web member in Brave and visually confirmed the configured question, its two options and the remaining opening balance. Did not choose a reply or edit the existing rules. The native app and behavioral choice paths were checked with synthetic tests, not by adding an app to the live rule. No GitHub publication.
+
+
+## Android Brave cover exit and launcher widget upgrade (local 0.7.25, 2026-12-08)
+
+- A site-only Brave cover (including an opening question) offers a fixed local about:blank action. The existing overlay stays until the opt-in observer verifies the committed Brave address beneath it; a new runtime evaluation enforces all remaining rules. Whole-package restrictions are not treated as site-only, and no exception, extension, rule edit, network target, or new permission is introduced. An intermediate on-device test exposed stale foreground identity when a running Brave task reopened the same site; the active Brave root now refreshes that identity.
+- Realme API 30 widget ID 13 reproduced the launcher load error after upgrade. Restarting only the launcher recovered five rows at the same bounds; a subsequent upgrade reproduced the error. The fix alternates the equivalent root layout once per APK version and versions the collection adapter identity, without changing widget ID or preferences. The final in-place upgrade recovered the same widget without a launcher restart. Five visible rows, scrolling, heading-to-Tasks routing, and reopening were verified on-device. No personal task was toggled.
+- Final `android/build.ps1`: 179 Android tests, zero failures or skips, lint, interop fixtures and original signer continuity. Signed APK code 40; SHA-256 `bec664a21b6e7f12430c78004ace0f90334a69724484c9a41e00fdd4ec3b1ba4`. On the Realme, the exact APK showed the active chess restriction, opened an actual blank Brave tab using the new button, reapplied the cover when chess.com was reopened, and escaped again. No allowance was consumed. Original install time and accessibility services preserved. No GitHub publication.
+
+## Shared opening-answer allowances and editor labels (local Windows 2.50.14 / Android 0.7.26, 2026-12-08)
+
+- The opening-question definition synchronized already, but Windows and Android each counted only their local receipts. The same shared question could consequently show different balances on the two devices. Shared device budgets now exchange bounded per-origin counts in the existing encrypted statistics snapshot. The keys are the common budget and step, renewal day/clock, answer, and (for per-activity limits) the configured activity's digest. Selected devices sum those counts; unrelated devices, connections, budgets, activities, days and unlimited answers do not spend the allowance. The currently displayed limit is checked again on selection.
+- An updated sender reports only its own receipts, including existing receipts for the current period after upgrade; incoming snapshots replace that sender's counts by revision and cannot be echoed back. Android retains its local receipts on schema 9 to 10 and queues a cooldown-aware sync on first opening of a shared question and after a limited answer. Windows schedules a sync after accepting a shared answer. Old clients can still exchange the statistics and rules they understand, but do not participate in this counter. The grace period that remembers a choice stays device-local. Separate budgets keep separate balances. Cross-device balances converge after successful synchronization; offline or simultaneous decisions are not centrally reserved.
+- The Windows opening-purpose editor used the website label for both the website and Android target. It now distinguishes Websites and Android apps in Hungarian and English, without changing either saved setting. Desktop and browser help explain the shared counter and local recall.
+- Final focused Windows pass: 95 tests (opening-choice ledger/UI, device sharing, statistics sync, phone budgets and updates). All 113 browser tests passed. Android 0.7.26 (code 41): 181 tests, zero failures or skips, lint and encrypted cross-language fixtures. These include previous-receipt preservation on schema upgrade, 4 to 3 across origins, per-site and daily renewal isolation, third-device exclusion, stale-click rejection and no duplicate count or remote re-export.
+- The 2.50.14 installer and bundle passed secret/Defender checks, verification of SHA-256 `cf2e317782957787ba8a07a1199404271b3a28d7b4f1c2546d8a2f7665abcff5` and all 105 disposable-profile setup checks. An IExpress quiet-launch attempt from the executor hit a Windows PowerShell archive overload error before touching the installed app; the exact installer was then extracted, all three components matched the smoke-tested package by SHA-256, and its setup run in the tested shell installed 2.50.14. Confirmed running executable, installed extension 2.50.14 and identical existing budget/rule/group settings.
+- Android 0.7.26 APK SHA-256 `17e25955374c67f943e1ddba79402d269bc4debdf399b2f726dbf8c241d9086b`, original signer and install timestamp unchanged after in-place upgrade. Existing Realme widget ID 13 displayed five rows; scrolling changed the visible rows, and both the heading and a task title opened Tasks. No real task, opening answer, or rule setting was changed; neither build was published.
+- After both upgrades, the actual phone showed the configured question and a remaining allowance consistent with the desktop ledger and the Android receipt export. The earlier UI Automator probes did not reliably expose the accessibility overlay; verified populated overlay via the actual screen and window manager, then returned Home without taking an answer. The temporary screen capture was deleted.
+
+### Local editor simplification (Windows 2.50.15 / Android 0.7.27)
+
+The budget still owns membership. A single enabled activity type does not need
+a second on/off checkbox in the action editor; mixed types and previously
+disabled targets still have visible controls. A single concrete member does
+not need an allocation selector (categories can represent many activities).
+Reopening or saving does not recalculate existing target values, allowance
+allocation, or opening receipts. For a two-answer question remove controls
+only appear after adding a third answer. Android break actions no longer show
+the one-option overlay picker on Windows. The browser shows warning channels
+once and only shows close consent for plans that require it. The native
+opening dialog no longer incorrectly states that counts are always local.
+
+Verification: `test_session_choices_ui` (18), `test_budget_edit_ui`,
+`test_restriction_steps`, and `test_target_actions` (63 combined) passed on
+a private Windows desktop. `tests/browser_panel_smoke.cjs` passed against
+real headless Brave with disposable profiles, including the single-to-multiple
+member editor transition and saving.
+
+Final local checks: the two JavaScript suites passed (28 tests), the extracted
+Windows package matched the exact self-extracting installer and passed all 105
+disposable upgrade checks. The installer passed its separate Defender gate.
+Windows 2.50.15 was installed and restarted; all 10 real rule plans and the
+budget configuration matched the fresh pre-upgrade backup. Android's full
+test suite, lint, encrypted interoperability and original APK signer passed.
+Android installation and the physical launcher widget cannot be claimed
+until the phone is available over USB. Nothing was published.
+
+### Local Overview exclusion fix (Windows 2.50.16)
+
+An app measured on Android or only on a linked computer had the same enabled
+control as a local Windows executable. The Windows exclusion validator does
+not accept an Android package ID, and recording a remote Windows path is not a
+remote setting change. The Overview now explains that scope on those rows.
+A local row grouped from several paths to the same executable identity uses
+the same reversible tracking policy as Activities. A merged row containing
+different apps asks the user to select one separately. Successful exclusion
+refreshes the saved view and confirms the result; history remains in the
+database and returns when measurement is restored. No sync protocol changed.
+
+### Linked PC measurement controls from Android (Windows 2.50.17 / Android 0.7.28)
+
+The selected Windows activity now exposes an exclude/restore setting on the
+phone when the PC advertises that it knows the executable and supports the
+setting. The target PC displays the new state after applying the regular
+encrypted sync request; pending, applied and rejected commands are distinct.
+The command uses the existing targeted, replay-safe companion edit type.
+Only portable executable identities and state are added to the catalog.
+Windows resolves the paths locally and checks the previous state. No new
+executable can be registered or run this way. The command targets only the
+selected PC; the existing Windows preference sync still governs how saved
+exclusions propagate. Android measurement, recorded history and shared budget
+rules are not edited by this command.
+
+### Opening question after a website's positive usage cover (2.50.18 / 0.7.29)
+
+The reported shape is one budget with both an opening question and a cover
+after 600 seconds. A non-counting answer can continue that visit after the
+cover threshold; counting answers remain locked. The extension shows the
+question on its blocked page before loading the website. It keeps default
+navigation enforcement and grants only the current tab and configured host
+after a successful desktop decision. Leaving the visit removes that permit.
+Offline navigation, zero-minute blocks, clock limits, Focus, and independent
+budgets remain enforced. Android Brave evaluates the positive cover and
+opening question separately; the non-counting answer is never a general
+exception to the phone's restrictions.
+
+A disposable real Brave fixture hit exactly 600 seconds, displayed the
+question, kept 600 seconds before and after the unlimited work answer, and
+still enforced unrelated Focus. No extension minutes were necessary and
+the real Facebook budget was not used for testing.
+
+### Expired usage cover and opening purpose (Windows/Brave 2.50.19)
+
+Run `node tests/browser_continuity_smoke.cjs <Brave.exe> <python.exe> <report-dir> --usage-choice`
+for a cold navigation with 600 seconds already used, and repeat with
+`--live-expiry` for a website already open with a metered purpose. These are
+disposable profiles with synthetic websites. Wait through multiple refreshes
+before and after one Work click; the expiring metered answer cannot be clicked
+and the 600-second balance and visit receipts must not change unexpectedly.
+For the live page, verify the same document survives (no redirect/reload).
+Same-host path navigation stays admitted; independent Focus still wins.
+`tests/browser_observation.test.cjs` also forces overlapping policy writes and
+verifies the second write replaces the actual first rule set, not a stale one.
+
+### Brave cover navigation and contrast (Windows 2.50.20)
+
+Run `node tests/browser_continuity_smoke.cjs <Brave.exe> <python.exe> <report-dir> --navigation`.
+In the disposable two-site profile, open a direct link between exhausted budgets,
+go back with one history step, open a link in a new tab, and follow a server
+redirect. The destination's own question must appear and accepting Work returns
+to the exact destination. The old source loses the destination before a direct
+link's blocked document commits. Tests also cover an iframe not changing the
+destination and stale cover tokens not matching a newer blocked document.
+The extension observes only main-frame redirects for this purpose; recovery URLs
+stay extension-local and are never included in desktop messages.
+Check in-page and cold cover contrast in Hungarian and English, including
+disabled explanatory text and keyboard focus at narrow and regular widths.

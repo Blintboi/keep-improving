@@ -24,7 +24,7 @@ public class UnifiedRulesTest {
         try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=controller.get();settle();a.showPage(2);
             String tag="rule:pc:"+PhoneCompanionTest.DEVICE+":shared-games";
-            android.widget.Switch control=(android.widget.Switch)find(a.root.findViewWithTag(tag),a.t("Enabled","Bekapcsolva"));
+            android.widget.Switch control=a.root.findViewWithTag(tag).findViewWithTag("rule-enabled");
             assertTrue(control.isChecked());control.performClick();settle();settle();
             try(PhoneStore store=new PhoneStore(a)){
                 JSONObject original=PhoneCompanion.devices(store).get(0).getJSONArray("budgets").getJSONObject(0);
@@ -32,7 +32,8 @@ public class UnifiedRulesTest {
                 assertFalse(value.getBoolean("enabled"));assertEquals(original.toString(),value.put("enabled",true).toString());
                 assertEquals(0,store.rules("budget").length());
             }
-            a.render();assertFalse(find(a.root.findViewWithTag(tag),a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek.")).isEnabled());
+            a.render();View refreshed=a.root.findViewWithTag(tag);assertFalse(refreshed.findViewWithTag("rule-enabled").isEnabled());
+            assertEquals(View.VISIBLE,find(refreshed,a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek.")).getVisibility());
         }
     }
     @Test public void unifiedListEditsThePcWithoutCreatingAPhoneCopy()throws Exception{

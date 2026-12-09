@@ -94,34 +94,68 @@ final class PhoneNotifications {
         budget(base,store,state,pkg,game,"",now,false);
     }
     static void budget(Context base,PhoneStore store,PhoneRuntime.State state,String pkg,boolean game,String braveHost,long now,boolean systemPanel){
-        NotificationManager manager=base.getSystemService(NotificationManager.class);PhoneRuntime.BudgetView selected=null;boolean matches=false;long remaining=Long.MAX_VALUE;
+        NotificationManager manager=base.getSystemService(NotificationManager.class);
+        PhoneRuntime.BudgetView selected=null;PhoneRules.Counter counter=null;boolean matches=false,activeSelection=false;
         if(store.get("budget_counter","true").equals("true")&&store.get("enabled","false").equals("true"))for(var view:state.budgets()){
             JSONObject rule=view.rule();String day=PhoneRules.day(now,rule.optInt("renewal",(int)store.number("day_start",0)),java.time.ZoneId.systemDefault());
-            if(!rule.optBoolean("limit")||PhoneRules.limit(rule)<=0||!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))continue;
-            // Preserve the last active card while Android's panel interrupts the foreground.
-            // Retention is presentation-only: the number is frozen, not charged by this UI.
-            boolean appTarget=PhoneRules.hasAppBudgetTarget(rule);
+            if(!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))continue;
+            boolean appTarget=PhoneRules.hasAppBudgetTarget(rule),siteMatch=BraveSiteTracker.matches(rule,braveHost);
             boolean keep=systemPanel&&lastActiveBudget.equals(rule.optString("id"))
                     &&(appTarget||BraveSiteTracker.hasSites(rule)&&BraveSiteTracker.active(base,store));
-            if(keep){selected=view;matches=false;remaining=Math.max(0,PhoneRules.limit(rule)-view.used());break;}
-            // Rules covering only remote executables do not become a phone counter.
-            if(!appTarget&&!BraveSiteTracker.matches(rule,braveHost))continue;
-            boolean active=!systemPanel&&(PhoneRules.matches(rule,pkg,game)||BraveSiteTracker.matches(rule,braveHost));long left=Math.max(0,PhoneRules.limit(rule)-view.used());
-            if(selected==null||active&&!matches||active==matches&&left<remaining){selected=view;matches=active;remaining=left;}
+            boolean active=!systemPanel&&(PhoneRules.matches(rule,pkg,game)||siteMatch);
+            if(!active&&!keep&&!appTarget)continue;
+            PhoneRules.Counter value=active||keep?view.result().counter():null;
+            boolean daily=rule.optBoolean("limit")&&PhoneRules.limit(rule)>0;
+            if(daily) {
+                long left=Math.max(0,PhoneRules.limit(rule)-view.used());
+                // Keep showing a configured daily allowance, but don't let a spent
+                // tracking-only cap hide a later real restriction or an active break.
+                if(left>0||value==null)
+                    value=PhoneRules.Counter.sooner(value,new PhoneRules.Counter(PhoneRules.CounterKind.USAGE,left));
+            }
+            if(!active&&!keep&&!daily)continue; // Don't show an unrelated action-based timer.
+            if(keep){selected=view;counter=value;matches=false;break;}
+            boolean priority=active&&!activeSelection;
+            if(selected==null||priority||active==activeSelection&&value!=null
+                    &&(counter==null||PhoneRules.Counter.sooner(counter,value)==value)){
+                selected=view;counter=value;matches=active;activeSelection=active;
+            }
         }
         if(!systemPanel&&(!BraveSiteTracker.PACKAGE.equals(pkg)||matches||!braveHost.isEmpty()))
             lastActiveBudget=matches&&selected!=null?selected.rule().optString("id"):"";
         if(selected==null){manager.cancel(101);budgetSignature="";return;}
         if(!allowed(base)){budgetSignature="";return;}channels(base);Context c=PhoneLocale.context(base);
-        boolean running=remaining>0&&matches&&ShieldService.connected()&&!state.decision().blocked()&&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&PhoneUsage.allowed(base);
+        long remaining=counter==null?0:counter.remaining();
+        boolean timed=counter!=null&&counter.timed();
+        boolean wallClock=timed&&counter.kind()!=PhoneRules.CounterKind.USAGE;
+        boolean usageRunning=timed&&!wallClock&&matches&&ShieldService.connected()&&!state.decision().blocked()&&state.question()==null&&!PhoneOpeningChoice.freeFor(selected.rule().optString("id"))
+                &&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&PhoneUsage.allowed(base);
+        boolean running=remaining>0&&(usageRunning||wallClock);
         String id=selected.rule().optString("id"),name=selected.rule().optString("name");long end=now+remaining;
-        String status=remaining==0?t(c,"Budget reached","Elfogyott a keret"):running?t(c,"Counting while you use this app","Használat közben visszaszámol"):ShieldService.connected()?t(c,"Counting paused","A számlálás szünetel"):t(c,"Last measured remaining time","Legutóbb mért hátralévő idő");
+        String status,subText="",display="";
+        if(counter==null)status=t(c,"Budget active","Aktív keret");
+        else if(counter.kind()==PhoneRules.CounterKind.SESSIONS){
+            status=t(c,"Remaining openings: ","Hátralévő megnyitások: ")+remaining;
+        }else if(counter.kind()==PhoneRules.CounterKind.REACHED||remaining==0){
+            status=t(c,"Budget reached","Elfogyott a keret");
+        }else{
+            subText=switch(counter.kind()){
+                case CLOCK -> t(c,"Until restriction","A korlátozásig");
+                case BREAK -> t(c,"Until the break ends","A szünet végéig");
+                default -> t(c,"Time remaining","Hátralévő idő");
+            };
+            status=wallClock?subText:usageRunning?t(c,"Counting while you use this app","Használat közben visszaszámol"):
+                    ShieldService.connected()?t(c,"Counting paused","A számlálás szünetel"):t(c,"Last measured remaining time","Legutóbb mért hátralévő idő");
+            if(!running){
+                long seconds=(remaining+999)/1000;
+                display=String.format(java.util.Locale.ROOT,"%d:%02d:%02d · ",seconds/3600,(seconds/60)%60,seconds%60);
+            }
+        }
         if(selected.rule().has("devices"))status=t(c,"Shared allowance · ","Közös keret · ")+status;
-        String signature=id+":"+name+":"+status+":"+(running?end/1000:remaining/1000)+":"+c.getResources().getConfiguration().getLocales().get(0).getLanguage();
+        String signature=id+":"+name+":"+subText+":"+status+":"+running+":"+(running?end/1000:display)+":"+c.getResources().getConfiguration().getLocales().get(0).getLanguage();
         if(signature.equals(budgetSignature))return;
-        String clock=String.format(java.util.Locale.ROOT,"%d:%02d:%02d",remaining/3600000,(remaining/60000)%60,(remaining/1000)%60);
         Notification.Builder b=new Notification.Builder(c,"budget_counter").setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(name)
-            .setSubText(t(c,"Time remaining","Hátralévő idő")).setContentText((running?"":clock+" · ")+status).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS)
+            .setSubText(subText).setContentText(display+status).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS)
             .setContentIntent(openBudget(c,id)).setShowWhen(running).setUsesChronometer(running).setChronometerCountDown(true).setWhen(end);
         try{manager.notify(101,b.build());budgetSignature=signature;}catch(SecurityException ignored){}
     }

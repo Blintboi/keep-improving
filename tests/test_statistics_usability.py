@@ -87,6 +87,55 @@ class StatisticsUsabilityTests(unittest.TestCase):
         page.category.setCurrentIndex(page.category.findData('websites'))
         self.assertEqual(page.report.total,120)
 
+    def test_overview_excludes_selected_executable_variants_and_restores_history(self):
+        from datetime import datetime
+        from gametime.focus import app_key
+        now=datetime.now().astimezone()
+        day=self.app.focus.day(now).isoformat()
+        paths=[app_key(r'C:\Apps\reader.exe'),app_key(r'D:\Portable\reader.exe')]
+        with self.store.db:
+            for path in paths:
+                self.store.db.execute('INSERT INTO activity_items VALUES (?,?,?)',('app',path,'Reader'))
+                self.store.db.execute('INSERT INTO activity_usage VALUES (?,?,?,?)',(day,'app',path,60))
+        self.app.switch_page(1);page=self.app.statistics
+        page.period.setCurrentIndex(page.period.findData('today'))
+        page.merge_duplicates.setChecked(True);page.refresh()
+        self.assertEqual(page.games_table.rowCount(),1)
+        self.assertEqual(page.report.total,120)
+        page.games_table.selectRow(0)
+        self.assertTrue(page.exclude_app_button.isEnabled())
+        page.exclude_app_button.click()
+        self.assertEqual(page.games_table.rowCount(),0)
+        self.assertEqual(page.report.total,0)
+        self.assertEqual(set(self.app.focus.settings.excluded_apps),set(paths))
+        self.assertIn('Reader',page.exclusion_result.text())
+        self.assertEqual(self.store.db.execute('SELECT SUM(seconds) FROM activity_usage').fetchone()[0],120)
+        page=self.restart_app()
+        self.assertEqual(page.report.total,0)
+        self.app.focus.set_app_tracking('reader.exe',True)
+        page.refresh()
+        self.assertEqual(page.report.total,120)
+
+    def test_overview_identifies_android_and_remote_only_rows_as_read_only(self):
+        from gametime.statistics_sync import FORMAT
+        from gametime.quota import current_day
+        today=current_day(self.app.settings).isoformat();group='ab'*16
+        settings=replace(self.app.settings,statistics_sync_group=group,statistics_sync_enabled=False)
+        self.store.save_settings(settings);self.app.settings=self.app.catalog.settings=settings
+        for device,key,name in [('12'*16,'android:com.sample.reader','Phone reader'),
+                                ('34'*16,r'C:\Apps\remote.exe','PC remote')]:
+            self.assertTrue(self.app.statistics_data.ingest(dict(format=FORMAT,group=group,device=device,
+                name=name,revision=1,started=today,rows=[],activity_started=today,activity=[[today,'app',key,name,60]]),group))
+        self.app.switch_page(1);page=self.app.statistics
+        page.period.setCurrentIndex(page.period.findData('today'));page.refresh()
+        self.assertEqual(page.games_table.rowCount(),2)
+        for row in range(2):
+            page.games_table.selectRow(row)
+            self.assertFalse(page.exclude_app_button.isEnabled())
+            self.assertFalse(page.exclusion_hint.isHidden())
+        self.assertEqual(self.app.focus.settings.excluded_apps,[])
+        self.assertEqual(page.report.total,120)
+
     def test_everything_retains_phone_websites_without_a_brave_app_row(self):
         from gametime.statistics_sync import FORMAT
         from gametime.quota import current_day
@@ -382,14 +431,14 @@ class StatisticsUsabilityTests(unittest.TestCase):
         self.assertEqual(page.report.total,60); self.assertEqual(len(page.report.days),1)
 
     def test_custom_dates_use_themed_calendars_inside_the_window(self):
-        from PySide6.QtCore import QPoint,QRect,Qt
+        from PySide6.QtCore import QPoint,QRect,QDate,Qt
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QTableView,QToolButton,QSpinBox,QAbstractSpinBox
         self.app.resize(1000,700); self.app.show(); self.app.switch_page(1)
         page=self.app.statistics; page.period.setCurrentIndex(page.period.findData('custom'))
         page.scroll.ensureWidgetVisible(page.start); self.pump(.1)
         original=page._range
-        for field,number in ((page.start,10),(page.end,19)):
+        for field,number in ((page.start,15),(page.end,19)):
             QTest.mouseClick(field,Qt.LeftButton,pos=QPoint(field.width()-12,field.height()//2)); self.pump(.15)
             calendar=field.calendarWidget(); self.assertTrue(calendar.isVisible())
             popup=calendar.window(); bounds=QRect(self.app.mapToGlobal(QPoint()),self.app.size())
@@ -405,8 +454,9 @@ class StatisticsUsabilityTests(unittest.TestCase):
             candidates=[model.index(row,col) for row in range(model.rowCount()) for col in range(model.columnCount())
                         if str(model.data(model.index(row,col)))==str(number)]
             self.assertEqual(len(candidates),1)
+            expected=QDate(calendar.yearShown(),calendar.monthShown(),number)
             QTest.mouseClick(view.viewport(),Qt.LeftButton,pos=view.visualRect(candidates[0]).center()); self.pump(.1)
-            self.assertEqual(field.date().day(),number)
+            self.assertEqual(field.date(),expected)
             self.assertEqual(page._range,original)
         page.apply_dates(); self.assertEqual(page._range,(page.start.text(),page.end.text()))
         self.app.set_language('en')

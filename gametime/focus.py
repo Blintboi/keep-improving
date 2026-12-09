@@ -169,16 +169,30 @@ class Focus:
         paths.update(key for (key,) in self.store.db.execute("SELECT key FROM activity_items WHERE kind='app'") if self.settings.app_excluded(key))
         return sorted(paths)
 
-    def set_app_tracking(self,key,enabled):
+    def tracked_app_paths(self):
+        from .activity_identity import app_identity,valid_app_path,is_idle_app
+        values=defaultdict(set)
+        paths=(path for (path,) in self.store.db.execute("SELECT key FROM activity_items WHERE kind='app'"))
+        from itertools import chain
+        for path in chain(paths,self.settings.excluded_apps,self.settings.included_apps):
+            if ntpath.isabs(path) and valid_app_path(path) and not is_idle_app(path):
+                values[app_identity(path)].add(app_key(path))
+        return values
+
+    def app_tracking_settings(self,key,enabled,*,known_only=False,paths=None):
         from dataclasses import replace
         from .activity_identity import app_identity
-        paths=[path for (path,) in self.store.db.execute("SELECT key FROM activity_items WHERE kind='app'") if app_identity(path)==app_identity(key)]
-        if not paths and ntpath.isabs(key):paths=[app_key(key)]
+        identity=app_identity(key)
+        paths=sorted(self.tracked_app_paths().get(identity,())) if paths is None else sorted(paths)
+        if not paths and not known_only and ntpath.isabs(key):paths=[app_key(key)]
         if not paths:raise ValueError('No applications detected yet. Use the computer with activity tracking enabled, or choose an executable.')
-        excluded=[path for path in self.settings.excluded_apps if app_identity(path)!=app_identity(key)]
-        included=[path for path in self.settings.included_apps if app_identity(path)!=app_identity(key)]
+        excluded=[path for path in self.settings.excluded_apps if app_identity(path)!=identity]
+        included=[path for path in self.settings.included_apps if app_identity(path)!=identity]
         (included if enabled else excluded).extend(paths)
-        self.configure(replace(self.settings,excluded_apps=excluded,included_apps=included))
+        return replace(self.settings,excluded_apps=excluded,included_apps=included)
+
+    def set_app_tracking(self,key,enabled):
+        self.configure(self.app_tracking_settings(key,enabled))
 
     def _save(self, key, value):
         self.store.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)', (key, json.dumps(value)))

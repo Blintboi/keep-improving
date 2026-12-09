@@ -5,6 +5,15 @@ import java.time.*;
 import java.util.*;
 
 public class UsageLedgerTest {
+    @Test public void verifiedHomeThenBrowserStopsThePreviousAppWithMissingLifecycleEvents(){
+        var lifecycle=List.of(e(100,UsageLedger.RESUME,"reader","Main"),e(850,UsageLedger.PAUSE,"reader","Main"));
+        var windows=List.of(e(400,UsageLedger.APP_WINDOW,"launcher",""),e(600,UsageLedger.APP_WINDOW,"brave",""));
+        var result=UsageLedger.collect(new UsageLedger.State(0,"",""),UsageLedger.withWindows(lifecycle,windows),1000,java.time.ZoneOffset.UTC);
+        assertEquals(300,result.slices().stream().filter(s->s.pkg().equals("reader")).mapToLong(UsageLedger.Slice::millis).sum());
+        assertEquals(400,result.slices().stream().filter(s->s.pkg().equals("brave")).mapToLong(UsageLedger.Slice::millis).sum());
+        assertEquals("brave",result.state().pkg());
+        assertEquals(2,lifecycle.size());
+    }
     private final ZoneId zone=ZoneId.of("Europe/Budapest");
     private long time(String value){return ZonedDateTime.parse(value).toInstant().toEpochMilli();}
     private UsageLedger.Event e(long time,int type,String pkg,String activity){return new UsageLedger.Event(time,type,pkg,activity);}

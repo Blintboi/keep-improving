@@ -110,6 +110,9 @@ def validate_snapshot(value, group):
         if 'scoped_rules_v2' in value:
             from .device_sharing import validate
             validate(value['scoped_rules_v2'])
+        if 'opening_counts' in value:
+            from .shared_choices import validate
+            validate(value['opening_counts'])
         if 'choice_time' in value:
             from .device_sharing import join_choice_time
             join_choice_time(value['scoped_rules_v2'],value['choice_time'])
@@ -162,6 +165,8 @@ class StatisticsData:
     """GUI-thread repository; remote data is separate from tracked usage."""
     def __init__(self, store, focus=None):
         self.store, self.focus = store, focus
+        from .shared_choices import schema
+        schema(store.db)
         store.db.executescript('''
             CREATE TABLE IF NOT EXISTS statistics_devices (
               group_id TEXT NOT NULL, device_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -271,6 +276,8 @@ class StatisticsData:
             if any(any(choice_options(r)) for r in value['scoped_rules_v2']['records'].values()):
                 value['choice_time']=exemptions
             value['scoped_rules']=legacy_payload(value['scoped_rules_v2'])
+            from .shared_choices import local_snapshot as opening_counts
+            value['opening_counts']=opening_counts(self.store.db,settings)
             from .companion_sync import snapshot as companion_snapshot
             value['companion']=companion_snapshot(self.store,self.focus)
             exists=self.store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='independent_budget_clock'").fetchone()
@@ -338,6 +345,9 @@ class StatisticsData:
         from .todos import Todos,snapshot_records
         tasks=Todos(self.store,group) if 'todos' in value else None
         with self.store.db:
+            from .shared_choices import accept
+            if 'opening_counts' in value:
+                accept(self.store.db,*key,value['opening_counts'])
             if tasks is not None: tasks.merge(snapshot_records(value))
             self.store.db.execute('INSERT OR REPLACE INTO statistics_devices VALUES (?,?,?,?,?)',
                                   (*key, value['name'], value['revision'], value['started']))

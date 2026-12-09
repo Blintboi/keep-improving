@@ -102,7 +102,12 @@ def native_values(store,s):
     return result
 
 
-def portable(store,s,kind,value,previous=None):
+def cleared_plan():
+    from .restriction_policy import new_plan
+    return dict(new_plan(legacy=True),legacy_enforce=True)
+
+
+def portable(store,s,kind,value,previous=None,*,clear_plan=False):
     if value is None:return None
     if kind=='notification':
         from .notification_rules import normalized
@@ -114,7 +119,13 @@ def portable(store,s,kind,value,previous=None):
     games={g.id:game_key(g.id,g.name,g.source) for g in store.games()}
     v={k:deepcopy(value[k]) for k in ('name','seconds','enabled','days','usage_limit','reset_minute','members')}
     v['enforce']=value.get('enforce',False);v['devices']=scopes.normalize(s.budget_devices[value['id']],s,budget=True)
-    v['plan']=deepcopy(value.get('plan'))
+    if clear_plan:
+        # A plain null has also been emitted by clients lacking a local copy.
+        # An empty legacy plan explicitly restores default behavior, including
+        # on clients that do not distinguish this representation.
+        v['plan']=cleared_plan()
+    else:
+        v['plan']=deepcopy(value.get('plan') if value.get('plan') is not None else (previous or {}).get('plan'))
     for member in v['members']:
         if member['kind']=='app':member['value']=ntpath.basename(member['value']).lower()
         if member['kind']=='game':member['value']=games.get(member['value'],member['value'])
@@ -186,8 +197,12 @@ def observe(store,s):
         if selector.get('connection')!=connection:continue
         id=reverse.get((kind,native)) or hashlib.sha256((s.scope_device+':'+kind+':'+native).encode()).hexdigest()[:32]
         previous=(records.get(id) or {}).get('value')
-        if id not in aliases or aliases[id][2]!=v or (kind=='budget' and previous is not None and 'plan' not in previous):
-            update(id,kind,portable(store,s,kind,v,(records.get(id) or {}).get('value')))
+        baseline=aliases[id][2] if id in aliases else None
+        has_plan=kind=='budget' and v.get('plan') is not None
+        missing_shared_plan=has_plan and previous is not None and previous.get('plan') is None
+        if id not in aliases or baseline!=v or missing_shared_plan:
+            clear_plan=(kind=='budget' and not has_plan and baseline is not None and baseline.get('plan') is not None)
+            update(id,kind,portable(store,s,kind,v,previous,clear_plan=clear_plan))
             aliases[id]=(kind,native,v)
     for id,(kind,native,baseline) in list(aliases.items()):
         if kind!='group' and baseline is not None and (kind,native) not in values:
@@ -204,6 +219,14 @@ def merge(store,code,device,payload,*,legacy_choice_time=False):
         old=records.get(id)
         if old and old['kind']!=r['kind']:raise ValueError('Shared rule kind changed.')
         if not old or (r['clock'],r['device'])>(old['clock'],old['device']):
+            previous=(old or {}).get('value')
+            incoming=r['value']
+            if r['kind']=='budget' and incoming is not None and incoming.get('plan') is None:
+                # Missing or null means no reliable plan information. It must
+                # not erase a known plan when an otherwise newer budget arrives.
+                r=deepcopy(r)
+                if previous is not None and previous.get('plan') is not None:
+                    r['value']['plan']=deepcopy(previous['plan'])
             if old and legacy_choice_time:
                 exempt={(step,o['id']) for step,o in choice_options(old) if not o.get('count_time',True)}
                 r=deepcopy(r)
@@ -247,8 +270,8 @@ def apply(store):
                 proposed.budget_devices.pop(native,None)
                 proposed.restriction_plans.pop(native,None)
                 continue
-            if 'plan' in v:
-                if v['plan'] is None:proposed.restriction_plans.pop(native,None)
+            if v.get('plan') is not None:
+                if v['plan']==cleared_plan():proposed.restriction_plans.pop(native,None)
                 else:proposed.restriction_plans[native]=deepcopy(v['plan'])
             proposed.budget_devices[native]=v['devices'];proposed.budget_active_days[native]=v['days'];proposed.budget_usage_limits[native]=v['usage_limit'];proposed.budget_reset_overrides[native]=v['reset_minute']
             if native=='shared-games' or native.startswith('game:'):

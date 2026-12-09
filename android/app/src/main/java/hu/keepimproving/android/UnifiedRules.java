@@ -57,6 +57,7 @@ final class UnifiedRules {
             String device=scope==null?owner:scope.optString("device");boolean phone=device.equals(local);
             text=names.getOrDefault(device,a.t("Unavailable device","Nem elérhető eszköz"));glyph=phone?"phone":"computer";
         }
+        if(scope!=null&&"shared".equals(scope.optString("accounting")))text+=" · "+a.t("Shared allowance","Közös keret");
         TextView label=a.text(text,14,MainActivity.ACCENT);a.icon(label,glyph,MainActivity.ACCENT);box.addView(label);
         }
     }
@@ -65,12 +66,13 @@ final class UnifiedRules {
         return scope==null?selected.equals(row.pc()==null?store.device():row.pc().optString("device")):PhoneShared.applies(store,scope,selected);
     }
     static void remoteSwitch(MainActivity a,LinearLayout box,Row row,Boolean pending){
-        String label=a.t("Enabled","Bekapcsolva");
-        Switch control=new Switch(a);control.setText(pending==null?label:a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek."));
-        control.setTextColor(MainActivity.TEXT);control.setMinHeight(a.dp(48));
-        control.setChecked(pending==null?row.value().optBoolean("enabled"):pending);control.setEnabled(pending==null);
+        Switch control=PhoneScreens.titleSwitch(a,box,title(a,"budget",row),pending==null?row.value().optBoolean("enabled"):pending);
+        control.setEnabled(pending==null);
+        TextView status=a.text(a.t("Waiting to send to the PC.","Elküldésre vár a PC-nek."),14,MainActivity.MUTED);
+        status.setVisibility(pending==null?android.view.View.GONE:android.view.View.VISIBLE);
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);box.addView(status);
         control.setOnCheckedChangeListener((button,on)->{
-            control.setEnabled(false);control.setText(a.t("Saving…","Mentés…"));
+            control.setEnabled(false);status.setText(a.t("Saving…","Mentés…"));status.setVisibility(android.view.View.VISIBLE);
             JSONObject value=PhoneRules.copy(row.value());PhoneRules.set(value,"enabled",on);
             CollectionJob.WORK.execute(()->{
                 try(PhoneStore store=new PhoneStore(a)){
@@ -78,7 +80,7 @@ final class UnifiedRules {
                     a.runOnUiThread(()->{a.render();a.syncChanged();});
                 }catch(Exception error){a.runOnUiThread(()->{a.render();Toast.makeText(a,a.t("Could not save changes. Please try again.","Nem sikerült menteni. Próbáld újra."),Toast.LENGTH_LONG).show();});}
             });
-        });box.addView(control);
+        });
     }
     static void show(MainActivity a,String kind) {
         boolean budget=kind.equals("budget");List<JSONObject> pcs=RemoteScreens.pcs(a);List<Row> all=rows(a,kind,pcs);
@@ -111,9 +113,11 @@ final class UnifiedRules {
                 if(row.pc()==null) {
                     if(budget)PhoneScreens.budgetCard(a,row.budget(),labels);else PhoneScreens.reminderCard(a,row.value(),labels);
                 } else {
-                    LinearLayout box=a.card();box.setTag("rule:"+row.key());a.heading(box,title(a,kind,row));labels.badge(a,box,row.value(),row.pc().optString("device"));
+                    LinearLayout box=a.card();box.setTag("rule:"+row.key());
                     if(budget)remoteSwitch(a,box,row,pending.get(row.pc().optString("device")+":"+row.value().optString("id")));
-                    else box.addView(a.text(row.value().optBoolean("enabled")?a.t("Enabled","Bekapcsolva"):a.t("Disabled","Kikapcsolva"),14,MainActivity.MUTED));
+                    else a.heading(box,title(a,kind,row));
+                    labels.badge(a,box,row.value(),row.pc().optString("device"));
+                    if(!budget)box.addView(a.text(row.value().optBoolean("enabled")?a.t("Enabled","Bekapcsolva"):a.t("Disabled","Kikapcsolva"),14,MainActivity.MUTED));
                     if(budget)box.addView(a.text(row.value().optBoolean("usage_limit",true)?a.t("Daily allowance: ","Napi keret: ")+a.duration(row.value().optDouble("seconds")):a.t("No daily cap","Napi korlát nélkül"),22,MainActivity.TEXT));
                     else {box.addView(a.text(row.value().optString("text"),15,MainActivity.MUTED));box.addView(a.text(RemoteLabels.label(a,row.value().optString("trigger")),14,MainActivity.MUTED));}
                     box.addView(a.button(budget?a.t("Edit budget","Keret szerkesztése"):a.t("Edit notification","Értesítés szerkesztése"),()->{if(budget)RemoteScreens.budget(a,row.pc(),row.value());else RemoteScreens.notification(a,row.pc(),row.value());}));
@@ -165,7 +169,7 @@ final class UnifiedRules {
             .setItems(names.toArray(new String[0]),(d,i)->createOn(a,kind,i==0?null:pcs.get(i-1))).setNegativeButton(R.string.cancel,null).show();
     }
     static void createOn(MainActivity a,String kind,JSONObject pc) {
-        if(pc==null){if(kind.equals("budget"))PhoneEditor.budget(a,PhoneRules.budget());else PhoneEditor.reminder(a,PhoneRules.reminder());}
+        if(pc==null){if(kind.equals("budget"))PhoneEditor.budget(a,PhoneEditor.newBudget());else PhoneEditor.reminder(a,PhoneRules.reminder());}
         else RemoteScreens.createRule(a,pc,kind);
     }
 }

@@ -70,7 +70,7 @@ class UsabilityTests(unittest.TestCase):
 
     def test_direct_action_buttons_add_the_requested_kind(self):
         app=self.app;editor=app.budget_editor;editor.shared_created=True;editor.show_editor('shared-games')
-        for name,kind in [('add_break','break'),('add_restriction','restrict'),('add_step','notify')]:
+        for name,kind in [('add_break','break'),('add_restriction','cover'),('add_step','notify')]:
             getattr(editor.steps,name).click()
             self.assertEqual(editor.restriction_plans['shared-games']['steps'][-1]['kind'],kind)
         card=next(card for card in editor.steps.cards if card.value['kind']=='break')

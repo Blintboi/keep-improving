@@ -27,6 +27,17 @@ public class PhoneRulesTest {
         PhoneRules.evaluate(b,new JSONObject(),0,now,0,zone,false,out);
         assertTrue(out.isEmpty());
     }
+    @Test public void newBudgetStartsWithoutADailyCapButExplicitRestrictionsWork()throws Exception {
+        var b=PhoneEditor.newBudget().put("category","games");
+        assertFalse(b.getBoolean("limit"));
+        assertTrue(PhoneRules.budget().getBoolean("limit"));
+        var out=new ArrayList<PhoneRules.Notice>();
+        assertFalse(run(b,new JSONObject(),60*60000,now,out).blocked());
+        assertTrue(out.isEmpty());
+        b.put("steps",new JSONArray().put(PhoneRules.step().put("kind","block").put("minutes",10)));
+        assertFalse(run(b,new JSONObject(),599999,now,out).blocked());
+        assertTrue(run(b,new JSONObject(),600000,now,out).blocked());
+    }
     @Test public void noDailyCapStillAllowsAnExplicitUsageReminder()throws Exception {
         var b=budget().put("limit",false).put("minutes",0).put("steps",new JSONArray().put(PhoneRules.step()));
         var out=new ArrayList<PhoneRules.Notice>();

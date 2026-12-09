@@ -78,11 +78,16 @@ class BudgetDraftTests(unittest.TestCase):
         self.assertIsNotNone(self.store.db.execute('SELECT value FROM settings WHERE key=?',(KEY,)).fetchone())
         self.assertFalse(self.store.settings().wellbeing_rules)
 
-    def test_restriction_has_heading_without_redundant_checkbox_and_keeps_consent(self):
+    def test_restriction_has_mode_without_redundant_checkbox_and_keeps_consent(self):
         self.app.open_budget(member=target('app',r'C:\Apps\editor.exe'))
         editor=self.app.budget_editor; editor.steps.add('restrict'); card=editor.steps.cards[0]; fields=card.targets['app']
-        self.assertTrue(fields.enabled.isHidden()); self.assertFalse(fields.heading.isHidden())
-        self.assertFalse(card.consent.isHidden()); self.assertFalse(fields.allowance.isHidden())
+        self.assertTrue(fields.enabled.isHidden()); self.assertFalse(fields.mode.isHidden()); self.assertTrue(fields.mode.isEnabled())
+        self.assertEqual(fields.mode.currentData(),'cover')
+        self.assertTrue(card.consent.isHidden()); self.assertFalse(fields.allowance.isHidden())
+        fields.mode.setCurrentIndex(fields.mode.findData('restrict'))
+        self.assertFalse(card.consent.isHidden())
+        fields.mode.setCurrentIndex(fields.mode.findData('cover'))
+        self.assertTrue(card.consent.isHidden())
         editor.drafts.flush(); self.assertEqual(self.store.settings().restriction_plans,{})
 
     def test_all_website_members_are_visible_without_history_or_hover(self):

@@ -47,7 +47,7 @@ final class PhoneHome {
         if(!tracking) {
             box.addView(a.text(a.t("Turn on measurement to see up-to-date remaining time.",
                     "Kapcsold be a mérést, hogy lásd, mennyi időd maradt."),15,MainActivity.MUTED));
-            box.addView(a.button(a.t("Set up measurement","Mérés beállítása"),()->a.openSettingsAt("measurement")));
+            box.addView(a.button(R.string.grant_access,a::grant));
         } else {
             if(views.isEmpty())box.addView(a.text(a.t("No measured daily allowance applies to this phone today.",
                     "Ma nincs olyan aktív napi keret, amelyet ez a telefon mér."),15,MainActivity.MUTED));

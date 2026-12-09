@@ -188,6 +188,12 @@ async function until(fn, label, timeout = 25000) {
         await fill(domain,'https://unlisted.example.org/a?q=b');
         await page.evaluate("document.querySelector('dialog .activity-choice').click()");
         assert.ok(await page.evaluate("!document.querySelector('dialog').open && document.querySelector('form').innerText.includes('unlisted.example.org')"),'new website added to draft');
+        const cap=hu?'Perces napi keret használata':'Use a daily minute limit';
+        const selector=`[...document.querySelectorAll('form label')].find(l=>l.textContent.trim()===${JSON.stringify(cap)})?.querySelector('input')`;
+        assert.equal(await page.evaluate(`${selector}?.checked`),false,'daily cap is opt-in');
+        await click(hu?'Korlátozás':'Restriction');
+        assert.equal(await page.evaluate("[...document.querySelectorAll('form select')].find(s=>[...s.options].some(o=>o.value==='sessions'))?.value"),'usage','restriction has independent usage timing');
+        assert.equal(await page.evaluate(`${selector}?.checked`),false,'restriction does not turn on the daily cap');
         await click(hu?'Tag hozzáadása':'Add member');
         await page.evaluate("(()=>{const s=document.querySelector('dialog select');s.value='app';s.dispatchEvent(new Event('input',{bubbles:true}));})()");
         await click(hu?'Alkalmazás kiválasztása':'Choose application');
@@ -484,6 +490,15 @@ async function until(fn, label, timeout = 25000) {
     await shot("budget-editor-hu-1280");
     await page.evaluate("[...document.querySelectorAll('label.check')].find(n=>n.textContent==='Kérdezze meg a megnyitás célját').querySelector('input').click()");
     await fill('Kérdés','Miért nézed meg a statisztikát?');
+    const fieldShown = name => page.evaluate(`[...document.querySelectorAll('form label')].some(n=>n.firstChild.textContent===${JSON.stringify(name)} && n.getClientRects().length>0)`);
+    assert.equal(await fieldShown('Munkamenetkeret'),false,'a single site has one implied pool');
+    const checkLabels = () => page.evaluate("[...document.querySelectorAll('form label.check')].map(n=>n.textContent)");
+    assert.ok(!(await checkLabels()).some(n=>n.startsWith('Kérdezzen a weboldalaknál')));
+    assert.equal(await page.evaluate("[...document.querySelectorAll('form button')].some(n=>n.textContent==='Válasz törlése')"),false);
+    await click("Tag hozzáadása");
+    await fill("Domain vagy webcím", "example.org");
+    await click("Hozzáadás");
+    assert.equal(await fieldShown('Munkamenetkeret'),true,'adding a second site reveals the allocation choice');
     await fill('Munkamenetkeret','activity','select');
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].some(n=>n.firstChild.textContent==='Engedélyezett munkamenetek')"),false);
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field input')].some(n=>n.value==='Munka miatt')"),true);

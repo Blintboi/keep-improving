@@ -380,11 +380,19 @@ class RestrictionState:
         return max((state['until']-self.now for identity,state in row.get('breaks',{}).items() if selected is None or identity in selected
                     if state.get('until') is not None and state['until']>self.now),default=0)
 
+    def usage_choice_cover(self,key,subject):
+        # Only a positive usage cover in the question's own budget is eligible.
+        from .session_choices import selective
+        if key not in self.budgets or self.zero_budget(key) or self.grant(key,subject):return False
+        if not selective(self.plans[key],subject):return False
+        due=[s for s in self.due(key,subject) if s['kind']!='notify']
+        return bool(due) and all(s['kind']=='cover' and s.get('time_mode')=='usage' and s['offset']>0 for s in due)
+
     def choice_lock(self, key, subject, value):
         if all(option.get('count_time', True) for option in value['options']):
             return 0
         budget = self.budgets[key]
-        if budget.used >= budget.limit:
+        if budget.used >= budget.limit or self.usage_choice_cover(key,subject):
             return -1
         remaining = self.break_remaining(key, subject)
         return self.now + remaining if remaining else 0

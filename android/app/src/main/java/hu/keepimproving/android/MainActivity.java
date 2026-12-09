@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     String budgetDevice="",reminderDevice="",focusedBudget="",budgetQuery="";int budgetLimit=40,reminderLimit=40;
     private LinearLayout primaryNav;
     private String pendingSection="";
+    private static final int CONNECTIONS=0,MEASUREMENT=1,GENERAL=2;
+    private int settingsGroup=CONNECTIONS;
     ScrollView pageScroll;private int renderedPage=-1;private boolean restoringScroll;
     private final Map<Integer,ScrollPosition> scrollPositions=new HashMap<>();
     PhoneRuntime.State state; List<AppCatalog.Item> apps=List.of(); TextView countdown; private boolean visible;
@@ -48,6 +50,8 @@ public final class MainActivity extends Activity {
     long todoResetAt=Long.MAX_VALUE;
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;if(page==7&&System.currentTimeMillis()>=todoResetAt){todoResetAt=Long.MAX_VALUE;render();}if(countdown!=null&&state!=null){long left=PhoneFocus.remaining(state.focus(),PhoneRuntime.now(MainActivity.this));countdown.setText(PhoneLocale.timer(left));if(left==0&&state.focus().optBoolean("running"))load(false,null);}handler.postDelayed(this,1000);}};
     private final android.content.BroadcastReceiver changes=new android.content.BroadcastReceiver(){public void onReceive(Context c,Intent i){if(visible)load(false,null);}};
+    static final int STATISTICS_PAGE=8;
+    private static final int[] PAGE_TITLES={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings,R.string.settings,R.string.tasks,R.string.statistics};
     private int page=0,days=7,deviceIndex=0,categoryIndex=0,rowLimit=50;
     private String rangeStart="",rangeEnd="";
     private boolean chartDevices; PopupWindow navigationMenu;
@@ -60,8 +64,8 @@ public final class MainActivity extends Activity {
         Configuration config=new Configuration(base.getResources().getConfiguration()); config.setLocale(Locale.forLanguageTag(language));
         super.attachBaseContext(base.createConfigurationContext(config));
     }
-    @Override public void onCreate(Bundle saved) { super.onCreate(saved); todoInline.restore(saved); todoDraft=getPreferences(0).getString("todoDraft",""); if(saved!=null) { page=Math.max(0,Math.min(7,saved.getInt("page")));focusedBudget=saved.getString("focusedBudget","");budgetQuery=saved.getString("budgetQuery","");budgetDevice=saved.getString("budgetDevice","");reminderDevice=saved.getString("reminderDevice","");budgetLimit=saved.getInt("budgetLimit",40);reminderLimit=saved.getInt("reminderLimit",40); days=saved.getInt("days",7);rangeStart=saved.getString("rangeStart","");rangeEnd=saved.getString("rangeEnd","");activityDevice=saved.getString("activityDevice","all");activityQuery=saved.getString("activityQuery","");activityCategory=saved.getInt("activityCategory");activityLimit=saved.getInt("activityLimit",40);deviceIndex=saved.getInt("deviceIndex");categoryIndex=saved.getInt("categoryIndex");chartDevices=saved.getBoolean("chartDevices");rowLimit=saved.getInt("rowLimit",50);for(int i=0;i<8;i++){Bundle position=saved.getBundle("scroll:"+i);if(position!=null)scrollPositions.put(i,ScrollPosition.read(position));} }else {page=Math.max(0,Math.min(7,getIntent().getIntExtra("page",0)));if(page==2)focusedBudget=budgetId(getIntent().getStringExtra("budgetId"));}if(page==6)page=5; render(); }
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);TodoList.rememberFocus(this);todoInline.save(state);rememberScroll();state.putInt("page",page);state.putString("focusedBudget",focusedBudget);state.putString("budgetQuery",budgetQuery);state.putString("budgetDevice",budgetDevice);state.putString("reminderDevice",reminderDevice);state.putInt("budgetLimit",budgetLimit);state.putInt("reminderLimit",reminderLimit);state.putInt("days",days);state.putString("rangeStart",rangeStart);state.putString("rangeEnd",rangeEnd);state.putString("activityDevice",activityDevice);state.putString("activityQuery",activityQuery);state.putInt("activityCategory",activityCategory);state.putInt("activityLimit",activityLimit);state.putInt("deviceIndex",deviceIndex);state.putInt("categoryIndex",categoryIndex);state.putBoolean("chartDevices",chartDevices);state.putInt("rowLimit",rowLimit);for(var entry:scrollPositions.entrySet())state.putBundle("scroll:"+entry.getKey(),entry.getValue().save()); }
+    @Override public void onCreate(Bundle saved) { super.onCreate(saved); todoInline.restore(saved); todoDraft=getPreferences(0).getString("todoDraft",""); if(saved!=null) { settingsGroup=Math.max(CONNECTIONS,Math.min(GENERAL,saved.getInt("settingsGroup")));page=Math.max(0,Math.min(PAGE_TITLES.length-1,saved.getInt("page")));focusedBudget=saved.getString("focusedBudget","");budgetQuery=saved.getString("budgetQuery","");budgetDevice=saved.getString("budgetDevice","");reminderDevice=saved.getString("reminderDevice","");budgetLimit=saved.getInt("budgetLimit",40);reminderLimit=saved.getInt("reminderLimit",40); days=saved.getInt("days",7);rangeStart=saved.getString("rangeStart","");rangeEnd=saved.getString("rangeEnd","");activityDevice=saved.getString("activityDevice","all");activityQuery=saved.getString("activityQuery","");activityCategory=saved.getInt("activityCategory");activityLimit=saved.getInt("activityLimit",40);deviceIndex=saved.getInt("deviceIndex");categoryIndex=saved.getInt("categoryIndex");chartDevices=saved.getBoolean("chartDevices");rowLimit=saved.getInt("rowLimit",50);for(int i=0;i<PAGE_TITLES.length+GENERAL;i++){Bundle position=saved.getBundle("scroll:"+i);if(position!=null)scrollPositions.put(i,ScrollPosition.read(position));} }else {page=Math.max(0,Math.min(PAGE_TITLES.length-1,getIntent().getIntExtra("page",0)));if(page==2)focusedBudget=budgetId(getIntent().getStringExtra("budgetId"));}if(page==6)page=5; render(); }
+    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state);TodoList.rememberFocus(this);todoInline.save(state);rememberScroll();state.putInt("page",page);state.putInt("settingsGroup",settingsGroup);state.putString("focusedBudget",focusedBudget);state.putString("budgetQuery",budgetQuery);state.putString("budgetDevice",budgetDevice);state.putString("reminderDevice",reminderDevice);state.putInt("budgetLimit",budgetLimit);state.putInt("reminderLimit",reminderLimit);state.putInt("days",days);state.putString("rangeStart",rangeStart);state.putString("rangeEnd",rangeEnd);state.putString("activityDevice",activityDevice);state.putString("activityQuery",activityQuery);state.putInt("activityCategory",activityCategory);state.putInt("activityLimit",activityLimit);state.putInt("deviceIndex",deviceIndex);state.putInt("categoryIndex",categoryIndex);state.putBoolean("chartDevices",chartDevices);state.putInt("rowLimit",rowLimit);for(var entry:scrollPositions.entrySet())state.putBundle("scroll:"+entry.getKey(),entry.getValue().save()); }
     @Override protected void onResume() { super.onResume();visible=true;openTodoIntent(); boolean sync=!opened; if(!UsbTransfer.receive(this,getIntent()))load(sync,null);opened=true;handler.post(tick);handler.postDelayed(refreshVisible,15000);handler.postDelayed(syncVisible,30000); }
     @Override protected void onPause(){visible=false;handler.removeCallbacks(tick);handler.removeCallbacks(refreshVisible);handler.removeCallbacks(syncVisible);super.onPause();}
     @Override protected void onStart(){super.onStart();registerReceiver(changes,new android.content.IntentFilter(PhoneRuntime.CHANGED),getPackageName()+".INTERNAL",null,android.os.Build.VERSION.SDK_INT>=33?Context.RECEIVER_NOT_EXPORTED:0);}
@@ -69,7 +73,8 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(UsbTransfer.receive(this,intent))return;String id=budgetId(intent.getStringExtra("budgetId"));if(intent.getIntExtra("page",0)==2&&!id.isEmpty())openBudget(id);else showPage(intent.getIntExtra("page",0));openTodoIntent();}
     private void openTodoIntent(){if(getIntent().getBooleanExtra("addTodo",false)){getIntent().removeExtra("addTodo");TodoList.addFromWidget(this);}}
     void showPage(int value){
-        page=value==6?5:Math.max(0,Math.min(7,value));focusedBudget="";pendingSection="";rowLimit=50;render();
+        if(value==6)settingsGroup=CONNECTIONS;
+        page=value==6?5:Math.max(0,Math.min(PAGE_TITLES.length-1,value));focusedBudget="";pendingSection="";rowLimit=50;render();
     }
 
     private static String budgetId(String value){return value!=null&&value.matches("[a-zA-Z0-9_-]{1,128}")?value:"";}
@@ -78,7 +83,11 @@ public final class MainActivity extends Activity {
         focusedBudget=budgetId(id);budgetDevice="";budgetQuery="";page=2;pendingSection="page-title";render();
     }
 
-    void openSettingsAt(String section){page=5;focusedBudget="";pendingSection=section;render();}
+    void openSettingsAt(String section){
+        page=5;focusedBudget="";pendingSection=section;
+        settingsGroup=section.equals("synchronization")?CONNECTIONS:MEASUREMENT;
+        render();
+    }
 
     boolean trackingReady(){return tracking&&PhoneUsage.allowed(this);}
 
@@ -140,8 +149,9 @@ public final class MainActivity extends Activity {
     void render() {
         TodoList.rememberFocus(this);
         updateBackNavigation();
-        boolean pageChanged=renderedPage!=page;
-        rememberScroll();ScrollPosition position=scrollPositions.get(page);renderedPage=page;restoringScroll=true;
+        int scrollKey=page==5&&settingsGroup!=CONNECTIONS?PAGE_TITLES.length+settingsGroup-1:page;
+        boolean pageChanged=renderedPage!=scrollKey;
+        rememberScroll();ScrollPosition position=scrollPositions.get(scrollKey);renderedPage=scrollKey;restoringScroll=true;
         renderedDate=LocalDate.now();
         countdown=null;
         if(root==null){
@@ -170,10 +180,10 @@ public final class MainActivity extends Activity {
                     background(selected?ACCENT:CARD),null));
         }
         ScrollView scroll=pageScroll;content=column();content.setPadding(dp(20),dp(8),dp(20),dp(16));scroll.removeAllViews();scroll.addView(content);
-        int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings,R.string.settings,R.string.tasks};
-        TextView title=text(getString(titles[page]),28,TEXT);title.setTag("page-title"); title.setTypeface(null,Typeface.BOLD); content.addView(title);
+
+        TextView title=text(getString(PAGE_TITLES[page]),28,TEXT);title.setTag("page-title"); title.setTypeface(null,Typeface.BOLD); content.addView(title);
         status=text(busy?getString(R.string.loading):message,14,ACCENT);status.setTag("page-status");status.setVisibility(!busy&&(message.isEmpty()||syncMessage&&page!=5)?View.GONE:View.VISIBLE); status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); content.addView(status);
-        try { if(page==0) {PhoneHome.budgets(this);PhoneScreens.overview(this);homeSync();TodoScreens.history(this);statistics();} else if(page==1) RemoteScreens.activities(this); else if(page==2) PhoneScreens.budgets(this);else if(page==3)PhoneScreens.reminders(this);else if(page==4)PhoneScreens.focus(this);else if(page==7)TodoScreens.show(this);else {synchronization();PhoneScreens.brave(this);settings();PhoneScreens.permissions(this);RemoteScreens.linkedSettings(this);PhoneScreens.settings(this);} }
+        try { if(page==0) {PhoneHome.budgets(this);PhoneScreens.overview(this);homeSync();TodoScreens.history(this);} else if(page==1) RemoteScreens.activities(this); else if(page==2) PhoneScreens.budgets(this);else if(page==3)PhoneScreens.reminders(this);else if(page==4)PhoneScreens.focus(this);else if(page==7)TodoScreens.show(this);else if(page==STATISTICS_PAGE)statistics();else settings(); }
         catch(Exception e) { content.addView(text(getString(R.string.read_error),15,MUTED)); }
         root.requestApplyInsets();
         if(pageChanged)scroll.requestFocus();
@@ -189,7 +199,7 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    void showMenu(View anchor){LinearLayout box=column();box.setPadding(dp(12),dp(10),dp(12),dp(10));box.setBackground(background(CARD));ScrollView scroll=new ScrollView(this);scroll.addView(box);navigationMenu=new PopupWindow(scroll,Math.min(dp(320),getResources().getDisplayMetrics().widthPixels-dp(32)),ViewGroup.LayoutParams.WRAP_CONTENT,true);navigationMenu.setBackgroundDrawable(background(CARD));navigationMenu.setOutsideTouchable(true);navigationMenu.setElevation(dp(16));int[] titles={R.string.overview,R.string.activities,R.string.budgets,R.string.notifications,R.string.focus,R.string.settings,R.string.settings,R.string.tasks};String[] icons={"chart","apps","budget","bell","focus","settings","settings","check"};for(int i:new int[]{0,7,1,2,3,4,5}){int next=i;Button b=button(titles[i],()->{navigationMenu.dismiss();showPage(next);});b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);icon(b,icons[i],ACCENT);b.setSelected(page==i);if(page==i)b.setBackground(background(Color.rgb(30,60,51)));box.addView(b);}navigationMenu.showAsDropDown(anchor,0,dp(4));}
+    void showMenu(View anchor){LinearLayout box=column();box.setPadding(dp(12),dp(10),dp(12),dp(10));box.setBackground(background(CARD));ScrollView scroll=new ScrollView(this);scroll.addView(box);navigationMenu=new PopupWindow(scroll,Math.min(dp(320),getResources().getDisplayMetrics().widthPixels-dp(32)),ViewGroup.LayoutParams.WRAP_CONTENT,true);navigationMenu.setBackgroundDrawable(background(CARD));navigationMenu.setOutsideTouchable(true);navigationMenu.setElevation(dp(16));String[] icons={"chart","apps","budget","bell","focus","settings","settings","check","chart"};for(int i:new int[]{0,7,1,2,3,4,STATISTICS_PAGE,5}){int next=i;Button b=button(PAGE_TITLES[i],()->{navigationMenu.dismiss();showPage(next);});b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);icon(b,icons[i],ACCENT);b.setSelected(page==i);if(page==i)b.setBackground(background(Color.rgb(30,60,51)));box.addView(b);}navigationMenu.showAsDropDown(anchor,0,dp(4));}
     void icon(TextView view,String kind,int color){if(view instanceof Button)view.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);PhoneIcons icon=new PhoneIcons(kind,color);icon.setBounds(0,0,dp(24),dp(24));view.setCompoundDrawablesRelative(icon,null,null,null);view.setCompoundDrawablePadding(dp(10));}
     void edit(Runnable action){CollectionJob.WORK.execute(()->{try{action.run();PhoneRuntime.refresh(this,false);PhoneRuntime.changed(this);runOnUiThread(()->{load(false,null);syncChanged();});}catch(Exception e){runOnUiThread(()->Toast.makeText(this,t("Could not save changes. Please try again.","Nem sikerült menteni. Próbáld újra."),Toast.LENGTH_LONG).show());}});}
     void export(){startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Keep-Improving-"+LocalDate.now()+".csv"),301);}
@@ -206,7 +216,7 @@ public final class MainActivity extends Activity {
         if(tracking&&PhoneUsage.allowed(this)) return;
         LinearLayout card=card();card.setTag("usage-permission"); heading(card,R.string.permission_title); card.addView(text(getString(R.string.permission_detail),14,MUTED)); card.addView(button(R.string.grant_access,this::grant));
     }
-    private void grant() {
+    void grant() {
         edit(()->{try(PhoneStore store=new PhoneStore(this)) { if(!store.get("enabled","false").equals("true")) { store.put("enabled","true"); store.resetCursor(System.currentTimeMillis()); } }});
         if(PhoneUsage.allowed(this)) return;
         try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:"+getPackageName()))); }
@@ -247,11 +257,18 @@ public final class MainActivity extends Activity {
             measure.setTag("statistics-measure");measure.setContentDescription(t("Show activity","Mit szeretnél látni?"));box.addView(measure);
         }
     }
+    TextView todayTotal() throws Exception {
+        double seconds=0;
+        String day=LocalDate.now().toString();
+        if(!devices.isEmpty())for(var row:Statistics.rows(devices.get(0),"all"))if(day.equals(row.day()))seconds+=row.seconds();
+        TextView value=text(duration(seconds),32,ACCENT);
+        value.setTag("phone-today");value.setTypeface(null,Typeface.BOLD);
+        return value;
+    }
     private void statistics() throws Exception {
         permissionCard();
-        double today=0; if(!devices.isEmpty()) for(var row:Statistics.rows(devices.get(0),"all")) if(row.day().equals(LocalDate.now().toString())) today+=row.seconds();
-        LinearLayout total=card();total.setTag("statistics-today"); total.addView(text(getString(R.string.phone_today),14,MUTED)); TextView value=text(duration(today),36,ACCENT);value.setTag("phone-today"); value.setTypeface(null,Typeface.BOLD); total.addView(value);
-        total.addView(text(t("App use · updates every 15 seconds","Alkalmazáshasználat · 15 mp-enként frissül"),13,MUTED));
+        LinearLayout total=card();total.setTag("statistics-today");
+        heading(total,R.string.phone_today);total.addView(todayTotal());
         filters(false); List<Statistics.Row> rows=selected(false); chart(rows);
         LinearLayout sync=card();sync.setTag("statistics-devices"); heading(sync,t("Time by device","Idő eszközönként"));
         for(int i=0;i<devices.size();i++) {
@@ -312,20 +329,33 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle(R.string.devices_sync)
                     .setItems(new String[]{getString(R.string.disconnect)},(dialog,which)->disconnect())
                     .setNegativeButton(R.string.cancel,null).show())); }
-        else sync.addView(text(getString(R.string.sync_explainer),13,MUTED));
         sync.addView(button(t("Device groups…","Eszközcsoportok…"),()->PhoneScopeEditor.groups(this,this::render)));
         PhoneScreens.details(this,sync,t("Details","Részletek"),"Changes appear after both devices sync. Sync can be delayed; local measurement continues. Keep Improving must be running on the PC to receive changes.","A módosítások mindkét eszköz szinkronizálása után jelennek meg. A szinkron késhet, a helyi mérés közben folytatódik. Az átvételhez a PC-n futnia kell a Keep Improvingnak.");
     }
     private void settings() {
+        Spinner group=spinner(new String[]{t("Connections","Kapcsolatok"),t("Measurement and protection","Mérés és védelem"),
+                t("General","Általános")},settingsGroup,index->{settingsGroup=index;render();});
+        group.setTag("settings-group");group.setContentDescription(t("Settings category","Beállítási kategória"));content.addView(group);
+        switch(settingsGroup){
+            case MEASUREMENT -> {measurementSettings();PhoneScreens.permissions(this);PhoneScreens.brave(this);}
+            case GENERAL -> {phonePreferences();PhoneScreens.settings(this);}
+            default -> {synchronization();deviceNameSetting();RemoteScreens.linkedSettings(this);}
+        }
+    }
+    private void measurementSettings() {
         LinearLayout measurement=card();measurement.setTag("measurement"); Switch enabled=new Switch(this); enabled.setText(R.string.tracking); enabled.setTextColor(TEXT); enabled.setMinHeight(dp(48)); enabled.setChecked(tracking);
         enabled.setOnCheckedChangeListener((button,on)->{ if(on) grant(); else edit(()->{try(PhoneStore store=new PhoneStore(this)) {PhoneUsage.collect(this,store);store.put("enabled","false");store.resetCursor(System.currentTimeMillis());} CollectionJob.schedule(this);}); });
         measurement.addView(enabled);
         PhoneScreens.details(this,measurement,t("What is measured?","Mit mérünk?"),"Time spent using apps. Keep Improving, the home screen and system screens are excluded. Optional Brave measurement adds time for domains in your linked website budgets.","Az alkalmazások használati idejét. A Keep Improving, a kezdőképernyő és a rendszerfelületek kimaradnak. A Brave külön engedéllyel méri a kapcsolt webhelykeretekben szereplő domainek idejét.");
         if(tracking&&!PhoneUsage.allowed(this)) {measurement.addView(text(getString(R.string.access_missing),14,MUTED));measurement.addView(button(R.string.grant_access,this::grant));}
+        if(gap)content.addView(text(getString(R.string.history_gap),14,MUTED));
+    }
+    private void deviceNameSetting(){
         LinearLayout name=card(); heading(name,R.string.device_name); name.addView(text(deviceName,16,TEXT)); name.addView(button(R.string.device_name,this::nameDialog));
+    }
+    private void phonePreferences(){
         LinearLayout language=card(); heading(language,R.string.language); boolean hu=getResources().getConfiguration().getLocales().get(0).getLanguage().equals("hu");
         language.addView(spinner(new String[]{"Magyar","English"},hu?0:1,i->{getSharedPreferences("ui",0).edit().putString("language",i==0?"hu":"en").apply();recreate();}));
-        if(gap) content.addView(text(getString(R.string.history_gap),14,MUTED));
     }
     private void nameDialog() {
         EditText input=new EditText(this); input.setText(deviceName); input.setSingleLine(true); input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
@@ -344,7 +374,7 @@ public final class MainActivity extends Activity {
         }).show();
     }
     void refreshVisibleStats(){
-        if(!visible||busy||refreshingLocal||devices.isEmpty()||page!=0&&page!=1&&page!=2)return;
+        if(!visible||busy||refreshingLocal||devices.isEmpty()||page!=0&&page!=1&&page!=2&&page!=STATISTICS_PAGE)return;
         refreshingLocal=true;
         CollectionJob.WORK.execute(()->{
             JSONObject snapshot=null;PhoneRuntime.State latest=null;
@@ -355,7 +385,7 @@ public final class MainActivity extends Activity {
             final JSONObject fresh=snapshot;final PhoneRuntime.State runtime=latest;
             runOnUiThread(()->{refreshingLocal=false;if(!visible||isDestroyed()||busy||fresh==null||devices.isEmpty())return;
                 JSONObject before=devices.get(0);boolean changed=!Objects.toString(before.optJSONArray("activity")).equals(Objects.toString(fresh.optJSONArray("activity")))||!Objects.toString(before.optJSONArray("rows")).equals(Objects.toString(fresh.optJSONArray("rows")))||state==null||state.rounds()!=runtime.rounds()||!renderedDate.equals(LocalDate.now());
-                devices.set(0,fresh);state=runtime;if(changed&&(page==0||page==1||page==2))render();
+                devices.set(0,fresh);state=runtime;if(changed&&(page==0||page==1||page==2||page==STATISTICS_PAGE))render();
             });
         });
     }

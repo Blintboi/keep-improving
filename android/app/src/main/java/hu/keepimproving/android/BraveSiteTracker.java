@@ -58,7 +58,7 @@ final class BraveSiteTracker {
         return sites != null && sites.length() != 0;
     }
 
-    private static String mostSpecific(JSONObject rule, String host) {
+    static String mostSpecific(JSONObject rule, String host) {
         JSONArray sites = rule.optJSONArray("_braveSites");
         String best = "";
         if (!host.isEmpty() && sites != null) for (int i = 0; i < sites.length(); i++) {
@@ -109,7 +109,7 @@ final class BraveSiteTracker {
                 record(store,lastHost,lastAt,now);
                 notify = true;
             }
-            notify |= !host.equals(lastHost);
+            if(!host.equals(lastHost)){notify=true;ShieldService.siteChanged(host);}
             lastHost = host;
             lastAt = now;
         }
@@ -127,13 +127,14 @@ final class BraveSiteTracker {
         db.beginTransaction();
         try {
             long knownEnd=android.database.DatabaseUtils.longForQuery(db,"SELECT COALESCE(MAX(finish),0) FROM brave_sites",null);
-            from=Math.max(from,knownEnd);
+            from=Math.max(from,knownEnd);JSONArray rules=PhoneOpeningChoice.hasFree()?store.rules("budget"):null;
             for (var part : CoverageLedger.parts(store.coverage(PACKAGE,from,to),from,to)) {
                 long start = part.start();
                 while (start < part.end()) {
                     long end = Math.min(part.end(),PhoneRules.nextDay(start,renewal,zone));
                     if (end <= start) break;
                     String day = PhoneRules.day(start,renewal,zone);
+                    if(rules!=null)PhoneOpeningChoice.siteFree(store,rules,host,start,end);
                     // Merge contiguous heartbeats. Keep a day boundary for daily statistics.
                     db.execSQL("UPDATE brave_sites SET finish=? WHERE host=? AND day=? AND finish=?",
                             new Object[]{end,host,day,start});
@@ -160,7 +161,10 @@ final class BraveSiteTracker {
         long from=PhoneRules.clock(day,renewal,renewal,zone), to=PhoneRules.nextDay(from,renewal,zone), total=0;
         try(Cursor c=store.getReadableDatabase().rawQuery("SELECT host,start,finish FROM brave_sites WHERE start<? AND finish>?",
                 new String[]{Long.toString(to),Long.toString(from)})) {
-            while(c.moveToNext()) if(matches(rule,c.getString(0))) total+=Math.min(to,c.getLong(2))-Math.max(from,c.getLong(1));
+            while(c.moveToNext()) if(matches(rule,c.getString(0))){
+                long begin=Math.max(from,c.getLong(1)),end=Math.min(to,c.getLong(2));
+                total+=Math.max(0,end-begin-PhoneOpeningChoice.siteFreeMillis(store,rule.optString("id"),c.getString(0),begin,end));
+            }
         }
         return total;
     }

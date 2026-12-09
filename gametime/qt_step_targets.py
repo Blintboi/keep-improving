@@ -11,7 +11,6 @@ class TargetFields(QWidget):
         t=card.owner.app.t
         outer=QVBoxLayout(self); outer.setContentsMargins(0,4,0,4); outer.setSpacing(10)
         self.enabled=QCheckBox(); outer.addWidget(self.enabled)
-        self.heading=label('','section'); outer.addWidget(self.heading)
         self.body=QWidget(); self.body.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Maximum)
         box=QVBoxLayout(self.body); box.setContentsMargins(0,0,0,0); box.setSpacing(10); outer.addWidget(self.body)
         self.warnings=QWidget(); warning_row=QHBoxLayout(self.warnings); warning_row.setContentsMargins(0,0,0,0)
@@ -19,17 +18,17 @@ class TargetFields(QWidget):
         warning_row.addWidget(self.sound); warning_row.addWidget(self.popup); warning_row.addStretch(); box.addWidget(self.warnings)
         self.regular=QWidget(); row=QHBoxLayout(self.regular); row.setContentsMargins(0,0,0,0)
         row.addWidget(label(t('Action'),'muted'),1); self.mode=NoWheelComboBox(); self.mode.setAccessibleName(t('Website action' if scope=='site' else 'Application action'))
-        choices=(('restrict','Close application'),) if scope=='app' else (('cover','Blocking overlay'),('redirect','Open another website'),('close','Close browser tab'))
+        choices=(('cover','Cover and mute'),('restrict','Close application')) if scope=='app' else (('cover','Blocking overlay'),('redirect','Open another website'),('close','Close browser tab'))
         if scope=='android':choices=(('cover','Blocking overlay'),)
         for value,name in choices: self.mode.addItem(t(name),value)
         row.addWidget(self.mode,2); box.addWidget(self.regular)
         self.break_controls=QWidget(); breaks=QVBoxLayout(self.break_controls); breaks.setContentsMargins(0,0,0,0); breaks.setSpacing(10)
-        row=QHBoxLayout(); row.addWidget(label(t('During the break'),'muted'),1)
+        self.break_action=QWidget(); row=QHBoxLayout(self.break_action); row.setContentsMargins(0,0,0,0); row.addWidget(label(t('During the break'),'muted'),1)
         self.break_mode=NoWheelComboBox(); self.break_mode.setAccessibleName(t('During the break'))
         choices=(('minimize','Minimize application'),('cover','Cover and mute'),('close','Close application')) if scope=='app' else (('cover','Blocking overlay'),('redirect','Open another website'),('close','Close browser tab'))
         if scope=='android':choices=(('cover','Blocking overlay'),)
         for value,name in choices: self.break_mode.addItem(t(name),value)
-        row.addWidget(self.break_mode,2); breaks.addLayout(row)
+        row.addWidget(self.break_mode,2); breaks.addWidget(self.break_action); self.break_action.setVisible(scope!='android')
         row=QHBoxLayout(); row.addWidget(label(t('Break length (minutes)'),'muted'),1)
         self.break_minutes=NoWheelDoubleSpinBox(); self.break_minutes.setDecimals(0); self.break_minutes.setRange(1,1440)
         self.break_minutes.setAccessibleName(t('Break length (minutes)')); row.addWidget(self.break_minutes); breaks.addLayout(row); box.addWidget(self.break_controls)
@@ -97,21 +96,21 @@ class TargetFields(QWidget):
 
     def update_controls(self):
         item=self.card.value; kind=item['kind']; t=self.card.owner.app.t
-        choosing=bool(item.get('session_choice')); self.body.setVisible(not choosing)
+        choosing=bool(item.get('session_choice')); active=self.enabled.isChecked()
+        selectable=len(self.card.targets)>1 or not active
+        self.body.setVisible(not choosing and active)
         if choosing:
-            self.enabled.setText(t('Ask for applications' if self.scope=='app' else 'Ask for websites'))
-            self.enabled.show(); self.heading.hide(); return
-        active=self.enabled.isChecked(); self.body.setEnabled(active)
+            title={'app':'Ask for applications','site':'Ask for websites','android':'Ask for Android apps'}
+            self.enabled.setText(t(title[self.scope]))
+            self.enabled.setToolTip('')
+            self.enabled.setVisible(selectable); return
         is_break=kind=='break'; notice=kind=='notify'
         titles={'site': ('Warn when using websites','Pause websites','Restrict websites'),
                 'app': ('Warn when using applications and games','Pause applications and games','Restrict applications and games')}
         titles['android']=titles['app']
         self.enabled.setText(('Android · ' if self.scope=='android' else '')+t(titles[self.scope][0 if notice else 1 if is_break else 2]))
-        # A new restriction already applies to every selected activity type.
-        # Keep an explicit opt-in only for a previously disabled legacy target.
-        self.enabled.setVisible(notice or is_break or not active)
-        self.heading.setText('Android' if self.scope=='android' else t('Applications and games' if self.scope=='app' else 'Websites'))
-        self.heading.setVisible(not notice and not is_break and active)
+        # A single enabled target is implied. Keep disabled saved targets recoverable.
+        self.enabled.setVisible(selectable)
         self.enabled.setToolTip(t('Apply this action to websites in this budget.' if self.scope=='site' else
                                   'Apply this action to applications and games in this budget.'))
         mode=self.break_mode.currentData() if is_break else self.mode.currentData()

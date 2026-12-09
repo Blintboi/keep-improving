@@ -51,6 +51,13 @@ function focusRules(policy) {
       condition: {tabIds: [grant.tabId],...(!policySites.local(grant.host)?{requestDomains:[grant.host]}:{}),resourceTypes: ['main_frame'],
         regexFilter:policySites.pattern(grant.host)}});
   }
+  for (const grant of policy.choiceGrants || []) {
+    const covers=choiceCoverKeys(grant.host,policy);
+    if (!covers.length || !covers.every(key=>grant.keys.includes(key)) ||
+        siteDecision(grant.host,choicePolicy(policy,grant.keys),grant.token).kind) continue;
+    rules.push({id:id++,priority:4,action:{type:'allow'},condition:{
+      tabIds:[grant.tabId],regexFilter:policySites.pattern(grant.host),resourceTypes:['main_frame']}});
+  }
   for (const grant of policy.redirectGrants || []) {
     const allowed = redirectTarget(grant, policy);
     if (!allowed) continue;
@@ -79,6 +86,14 @@ function redirectTarget(grant, policy) {
   } catch { return ''; }
 }
 
+function choicePolicy(policy,keys) {
+  return {...policy,restrictions:(policy.restrictions||[]).filter(entry=>!(entry.choice_cover && keys.includes(entry.key)))};
+}
+function choiceCoverKeys(host,policy) {
+  return (policy.restrictions||[]).filter(entry=>entry.choice_cover &&
+    (entry.all || entry.domains.some(d=>host===d||host.endsWith('.'+d)))).map(entry=>entry.key);
+}
+
 function siteDecision(host, policy, token = '', now = Date.now() / 1000) {
   if(!localAllowed(host,policy))return {kind:'',minutes:0,names:[]};
   if (siteBlocked(host, policy)) return {kind: 'cover', minutes: 0, names: []};
@@ -100,4 +115,4 @@ function siteDecision(host, policy, token = '', now = Date.now() / 1000) {
   if (breakUntil > now) result.break_until = breakUntil;
   return result;
 }
-if (typeof module !== 'undefined') module.exports = {siteBlocked, siteDecision, focusRules, braveNewTab, redirectTarget};
+if (typeof module !== 'undefined') module.exports = {siteBlocked, siteDecision, focusRules, braveNewTab, redirectTarget, choicePolicy, choiceCoverKeys};

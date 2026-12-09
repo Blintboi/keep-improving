@@ -2,8 +2,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 function fixture(storage={}){
   const state={tab:{id:1,url:'https://example.com/page',incognito:false},sent:[],calls:[]};
   const chrome={runtime:{id:'fixture'},storage:{session:{get:async key=>({[key]:storage[key]}),set:async value=>Object.assign(storage,value)}},
-    tabs:{sendMessage:async(id,message)=>state.sent.push({id,message})},scripting:{executeScript:async()=>{throw Error('Unexpected injection');}}};
-  const context=vm.createContext({chrome,crypto,URL,blockedTabs:{},activeTab:async()=>state.tab,publicHost:t=>t?.incognito?'':new URL(t.url).hostname,siteDecision:()=>({kind:''})});
+    tabs:{sendMessage:async(id,message)=>(state.sent.push({id,message}),{ok:true})},scripting:{executeScript:async()=>{throw Error('Unexpected injection');}}};
+  const context=vm.createContext({chrome,crypto,URL,blockedTabs:{},activeTab:async()=>state.tab,publicHost:t=>t?.incognito?'':new URL(t.url).hostname,tabDecision:()=>({kind:''})});
   vm.runInContext(fs.readFileSync('gametime/browser_extension/site-choices.js','utf8'),context);
   const gate=vm.runInContext('new WebsiteChoices()',context);
   gate.call=async(pairing,action,data)=>{state.calls.push({action,data});return {choice:{budget:'budget',step:'step',question:'Why?',options:[]}};};

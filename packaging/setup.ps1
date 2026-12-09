@@ -47,7 +47,7 @@ try {
             if (-not $destination.StartsWith($taskStage + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe archive entry.' }
         }
     } finally { $archive.Dispose() }
-    Expand-Archive -LiteralPath (Join-Path $PSScriptRoot 'payload.zip') -DestinationPath $taskStage
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $PSScriptRoot 'payload.zip'), $taskStage)
     $payload = Get-Content -LiteralPath (Join-Path $taskStage 'payload-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($file in $payload.Files) {
         $path = [IO.Path]::GetFullPath((Join-Path $taskStage $file.Path))

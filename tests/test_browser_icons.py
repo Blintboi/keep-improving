@@ -36,7 +36,11 @@ class BrowserIconTests(unittest.TestCase):
             self.assertTrue(all(row['pending'] for row in first.values()))
             pipeline=self.control.library.icons
             with patch.object(pipeline.provider,'icon',wraps=pipeline.provider.icon) as native:
-                self.pump(.25);loaded=self.icons(ids)
+                # Native shell icon lookup and the favicon reply need separate Qt event turns.
+                deadline=time.monotonic()+3
+                while not pipeline.resolved.issuperset(ids) and time.monotonic()<deadline:
+                    self.pump(.02)
+                loaded=self.icons(ids)
                 self.assertTrue(all(row['has_image'] and not row['pending'] for row in loaded.values()))
                 self.assertTrue(all(row['image'].startswith('data:image/png;base64,') for row in loaded.values()))
                 again=self.icons(ids);self.pump(.05)

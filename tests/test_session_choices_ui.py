@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import datetime
 import math
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import test_qt_ui as fixture
 from gametime.restriction_policy import Budget, new_plan, step
 from gametime.session_choices import defaults
@@ -33,6 +33,71 @@ class ChoiceInterfaceTests(unittest.TestCase):
             self.assertEqual(seen,[])
         finally:self.qt.removeEventFilter(watch)
 
+    def test_opening_targets_distinguish_websites_from_android_apps(self):
+        for language, site_label, android_label in (
+            ('hu', 'K\u00e9rdezzen a weboldalakn\u00e1l', 'K\u00e9rdezzen az Android-alkalmaz\u00e1sokn\u00e1l'),
+            ('en', 'Ask for websites', 'Ask for Android apps'),
+        ):
+            with self.subTest(language=language):
+                self.app.set_language(language)
+                self.app.open_budget()
+                editor=self.app.budget_editor
+                editor.create_group([target('site','example.com'),target('android','com.fixture.reader')])
+                editor.steps.add_step.click(); card=editor.steps.cards[-1]
+                card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'))
+                card.choices.enabled.setChecked(True)
+                self.assertEqual(set(card.targets),{'site','android'})
+                toggles={scope:fields.enabled for scope,fields in card.targets.items()}
+                self.assertCountEqual([w.text() for w in toggles.values() if not w.isHidden()],
+                                      [site_label,android_label])
+                self.assertTrue(all(w.isChecked() for w in toggles.values()))
+                toggles['site'].click()
+                self.assertFalse(toggles['site'].isChecked())
+                self.assertTrue(toggles['android'].isChecked())
+                key=editor.current
+                self.app.save_budgets(); self.assertFalse(self.app.budget_error.text())
+                editor.show_editor(key); card=editor.steps.cards[-1]
+                self.assertFalse(card.targets['site'].enabled.isChecked())
+                self.assertTrue(card.targets['android'].enabled.isChecked())
+                card.targets['site'].enabled.click()
+                card.targets['android'].enabled.click()
+                self.app.save_budgets(); self.assertFalse(self.app.budget_error.text())
+                self.assertEqual(self.store.settings().restriction_plans[key]['steps'][-1]['targets'],
+                                 {'site':{'enabled':True},'android':{'enabled':False},'app':{'enabled':False}})
+
+    def test_single_target_hides_redundant_controls_and_preserves_saved_choice(self):
+        for scope,member in [('site',target('site','example.com')),('android',target('android','com.fixture.reader'))]:
+            with self.subTest(scope=scope):
+                self.app.open_budget();editor=self.app.budget_editor
+                editor.create_group([member]);key=editor.current
+                editor.steps.add_break.click()
+                pause=editor.steps.cards[-1].targets[scope]
+                self.assertTrue(pause.enabled.isHidden())
+                self.assertEqual(pause.break_action.isHidden(),scope=='android')
+                self.assertFalse(pause.break_minutes.isHidden())
+                editor.steps.add_step.click();card=editor.steps.cards[-1]
+                card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'))
+                self.assertFalse(card.choices.isHidden())
+                card.choices.enabled.click()
+                fields=card.targets[scope]
+                self.assertTrue(fields.enabled.isHidden())
+                self.assertTrue(card.choices.allocation.isHidden())
+                self.assertTrue(all(row[3].isHidden() for row in card.choices.option_widgets))
+                card.choices.add.click()
+                self.assertTrue(all(not row[3].isHidden() for row in card.choices.option_widgets))
+                card.choices.option_widgets[-1][3].click()
+                # Legacy saved values cannot be rewritten by hiding an input.
+                card.choices.allocation.setCurrentIndex(card.choices.allocation.findData('activity'))
+                fields.enabled.setChecked(False)
+                self.app.save_budgets();self.assertFalse(self.app.budget_error.text())
+                editor.show_editor(key);card=editor.steps.cards[-1]
+                self.assertEqual(card.choices.allocation.currentData(),'activity')
+                self.assertFalse(card.targets[scope].enabled.isHidden())
+                card.targets[scope].enabled.click()
+                self.assertTrue(card.targets[scope].enabled.isHidden())
+                self.app.save_budgets();self.assertFalse(self.app.budget_error.text())
+                self.assertTrue(self.store.settings().restriction_plans[key]['steps'][-1]['targets'][scope]['enabled'])
+
     def test_browser_choices_use_shared_ledger_and_preserve_visit_on_retry(self):
         from gametime.browser_choices import request
         gate,s,current=self.configure_gate(site=True);runtime=self.app.restrictions
@@ -51,6 +116,28 @@ class ChoiceInterfaceTests(unittest.TestCase):
         self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{casual:2,work:1})
         runtime.state.plans['choice']['steps'].append(step('cover',0,usage=True))
         self.assertTrue(request(self.app,data(5))['blocked'])
+
+    def test_expired_same_budget_usage_cover_accepts_only_unmetered_site_choice(self):
+        from gametime.browser_choices import request
+        gate,s,_=self.configure_gate(site=True);st=self.app.restrictions.state
+        b=replace(st.budgets['choice'],used=600);plan=st.plans['choice']
+        work,casual=s['session_choice']['options'];work['count_time']=False
+        plan['steps'].append(step('cover',600,usage=True))
+        st.update(b.day,1000,[b],{'choice':plan})
+        data=dict(browser='brave',domain='example.com',visit='1'*32)
+        status=request(self.app,data)
+        self.assertFalse(status['blocked']);self.assertIsNotNone(status['choice'])
+        self.assertEqual(status['choice']['options'][1]['locked_until'],-1)
+        self.assertFalse(request(self.app,dict(data,budget='choice',step=s['id'],choice=casual['id']),True)['accepted'])
+        answer=request(self.app,dict(data,budget='choice',step=s['id'],choice=work['id']),True)
+        self.assertTrue(answer['accepted']);self.assertIsNone(answer['choice']);self.assertEqual(answer['unmetered'],['choice'])
+        self.assertEqual(gate.ledger.counts('choice',s['id'],b.day),{work['id']:1})
+        self.assertEqual(st.budgets['choice'].used,600)
+        self.assertIsNone(st.grant('choice','site:example.com'))
+        self.assertIsNotNone(request(self.app,dict(data,visit='2'*32))['choice'])
+        hard=deepcopy(b);hard=replace(hard,key='hard',limit=0)
+        st.update(b.day,1001,[b,hard],{'choice':plan,'hard':new_plan()})
+        self.assertTrue(request(self.app,data)['blocked'])
 
     def overlapping_questions(self,site):
         from gametime.session_choices import defaults
@@ -160,11 +247,18 @@ class ChoiceInterfaceTests(unittest.TestCase):
         from gametime.browser_choices import request
         gate,s,current=self.configure_gate(site=True);runtime=self.app.restrictions
         runtime.state.budgets['choice']=replace(runtime.state.budgets['choice'],members=(target('site','example.com'),target('site','example.org')))
+        s['session_choice']['options'][0]['count_time']=False
         s['session_choice']['remember_minutes']=5;work=s['session_choice']['options'][0]['id']
         def data(n,host='example.com'):return dict(browser='brave',domain=host,visit=f'{n:032x}')
         self.assertTrue(request(self.app,dict(data(1),budget='choice',step=s['id'],choice=work),True)['accepted'])
         runtime.state.now=1100;self.assertIsNone(request(self.app,data(2))['choice'])
         self.assertIsNotNone(request(self.app,data(3,'example.org'))['choice'])
+        bridge=Mock();bridge.choice_visit.return_value=('brave',data(1)['visit'])
+        with patch.object(self.app,'browser_bridge',bridge):
+            self.assertIn('choice',gate.exemptions(current,'example.com'))
+            self.assertNotIn('choice',gate.exemptions(current,'example.org'))
+            bridge.choice_visit.return_value=('brave',data(3)['visit'])
+            self.assertNotIn('choice',gate.exemptions(current,'example.com'))
         runtime.state.now=1300;self.assertIsNone(request(self.app,data(2))['choice'])
         self.assertIsNotNone(request(self.app,data(4))['choice'])
         self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{work:1})
@@ -175,9 +269,12 @@ class ChoiceInterfaceTests(unittest.TestCase):
         from PySide6.QtWidgets import QCheckBox
         for language in ('hu','en'):
             self.app.set_language(language)
-            self.app.open_budget(member=target('site','example.com'));editor=self.app.budget_editor
+            self.app.open_budget();editor=self.app.budget_editor
+            editor.create_group([target('site','example.com'),target('site','example.org')])
             editor.steps.add_step.click();card=editor.steps.cards[-1]
             card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
+            self.assertFalse(card.choices.allocation.isHidden())
+            self.assertTrue(card.targets['site'].enabled.isHidden())
             self.assertTrue(card.kind.isHidden());self.assertTrue(card.session_limit.isHidden());self.assertTrue(card.consent.isHidden())
             card.choices.remember_minutes.setValue(15)
             metered=next(w for w in card.choices.rows_box.itemAt(0).widget().findChildren(QCheckBox)

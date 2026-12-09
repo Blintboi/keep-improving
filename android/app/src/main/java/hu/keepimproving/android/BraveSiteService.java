@@ -14,6 +14,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.net.IDN;
 import java.net.URI;
 import java.util.List;
@@ -33,11 +34,13 @@ public final class BraveSiteService extends AccessibilityService {
     enum Window { OTHER, BRAVE, SYSTEM_PANEL }
     private static volatile Window window=Window.OTHER;
     private boolean sawAddress, panelFromBrave;
+    private static java.lang.ref.WeakReference<BraveSiteService> current=new java.lang.ref.WeakReference<>(null);
+    static boolean checkWindowSoon(){var s=current.get();if(s==null)return false;s.schedule();return true;}
 
     // Package identity only; never inspect notification shade contents.
     static Window window() {return window;}
     private boolean registered, probePending;
-    private long lastProbeUptime;
+    private long lastProbeUptime,braveTransitionUntil;
     private final BroadcastReceiver screen=new BroadcastReceiver() {
         @Override public void onReceive(Context context,Intent intent) {
             if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) stopObservation();
@@ -54,7 +57,7 @@ public final class BraveSiteService extends AccessibilityService {
     }
 
     @Override protected void onServiceConnected() {
-        super.onServiceConnected();
+        super.onServiceConnected();current=new java.lang.ref.WeakReference<>(this);
         if(!registered) {
             IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);filter.addAction(Intent.ACTION_USER_PRESENT);
@@ -67,8 +70,10 @@ public final class BraveSiteService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         int kind=event.getEventType();
-        if(kind==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||kind==AccessibilityEvent.TYPE_WINDOWS_CHANGED
-            ||kind==AccessibilityEvent.TYPE_VIEW_FOCUSED&&BRAVE.contentEquals(packageOf(event)))schedule();
+        if(BRAVE.contentEquals(packageOf(event))&&(kind==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||kind==AccessibilityEvent.TYPE_VIEW_FOCUSED)){
+            braveTransitionUntil=android.os.SystemClock.uptimeMillis()+1200;
+            handler.removeCallbacks(probe);probePending=true;handler.post(probe);
+        }else if(kind==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||kind==AccessibilityEvent.TYPE_WINDOWS_CHANGED)schedule();
         else if(BRAVE.contentEquals(packageOf(event))&&android.os.SystemClock.uptimeMillis()-lastProbeUptime>=500)schedule();
     }
 
@@ -98,12 +103,33 @@ public final class BraveSiteService extends AccessibilityService {
         try {
             root=getRootInActiveWindow();
             CharSequence pkg=root==null?null:root.getPackageName();
+            boolean shieldUp=!ShieldService.coveredPackage().isEmpty();
+            boolean application=false;
+            boolean switching=braveTransitionUntil>lastProbeUptime;
+            if((shieldUp||switching)&&(pkg==null||!"com.android.systemui".contentEquals(pkg)&&!BRAVE.contentEquals(pkg))){
+                // The focusable shield can remain the active window after Home or an app
+                // switch. Android still exposes the application underneath it separately.
+                var underneath=applicationRoot();
+                if(underneath!=null){
+                    if(root!=null)root.recycle();
+                    root=underneath;pkg=root.getPackageName();application=true;
+                }
+            }else if(root!=null){
+                var owner=root.getWindow();
+                if(owner!=null){try{application=owner.getType()==AccessibilityWindowInfo.TYPE_APPLICATION;}finally{owner.recycle();}}
+            }
             if(pkg!=null) {
                 Window previous=window;
                 window=BRAVE.contentEquals(pkg)?Window.BRAVE
                     :"com.android.systemui".contentEquals(pkg)?Window.SYSTEM_PANEL:Window.OTHER;
                 if(window==Window.SYSTEM_PANEL)panelFromBrave|=sawAddress;
-                else panelFromBrave=false;
+                else {
+                    panelFromBrave=false;
+                    // Some versions omit the app's window-state event on shade dismissal.
+                    // Root package only, never nodes/text from native apps.
+                    if(application||window==Window.BRAVE)ShieldService.confirmApplication(pkg.toString());
+                    else ShieldService.recoverPanelForeground(pkg);
+                }
                 if(previous==Window.SYSTEM_PANEL&&window==Window.OTHER)
                     CollectionJob.WORK.execute(()->{
                         if(!ShieldService.connected())PhoneRuntime.refresh(this,false);
@@ -117,6 +143,7 @@ public final class BraveSiteService extends AccessibilityService {
                 &&BRAVE.equals(ShieldService.coveredPackage())&&BRAVE.equals(ShieldService.foregroundPackage())) {
                 // The budget ledger excludes covered time; a shield still needs its host identity.
                 retry=true;covered=true;
+                if(application&&BRAVE.contentEquals(pkg))observed=omnibox(root);
             } else if(pkg!=null&&BRAVE.contentEquals(pkg)) {
                 retry=true;
                 observed=omnibox(root);
@@ -124,6 +151,7 @@ public final class BraveSiteService extends AccessibilityService {
                 // A transient window gap is not evidence that the old page is still visible.
                 retry=sawAddress||panelFromBrave;
             }
+            retry|=ShieldService.panelReturnPending()||!ShieldService.coveredPackage().isEmpty();
         } catch(RuntimeException ignored) {
             // Accessibility nodes may become stale while a tab or window is changing.
             retry=true;
@@ -131,10 +159,55 @@ public final class BraveSiteService extends AccessibilityService {
         } finally {
             if(root!=null)root.recycle();
         }
-        if(covered)publishCovered();else publish(observed);
-        if(retry)handler.postDelayed(heartbeat,HEARTBEAT);
+        if(covered&&ShieldService.blankPending()&&confirmBlankTab()){
+            ShieldService.blankConfirmed();
+            sawAddress=false;window=Window.BRAVE;
+            Context app=getApplicationContext();long now=System.currentTimeMillis();
+            // The runtime clears only the old host identity. It reruns all rules before
+            // the shield is removed; no toggle, allowance or time exemption is involved.
+            CollectionJob.WORK.execute(()->BraveSiteTracker.observe(app,"",now));
+            handler.postDelayed(heartbeat,HEARTBEAT);
+            return;
+        }
+        if(covered&&observed.isEmpty())publishCovered();else publish(observed);
+        if(braveTransitionUntil>lastProbeUptime&&window!=Window.BRAVE)handler.postDelayed(heartbeat,150);
+        else if(retry)handler.postDelayed(heartbeat,ShieldService.blankPending()?250:HEARTBEAT);
     }
 
+    static boolean reportsBlank(CharSequence text){
+        if(text==null)return false;
+        String s=text.toString().trim();
+        // Brave may append a localized security label to its displayed address.
+        return s.equals("about:blank")||s.startsWith("about:blank. ");
+    }
+    private AccessibilityNodeInfo applicationRoot(){
+        var windows=getWindows();
+        AccessibilityWindowInfo top=null;
+        try{
+            for(var window:windows)
+                if(window.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&
+                    (top==null||window.isFocused()&&!top.isFocused()||window.isFocused()==top.isFocused()&&window.getLayer()>top.getLayer()))top=window;
+            return top==null?null:top.getRoot();
+        }finally{for(var window:windows)window.recycle();}
+    }
+    private boolean confirmBlankTab(){
+        AccessibilityNodeInfo root=null;
+        try{
+            root=applicationRoot();
+            if(root==null||root.getPackageName()==null||!BRAVE.contentEquals(root.getPackageName()))return false;
+            for(String id:URL_IDS){
+                var nodes=root.findAccessibilityNodeInfosByViewId(id);
+                if(nodes==null)continue;
+                try{
+                    for(var node:nodes)
+                        if(node.isVisibleToUser()&&!node.isFocused()&&id.equals(node.getViewIdResourceName())
+                            &&node.getPackageName()!=null&&BRAVE.contentEquals(node.getPackageName())&&reportsBlank(node.getText()))return true;
+                }finally{for(var node:nodes)node.recycle();}
+            }
+            return false;
+        }catch(RuntimeException ignored){return false;}
+        finally{if(root!=null)root.recycle();}
+    }
     private static String omnibox(AccessibilityNodeInfo root) {
         for(String id:URL_IDS) {
             List<AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(id);
@@ -189,6 +262,7 @@ public final class BraveSiteService extends AccessibilityService {
     @Override public void onInterrupt(){stopObservation();}
     @Override public boolean onUnbind(Intent intent){stopObservation();return super.onUnbind(intent);}
     @Override public void onDestroy(){
+        if(current.get()==this)current.clear();
         stopObservation();
         if(registered){unregisterReceiver(screen);registered=false;}
         super.onDestroy();

@@ -87,6 +87,9 @@ class ChoiceLedger:
     """A committed choice consumes one allowance, even if a click is retried."""
     def __init__(self, store):
         self.db = store.db
+        self.settings = store.settings
+        from .shared_choices import schema
+        schema(self.db)
         self.db.execute('CREATE TABLE IF NOT EXISTS session_choices ('
                         'budget TEXT NOT NULL, step TEXT NOT NULL, day TEXT NOT NULL, '
                         'visit TEXT NOT NULL, choice TEXT NOT NULL, at REAL NOT NULL, '
@@ -126,7 +129,11 @@ class ChoiceLedger:
         return self.cache[key]
 
     def options(self, budget, step, day, value, activity=''):
-        counts = self.counts(budget, step, day, activity if value.get('allocation')=='activity' else None)
+        subject=activity if value.get('allocation')=='activity' else None
+        counts=dict(self.counts(budget,step,day,subject))
+        from .shared_choices import peer_counts
+        for choice,count in peer_counts(self.db,self.settings(),budget,step,day,subject).items():
+            counts[choice]=counts.get(choice,0)+count
         return [dict(option, used=counts.get(option['id'], 0),
                      remaining=None if option['limit'] is None else max(0, option['limit']-counts.get(option['id'], 0)))
                 for option in value['options']]
@@ -179,6 +186,8 @@ class ChoiceLedger:
         if selected is None:return False
         # One click is a single transaction across all applicable allowances.
         # Check each real balance in this transaction, including on a retry.
+        from .shared_choices import peer_counts
+        settings=self.settings()
         rows=[]
         self.db.execute('SAVEPOINT opening_choice')
         try:
@@ -195,7 +204,9 @@ class ChoiceLedger:
                     args=(q.budget,q.step,q.day,identity)
                     if q.value.get('allocation')=='activity':
                         sql+=' AND activity=?';args+= (q.activity,)
-                    if self.db.execute(sql,args).fetchone()[0]>=option['limit']:return False
+                    subject=q.activity if q.value.get('allocation')=='activity' else None
+                    remote=peer_counts(self.db,settings,q.budget,q.step,q.day,subject)
+                    if self.db.execute(sql,args).fetchone()[0]+remote.get(identity,0)>=option['limit']:return False
                 rows.append((q.budget,q.step,q.day,q.visit,identity,now,q.activity))
             self.db.executemany('INSERT INTO session_choices VALUES (?,?,?,?,?,?,?)',rows)
         except BaseException:

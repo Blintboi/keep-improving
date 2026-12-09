@@ -20,6 +20,10 @@ final class SharedPlan {
             if(!(s.get("sound") instanceof Boolean)||!(s.get("popup") instanceof Boolean))throw new IllegalArgumentException("notice");
             if(mode.equals("clock"))PhoneRules.bounded(s,"clock_minute",0,1439);
             if(mode.equals("sessions"))PhoneRules.bounded(s,"offset",1,10000);
+            if(s.has("session_choice")){
+                if(!mode.equals("sessions"))throw new IllegalArgumentException("choice timing");
+                PhoneOpeningChoice.validate(s.optJSONObject("session_choice"));
+            }
             if(kind.equals("break"))PhoneRules.bounded(s,"break_minutes",1,1440);
             JSONObject targets=s.optJSONObject("targets");
             if(targets!=null)for(String key:PhoneShared.keys(targets)){
@@ -32,7 +36,7 @@ final class SharedPlan {
     }
     static JSONObject project(JSONObject source){
         JSONObject targets=source.optJSONObject("targets"),options=targets==null?null:targets.optJSONObject("android");
-        if(source.has("session_choice")||options!=null&&!options.optBoolean("enabled",true))return null;
+        if(options!=null&&!options.optBoolean("enabled",true))return null;
         JSONObject effective=PhoneRules.copy(source);
         if(options!=null)for(String key:PhoneShared.keys(options))set(effective,key.equals("mode")?"kind":key,options.opt(key));
         JSONObject s=PhoneRules.step();String original=source.optString("id");
@@ -42,10 +46,17 @@ final class SharedPlan {
         if(mode.equals("sessions"))set(s,"sessions",effective.optInt("offset"));
         else if(!mode.equals("clock")){set(s,"seconds",effective.optDouble("offset"));set(s,"minutes",effective.optDouble("offset")/60);}
         set(s,"clock",effective.optInt("clock_minute",1200));set(s,"duration",effective.optInt("break_minutes",5));set(s,"sound",effective.optBoolean("sound"));
+        if(source.has("session_choice")){
+            JSONObject choice=source.optJSONObject("session_choice");
+            try{PhoneOpeningChoice.validate(choice);}catch(IllegalArgumentException ex){return null;}
+            set(s,"session_choice",PhoneRules.copy(choice));
+        }
         set(s,"_source",PhoneRules.copy(source));return s;
     }
     static void apply(JSONObject local,JSONObject value){
-        if(!value.has("plan"))return;JSONObject plan=value.optJSONObject("plan");JSONArray steps=new JSONArray();
+        // Old snapshots can emit null when the editor did not have a plan.
+        // An intentional reset is represented by a real plan with no steps.
+        JSONObject plan=value.optJSONObject("plan");if(plan==null)return;JSONArray steps=new JSONArray();
         if(plan!=null)for(int i=0;i<plan.optJSONArray("steps").length();i++){JSONObject step=project(plan.optJSONArray("steps").optJSONObject(i));if(step!=null)steps.put(step);}
         // Windows save time authorizes eventual closing; Android's covering-only
         // allowance remains its existing phone setting, including active grants.
@@ -67,7 +78,9 @@ final class SharedPlan {
             String mapped=kind.equals("block")?"cover":kind;
             if(before==null||!kind.equals(before.optString("kind"))){set(out,"kind",mapped);out.remove("targets");}
             if(mode.equals("relative"))out.remove("time_mode");else set(out,"time_mode",mode);
-            set(out,"offset",mode.equals("sessions")?s.optInt("sessions",5):mode.equals("clock")?0:s.optDouble("seconds",s.optDouble("minutes")*60));
+            if(s.has("session_choice"))set(out,"session_choice",s.optJSONObject("session_choice"));else out.remove("session_choice");
+            if(mode.equals("sessions"))set(out,"offset",s.optInt("sessions",5));
+            else set(out,"offset",mode.equals("clock")?0:s.optDouble("seconds",s.optDouble("minutes")*60));
             if(mode.equals("clock"))set(out,"clock_minute",s.optInt("clock"));else out.remove("clock_minute");
             JSONObject targets=out.optJSONObject("targets");
             JSONObject options=targets==null?null:targets.optJSONObject("android");
@@ -86,12 +99,12 @@ final class SharedPlan {
             if(source==null&&kind.equals("block")&&plan.optInt("extension_minutes")>0){JSONObject app=new JSONObject();set(app,"mode","cover");set(app,"extension_minutes",0);targets=new JSONObject();set(targets,"app",app);set(out,"targets",targets);}
             converted.put(out);
         }
-        // Keep PC-only site actions and opening choices, invisible to Android.
+        // Keep actions explicitly disabled for Android, without rewriting the desktop plan.
         if(original!=null){List<JSONObject> ordered=new ArrayList<>();for(int i=0;i<converted.length();i++)ordered.add(converted.optJSONObject(i));
             for(int i=0;i<original.optJSONArray("steps").length();i++){JSONObject s=original.optJSONArray("steps").optJSONObject(i);if(project(s)==null&&!represented.contains(s.optString("id")))ordered.add(Math.min(i,ordered.size()),PhoneRules.copy(s));}
             converted=new JSONArray(ordered);
         }
         set(plan,"steps",converted);return plan;
     }
-    private static boolean same(JSONObject a,JSONObject b){for(String k:List.of("kind","mode","minutes","seconds","sessions","clock","duration","sound"))if(!Objects.equals(a.opt(k),b.opt(k)))return false;return true;}
+    private static boolean same(JSONObject a,JSONObject b){for(String k:List.of("kind","mode","minutes","seconds","sessions","clock","duration","sound"))if(!Objects.equals(a.opt(k),b.opt(k)))return false;return Objects.equals(a.optString("session_choice"),b.optString("session_choice"));}
 }

@@ -60,6 +60,9 @@ class WebsiteChoices {
   }
   async setUnmetered(result) {
     const keys=result.unmetered || [];
+    if(typeof choiceAccess!=='undefined' && choiceAccess && !choiceAccess.keys.every(k=>keys.includes(k))) {
+      choiceAccess=null;await setPolicy(policy);rerun=true;
+    }
     if(JSON.stringify(this.visit.unmetered || [])===JSON.stringify(keys))return;
     this.visit.unmetered=keys;
     await chrome.storage.session.set({websiteChoiceVisit:this.visit});
@@ -81,9 +84,10 @@ class WebsiteChoices {
       await chrome.storage.session.set({websiteChoiceVisit:this.visit});
     }
     const relevant=key && this.rule(host,policy);
-    const regular=host && siteDecision(host,policy,blockedTabs[tab?.id]?.token || '').kind;
+    const regular=host && tabDecision(tab?.id,host,blockedTabs[tab?.id]?.token || '').kind;
     this.pending=null;
-    if(!relevant || regular) {if(tab)await this.hide(tab.id);return;}
+    const eligible=regular && purposeOnly(host,policy,blockedTabs[tab?.id]?.token || '').length;
+    if(!relevant || regular && !eligible) {if(tab)await this.hide(tab.id);return;}
     if(relevant.requires_desktop) {await this.defer(tab.id);return;}
     if(this.visit.deferred) {await this.hide(tab.id,true);return;}
     const data={browser,domain:host,visit:this.visit.token};
@@ -92,15 +96,21 @@ class WebsiteChoices {
     catch {await this.defer(tab.id);return;}
     if(!result || !Object.hasOwn(result,'choice')) {await this.defer(tab.id);return;}
     const current=await activeTab();
-    if(!current || current.id!==tab.id || publicHost(current)!==host) return;
+    if(!current || current.id!==tab.id || current.url!==tab.url) return;
     await this.setUnmetered(result);
-    if(result && !result.choice) {await this.hide(tab.id,true);return;}
+    if(!result.choice) {
+      if(eligible && !result.blocked)
+        await grantChoiceAccess(current,host,blockedTabs[tab.id]?.token || '',result.unmetered || []);
+      await this.hide(tab.id,true);return;
+    }
     const value={...result.choice,visit:this.visit.token,language:policy.language || 'en'};
-    this.pending={tabId:tab.id,host,data,value};
+    this.pending={tabId:tab.id,url:tab.url,host,data,value};
     // A content script caches unchanged renders; this also heals a full page navigation.
     // A closing/navigating tab or a protected document may reject injection.
     // That is local to this tab; it must never trigger global offline blocking.
-    try {await this.send(tab.id,value);}
+    try {
+      if(!(await this.send(tab.id,value))?.ok)throw Error('Purpose cover did not render');
+    }
     catch {
       // A replacement document may not accept the overlay. Retry on sync,
       // counting its media normally until a content script displays the question.
@@ -109,6 +119,26 @@ class WebsiteChoices {
     }
     this.cleaned.delete(tab.id);
     if(this.showing.get(tab.id)!==host){this.showing.set(tab.id,host);await chrome.storage.session.set({websiteChoiceShowing:[...this.showing]});}
+  }
+  blocked(tab,record,browser,pairing,message) {
+    return this.run(async()=>{
+      await this.load();
+      const key=browser+':'+record.host;
+      if(this.visit?.key!==key) {
+        this.visit={key,token:crypto.randomUUID().replaceAll('-','')};
+        await chrome.storage.session.set({websiteChoiceVisit:this.visit});
+      }
+      const data={browser,domain:record.host,visit:this.visit.token};
+      const status=await this.call(pairing,'choices.status',data);
+      let result=status;
+      if(message.action==='choice.blocked.accept') {
+        if(!status.choice || status.choice.budget!==message.budget || status.choice.step!==message.step ||
+           message.visit!==this.visit.token)return {accepted:false};
+        result=await this.call(pairing,'choices.choose',{...data,budget:message.budget,step:message.step,choice:message.choice});
+      }
+      await this.setUnmetered(result);
+      return result.choice ? {...result,choice:{...result.choice,visit:this.visit.token}} : result;
+    });
   }
   choose(message,sender,pairing) {
     return this.run(()=>this.accept(message,sender,pairing));
@@ -131,7 +161,7 @@ class WebsiteChoices {
         if(!status?.choice){await this.hide(tab.id);return {ok:false};}
         const active=await activeTab();
         if(active?.id!==tab.id || publicHost(active)!==host)return {ok:false};
-        pending=this.pending={tabId:tab.id,host,data,value:{...status.choice,language:message.language || 'en'}};
+        pending=this.pending={tabId:tab.id,url:tab.url,host,data,value:{...status.choice,language:message.language || 'en'}};
       }
     }
     if(!pending || pending.value.offline || tab.id!==pending.tabId || publicHost(tab)!==pending.host || message.visit!==pending.data.visit ||
@@ -147,7 +177,12 @@ class WebsiteChoices {
       if(result.choice) {
         const value={...result.choice,visit:pending.data.visit,language:pending.value.language};
         this.pending={...pending,value};await this.send(pending.tabId,value);
-      } else {this.pending=null;await this.hide(pending.tabId);}
+      } else {
+        const token=blockedTabs[current.id]?.token || '';
+        if(tabDecision(current.id,pending.host,token).kind &&
+            !await grantChoiceAccess(current,pending.host,token,result.unmetered || []))return {ok:false};
+        this.pending=null;await this.hide(pending.tabId);
+      }
     }
     return {ok:true};
   }

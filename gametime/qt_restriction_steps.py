@@ -24,7 +24,7 @@ class StepCard(QWidget):
         elif self.kind.findData(current)<0:
             scopes=owner.target_types()
             names={'app':{'close':'Close application','minimize':'Minimize application'},'site':{'close':'Close browser tab','minimize':'Blocking overlay'}}
-            name=names[scopes[0]].get(current,NAMES[current]) if len(scopes)==1 else NAMES[current]
+            name=names.get(scopes[0],{}).get(current,NAMES[current]) if len(scopes)==1 else NAMES[current]
             self.legacy_kind=current; self.kind.addItem(t('Previous: {action}',action=t(name)),current)
             self.kind.view().setRowHidden(self.kind.count()-1,True)
         self.kind.setCurrentIndex(self.kind.findData(current)); heading.addWidget(self.kind,1)
@@ -83,7 +83,7 @@ class StepCard(QWidget):
         clock=self.value.get('time_mode')=='clock'; sessions=self.value.get('time_mode')=='sessions'; legacy=self.value.get('time_mode') not in ('usage','clock','sessions'); t=self.owner.app.t
         choosing=sessions and bool(self.value.get('session_choice'))
         desktop=any(scope in self.targets for scope in ('app','site'))
-        self.choices.setVisible(sessions and desktop); self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
+        self.choices.setVisible(sessions); self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
         self.old_time.setVisible(legacy); self.convert_time.setVisible(legacy)
         self.minutes.setVisible(not clock and not sessions); self.clock_time.setVisible(clock); self.session_limit.setVisible(sessions); self.clock_note.setVisible(clock or sessions)
         self.time_label.setText(t('Daily action time' if clock else 'Allowed sessions' if sessions else 'After use (minutes)'))
@@ -178,10 +178,11 @@ class RestrictionBlocks(QWidget):
         self.legacy_restrict_card=self.legacy_card('Minimize game','restriction_seconds',self.remove_legacy_restriction)
         self.legacy_single_card=self.single_legacy_card()
         self.empty=label('','muted'); self.empty.setWordWrap(True); body.addWidget(self.empty)
-        actions=QHBoxLayout();actions.addWidget(label(t('Add action'),'muted')); self.add_step=button(t('Warning'),lambda:self.add('notify'))
-        self.add_step.setIcon(glyph('plus')); actions.addWidget(self.add_step)
+        actions=QHBoxLayout();actions.addWidget(label(t('Add action'),'muted'))
+        self.add_restriction=button(t('Restriction'),lambda:self.add('restrict'),'primary')
+        self.add_restriction.setIcon(glyph('plus')); actions.addWidget(self.add_restriction)
         self.add_break=button(t('Break'),lambda:self.add('break'));actions.addWidget(self.add_break)
-        self.add_restriction=button(t('Restriction'),lambda:self.add('restrict'));actions.addWidget(self.add_restriction)
+        self.add_step=button(t('Warning'),lambda:self.add('notify'));actions.addWidget(self.add_step)
         self.restore=button(t('Restore previous settings'),self.restore_legacy,'quiet'); actions.addWidget(self.restore)
         actions.addStretch(); body.addLayout(actions)
         outer.addWidget(self.body)
@@ -286,6 +287,11 @@ class RestrictionBlocks(QWidget):
         if not rule or not rule['members']: return True
         return any(m['kind'] in ('game','app','android') or m['kind']=='category' and m['value'] in ('games','apps') for m in rule['members'])
 
+    def has_single_member(self):
+        if self.key and self.key.startswith('game:'): return True
+        rule=self.editor.rule(self.key)
+        return bool(rule and len(rule['members'])==1 and rule['members'][0]['kind']!='category')
+
     def target_types(self):
         result=['app'] if self.is_application_budget() else []
         rule=self.editor.rule(self.key)
@@ -301,7 +307,8 @@ class RestrictionBlocks(QWidget):
         if plan is None:
             plan=new_plan(legacy=True); self.editor.restriction_plans[self.key]=plan; self.set_budget(self.key); self.editor.controls()
         if len(plan['steps'])>=20: return
-        value=step(kind,self.base_limit(),sound=kind=='notify',popup=kind=='notify',usage=True)
+        # Start with a reversible cover, not the legacy close/minimize behavior.
+        value=step('cover' if kind=='restrict' else kind,self.base_limit(),sound=kind=='notify',popup=kind=='notify',usage=True)
         if self.target_types()==['android']:
             value['targets']={'app':{'enabled':False},'site':{'enabled':False},'android':{'enabled':True}}
         plan['steps'].append(value); self._card(value); self.changed(); self.refresh_state(); self.refresh_order()

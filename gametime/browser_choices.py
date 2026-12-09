@@ -25,8 +25,11 @@ def request(app,data,choose=False):
     atom=('','',host);keys=runtime.matching(atom)
     base=app.wellbeing.policy(app.focus.policy(app.settings.wellbeing_rules),datetime.now().astimezone(),runtime.delegated_website_rules())
     blocked=base['active'] and (any(matches(host,h) for h in base['block']) or base['mode']=='allowlist' and not any(matches(host,h) for h in base['allow']))
-    if blocked or any(runtime.state.action(key,'site:'+host) for key in keys):
-        runtime.choices.web_visits.pop(data['browser'],None)
+    subject='site:'+host
+    covers={key for key in keys if runtime.state.action(key,subject)}
+    switchable={key for key in covers if runtime.state.usage_choice_cover(key,subject)}
+    if blocked or covers-switchable:
+        runtime.choices.remember_web_exemptions(data['browser'],host,token,())
         return dict(accepted=False,choice=None,blocked=True)
     pending=[];selected=None;accepted=False;unmetered=set()
     for key in keys:
@@ -48,14 +51,20 @@ def request(app,data,choose=False):
         group=selected.matching(pending)
         accepted=ledger.choose_group(group,data['choice'],runtime.state.now)
         if accepted:
+            from .shared_choices import shared
+            if any(shared(app.settings.budget_devices.get(q.budget),app.settings) for q in group):
+                app.schedule_statistics_event()
             pending=[q for q in pending if q not in group]
             unmetered.update(q.budget for q in group if not counts_time(q.value,ledger.recorded(q)))
     choice=None
+    if switchable-set(unmetered) and not pending:
+        runtime.choices.remember_web_exemptions(data['browser'],host,token,())
+        return dict(accepted=False,choice=None,blocked=True)
     if pending:
         first=pending[0];group=first.matching(pending)
         choice=dict(budget=first.budget,step=first.step,name=' · '.join(dict.fromkeys(q.name for q in group)),
                     question=first.value['question'],allocation=first.value.get('allocation','shared'),grouped=len(group)>1,
                     options=ledger.group_options(group))
     exemptions=sorted(unmetered) if not choice else []
-    runtime.choices.web_visits[data['browser']]=(host,token,tuple(exemptions))
+    runtime.choices.remember_web_exemptions(data['browser'],host,token,exemptions)
     return dict(accepted=accepted,choice=choice,blocked=False,unmetered=exemptions)

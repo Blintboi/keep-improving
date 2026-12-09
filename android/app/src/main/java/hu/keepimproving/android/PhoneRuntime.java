@@ -14,24 +14,36 @@ final class PhoneRuntime {
     private static boolean recovered;
     static final String CHANGED="hu.keepimproving.android.STATE_CHANGED";
     record BudgetView(JSONObject rule,long used,PhoneRules.Result result,long sessions) { BudgetView(JSONObject rule,long used,PhoneRules.Result result){this(rule,used,result,0);} }
-    record Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups) {
+    record Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups,boolean siteOnly) {
+        Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups){this(pkg,blocked,focus,pause,title,until,allowance,groups,false);}
         static Decision clear(String pkg){return new Decision(pkg,false,false,false,"",0,0,List.of());}
     }
-    record State(JSONObject focus,JSONObject config,List<BudgetView> budgets,JSONArray reminders,int rounds,long next,Decision decision) {}
+    record State(JSONObject focus,JSONObject config,List<BudgetView> budgets,JSONArray reminders,int rounds,long next,Decision decision,PhoneOpeningChoice.Question question) {
+        State(JSONObject focus,JSONObject config,List<BudgetView> budgets,JSONArray reminders,int rounds,long next,Decision decision){
+            this(focus,config,budgets,reminders,rounds,next,decision,null);
+        }
+    }
     static PhoneFocus.Time now(Context context) {return new PhoneFocus.Time(System.currentTimeMillis(),SystemClock.elapsedRealtime(),Settings.Global.getInt(context.getContentResolver(),Settings.Global.BOOT_COUNT,0));}
     static String day(PhoneStore store,long now){return PhoneRules.day(now,(int)store.number("day_start",0),ZoneId.systemDefault());}
     static boolean game(Context context,PhoneStore store,String pkg) {
-        if(PhoneRules.contains(PhoneRules.array(store.get("nongame_apps","[]")),pkg))return false;
-        if(PhoneRules.contains(PhoneRules.array(store.get("game_apps","[]")),pkg))return true;
+        return game(context,pkg,PhoneRules.array(store.get("game_apps","[]")),PhoneRules.array(store.get("nongame_apps","[]")));
+    }
+    static boolean game(Context context,String pkg,JSONArray games,JSONArray nongames) {
+        if(PhoneRules.contains(nongames,pkg))return false;
+        if(PhoneRules.contains(games,pkg))return true;
         try{return context.getPackageManager().getApplicationInfo(pkg,0).category==android.content.pm.ApplicationInfo.CATEGORY_GAME;}catch(Exception e){return false;}
     }
     static State refresh(Context context,boolean startup) {
         try(PhoneStore store=new PhoneStore(context)) {
-            if(!recovered){recovered=true;store.getWritableDatabase().execSQL("UPDATE coverage SET finish=? WHERE finish=0",new Object[]{System.currentTimeMillis()});}
+            if(!recovered){
+                store.getWritableDatabase().execSQL("UPDATE coverage SET finish=? WHERE finish=0 AND id<>?",new Object[]{System.currentTimeMillis(),ShieldService.activeCoverId()});
+                store.restoreCachedChoiceTime();recovered=true;
+            }
             PhoneUsage.collect(context,store);
             PhoneFocus.Time time=now(context);int renewal=(int)store.number("day_start",0);ZoneId zone=ZoneId.systemDefault();String day=day(store,time.wall());
             JSONObject config=store.json("focus_config",PhoneFocus.defaults()),focus=store.json("focus_timer",PhoneFocus.state(config));
             JSONArray rules=store.rules("budget"),reminders=store.rules("reminder");List<PhoneRules.Notice> notices=new ArrayList<>();List<PhoneFocus.Completion> completions=new ArrayList<>();List<BudgetView> views=new ArrayList<>();
+            long visitNumber=ShieldService.visitNumber();
             String pkg=ShieldService.foregroundPackage();if(pkg.isEmpty())pkg=store.get("active","");
             boolean interactive=context.getSystemService(PowerManager.class).isInteractive()&&!context.getSystemService(KeyguardManager.class).isKeyguardLocked();
             BraveSiteService.Window window=BraveSiteService.window();
@@ -40,10 +52,16 @@ final class PhoneRuntime {
             if(!interactive||AppCatalog.safe(context,pkg))pkg="";boolean game=game(context,store,pkg);
             boolean braveEnabled=BraveSiteTracker.active(context,store);
             String braveHost=braveEnabled&&pkg.equals(BraveSiteTracker.PACKAGE)?BraveSiteTracker.current(store,time.wall()):"";
-            long next=Long.MAX_VALUE;Decision decision=Decision.clear(pkg);List<String> blocked=new ArrayList<>(),breaks=new ArrayList<>();String title="";long until=0;int allowance=60;
+            boolean protection=store.get("enabled","false").equals("true")&&ShieldService.connected();
+            boolean eligible=protection&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg);
+            PhoneOpeningChoice.begin(eligible?pkg:"",eligible?braveHost:"",systemPanel,visitNumber);
+            ShieldTargets targets=protection?new ShieldTargets(store):null;
+            long next=Long.MAX_VALUE;Decision decision=Decision.clear(pkg);List<String> blocked=new ArrayList<>(),breaks=new ArrayList<>();String title="";long until=0;int allowance=60;boolean packageBlocked=false;
             var db=store.getWritableDatabase();db.beginTransaction();
             try {
                 PhoneFocus.advance(focus,config,time,renewal,zone,completions,notices);
+                boolean focusWork=focus.optBoolean("running")&&focus.optString("phase").equals("work");
+                if(targets!=null&&focusWork)targets.addPackages(config.optJSONArray("apps"));
                 for(var c:completions)db.execSQL("INSERT OR IGNORE INTO focus_rounds VALUES (?,?,?,?)",new Object[]{c.day(),c.token(),c.round(),c.at()});
                 store.put("focus_timer",focus.toString());
                 if(focus.optBoolean("running"))next=time.wall()+focus.optLong("remaining");
@@ -57,20 +75,32 @@ final class PhoneRuntime {
                     }
                     long sessions=PhoneRules.sessionSteps(effective)?PhoneShared.sessions(store,rule,time.wall()):0;
                     var result=PhoneRules.evaluate(effective,state,used,sessions,time.wall(),ruleRenewal,zone,matches&&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&store.get("enabled","false").equals("true"),notices);
+                    if(targets!=null&&(result.blocked()||PhoneOpeningChoice.hasQuestion(effective)
+                            &&PhoneRules.active(effective,PhoneRules.day(time.wall(),ruleRenewal,zone))
+                            ||focusWork&&PhoneRules.contains(config.optJSONArray("groups"),id)))targets.add(effective);
                     store.put("budget:"+id,state.toString());views.add(new BudgetView(rule,used,result,sessions));
                     if(rule.optBoolean("enabled",true))next=Math.min(next,result.next());
                     boolean granted=!(rule.optBoolean("limit")&&rule.optInt("minutes")==0)&&pkg.equals(state.optString("grantPackage"))&&state.optLong("grantUntil")>time.wall();
-                    if(matches&&result.blocked()&&!granted) {
+                    boolean askAfterUse=result.usageCover()&&matches;
+                    boolean free=eligible&&matches&&(!result.blocked()||result.pause()||askAfterUse)&&
+                            PhoneOpeningChoice.consider(store,effective,pkg,game,braveHost,PhoneRules.day(time.wall(),ruleRenewal,zone),time.wall(),result.pause()||askAfterUse,askAfterUse);
+                    if(matches&&result.blocked()&&!granted&&!free) {
+                        if((result.pause()||askAfterUse)&&eligible&&PhoneOpeningChoice.pending()!=null&&PhoneOpeningChoice.pending().budget().equals(id))continue;
+                        packageBlocked|=PhoneRules.matches(rule,pkg,game);
                         if(result.pause()){breaks.add(id);until=Math.max(until,result.until());if(title.isEmpty())title=rule.optString("name");}
                         else {blocked.add(id);title=rule.optString("name");allowance=Math.min(allowance,result.allowance()?rule.optInt("allowance"):0);}
                     }
                 }
-                boolean focusBlock=focus.optBoolean("running")&&focus.optString("phase").equals("work")&&PhoneRules.contains(config.optJSONArray("apps"),pkg);
-                if(focus.optBoolean("running")&&focus.optString("phase").equals("work"))for(var view:views)if(PhoneRules.contains(config.optJSONArray("groups"),view.rule.optString("id"))&&(PhoneRules.matches(view.rule,pkg,game)||BraveSiteTracker.matches(view.rule,braveHost)))focusBlock=true;
+                boolean packageFocus=focusWork&&PhoneRules.contains(config.optJSONArray("apps"),pkg),siteFocus=false;
+                if(focusWork)for(var view:views)if(PhoneRules.contains(config.optJSONArray("groups"),view.rule.optString("id"))){
+                    packageFocus|=PhoneRules.matches(view.rule,pkg,game);siteFocus|=BraveSiteTracker.matches(view.rule,braveHost);
+                }
+                boolean focusBlock=packageFocus||siteFocus;
+                boolean siteOnly=siteEscape(pkg,braveHost,packageBlocked||packageFocus);
                 if(!pkg.isEmpty()) {
-                    if(focusBlock)decision=new Decision(pkg,true,true,false,"",time.wall()+focus.optLong("remaining"),0,List.of());
-                    else if(!blocked.isEmpty())decision=new Decision(pkg,true,false,false,title,0,allowance,blocked);
-                    else if(!breaks.isEmpty())decision=new Decision(pkg,true,false,true,title,until,0,breaks);
+                    if(focusBlock)decision=new Decision(pkg,true,true,false,"",time.wall()+focus.optLong("remaining"),0,List.of(),siteOnly);
+                    else if(!blocked.isEmpty())decision=new Decision(pkg,true,false,false,title,0,allowance,blocked,siteOnly);
+                    else if(!breaks.isEmpty())decision=new Decision(pkg,true,false,true,title,until,0,breaks,siteOnly);
                 }
                 int rounds=PhoneCompanion.rounds(store,day);
                 next=Math.min(next,PhoneCompanion.notices(store,time.wall(),notices));
@@ -88,7 +118,8 @@ final class PhoneRuntime {
                 }
                 db.setTransactionSuccessful();
             } finally {db.endTransaction();}
-            State result=new State(focus,config,views,reminders,PhoneCompanion.rounds(store,day),next,decision);
+            State result=new State(focus,config,views,reminders,PhoneCompanion.rounds(store,day),next,decision,decision.blocked()?null:PhoneOpeningChoice.pending());
+            ShieldService.setTargets(targets);
             PhoneAlarms.schedule(context,next);PhoneNotifications.deliver(context,store);PhoneNotifications.timer(context,focus);
             String cardHost=braveEnabled&&BraveSiteTracker.PACKAGE.equals(cardPackage)
                     ?BraveSiteTracker.current(store,time.wall()):"";
@@ -96,6 +127,9 @@ final class PhoneRuntime {
                     game,cardHost,time.wall(),systemPanel);
             return result;
         }
+    }
+    static boolean siteEscape(String pkg,String host,boolean packageBlocked){
+        return BraveSiteTracker.PACKAGE.equals(pkg)&&!host.isEmpty()&&!packageBlocked;
     }
     static String budgetCardPackage(String foreground,BraveSiteService.Window window) {
         // Prefer a fresh Brave root over a stale System UI foreground event, only for the card.

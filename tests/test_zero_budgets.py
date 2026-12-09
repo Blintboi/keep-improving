@@ -75,7 +75,7 @@ class ZeroInterfaceTests(unittest.TestCase):
     def test_custom_zero_blocks_both_types_without_actions_and_releases(self):
         members=[target('game',self.games[0].id),target('site','example.com')]
         self.app.open_budget(members=members); editor=self.app.budget_editor; key=editor.current
-        editor.minutes.setValue(0); self.app.save_budgets()
+        editor.usage_limit.setChecked(True); editor.minutes.setValue(0); self.app.save_budgets()
         self.assertFalse(self.app.budget_error.text()); self.assertNotIn(key,self.app.settings.restriction_plans)
         editor.show_editor(key); self.assertEqual(editor.minutes.value(),0); self.assertFalse(editor.zero_limit_note.isHidden())
         runtime=self.app.restrictions
@@ -115,7 +115,7 @@ class ZeroInterfaceTests(unittest.TestCase):
         from gametime.browser_activity import BrowserBridge
         self.app.browser_bridge=BrowserBridge(self.store,port=0)
         self.app.open_budget(member=target('site','example.com')); editor=self.app.budget_editor; key=editor.current
-        editor.minutes.setValue(0); self.app.save_budgets()
+        editor.usage_limit.setChecked(True); editor.minutes.setValue(0); self.app.save_budgets()
         bridge=self.app.browser_bridge
         def receive():
             request=Request(f'http://127.0.0.1:{bridge.port}/activity',data=json.dumps(
@@ -130,7 +130,7 @@ class ZeroInterfaceTests(unittest.TestCase):
 
     def test_zero_individual_game_reopens_as_zero_and_exclusion_still_applies(self):
         gid=self.games[0].id; self.app.open_budget(member=target('game',gid)); editor=self.app.budget_editor
-        editor.minutes.setValue(0); self.app.save_budgets(); self.assertFalse(self.app.budget_error.text())
+        editor.usage_limit.setChecked(True); editor.minutes.setValue(0); self.app.save_budgets(); self.assertFalse(self.app.budget_error.text())
         editor.show_editor('game:'+gid); self.assertEqual(editor.minutes.value(),0)
         runtime=self.app.restrictions; runtime.prepare(datetime.now().astimezone())
         self.assertEqual(runtime.state.action('game:'+gid,'app:fixture.exe'),'cover')

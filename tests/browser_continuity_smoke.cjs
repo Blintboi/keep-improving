@@ -5,6 +5,9 @@ const assert=require('node:assert/strict');
 async function until(fn,label,timeout=30000) {const end=Date.now()+timeout;while(Date.now()<end){const result=await fn().catch(()=>null);if(result)return result;await delay(150);}throw Error('Timed out: '+label);}
 (async()=>{
   const [browserPath,pythonPath]=process.argv.slice(2),report=path.resolve(process.argv[4] || 'test-reports/browser-continuity-2400/browser');
+  const liveExpiry=process.argv.includes('--live-expiry');
+  const navigation=process.argv.includes('--navigation');
+  const usageChoice=navigation || liveExpiry || process.argv.includes('--usage-choice');
   await fs.mkdir(report,{recursive:true});
   // A new run uses a new subfolder so failed evidence is retained.
   const run=await fs.mkdtemp(path.join(report,'run-')),root=await fs.mkdtemp(path.join(os.tmpdir(),'gtm-continuity-'));
@@ -14,6 +17,9 @@ async function until(fn,label,timeout=30000) {const end=Date.now()+timeout;while
   const stopFixture=async()=>{await fs.writeFile(path.join(run,'stop-fixture'),'stop');await until(()=>Promise.resolve(fixture.exitCode!==null),'desktop stopped',15000);await fs.rm(path.join(run,'stop-fixture'));};
   const status=async()=>JSON.parse(await fs.readFile(path.join(run,'status.json'),'utf8'));
   try {
+    if(usageChoice)await fs.writeFile(path.join(run,'usage-choice-test'),'enabled');
+    if(navigation)await fs.writeFile(path.join(run,'navigation-test'),'enabled');
+    if(liveExpiry)await fs.writeFile(path.join(run,'live-expiry'),'enabled');
     startFixture();const pairing=await until(async()=>JSON.parse(await fs.readFile(path.join(run,'fixture.json'),'utf8')),'desktop fixture');
     const profile=path.join(root,'profile');
     browser=spawn(browserPath,[`--user-data-dir=${profile}`,'--headless=new','--remote-debugging-port=0','--enable-unsafe-extension-debugging','--no-first-run','--no-default-browser-check','--disable-background-networking','about:blank'],{windowsHide:true,stdio:'ignore'});
@@ -31,9 +37,99 @@ async function until(fn,label,timeout=30000) {const end=Date.now()+timeout;while
     await worker.evaluate(`chrome.storage.local.set({pairing:${JSON.stringify({port:pairing.port,token:pairing.token})},browser:'brave'})`);
     await until(async()=>{await worker.evaluate('sync()');return worker.evaluate('!!continuity.model?.value.snapshot?.path');},'initial snapshot');
     const web=await connection.call('Target.createTarget',{url:'about:blank'});page=await targetPage(web.targetId);
-    page.on('Fetch.requestPaused',params=>page.call('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('<!doctype html><title>Continuity fixture</title><h1>Browser activity fixture</h1>').toString('base64')}).catch(()=>{}));
-    await page.call('Fetch.enable',{patterns:[{urlPattern:'https://example.com/*',requestStage:'Request'}]});
+    page.on('Fetch.requestPaused',params=>{
+      const serverRedirect=navigation && new URL(params.request.url).pathname==='/redirect';
+      const markup='<!doctype html><title>Continuity fixture</title><h1>Browser activity fixture</h1><a id="direct" href="https://example.net/direct">Second site</a><a id="new" href="https://example.net/new" target="_blank">New tab</a><a id="redirect" href="https://example.com/redirect">Redirect to second site</a>';
+      return page.call('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:serverRedirect?302:200,responseHeaders:serverRedirect?[{name:'Location',value:'https://example.net/landing'}]:[{name:'Content-Type',value:'text/html'}],body:Buffer.from(serverRedirect?'':markup).toString('base64')}).catch(()=>{});
+    });
+    await page.call('Fetch.enable',{patterns:[{urlPattern:'https://example.com/*',requestStage:'Request'},{urlPattern:'https://example.net/*',requestStage:'Request'}]});
     await page.call('Page.navigate',{url:'https://example.com/continuity'});await page.call('Page.bringToFront');
+    if(navigation) {
+      const covered=async (client,name)=>{
+        await until(async()=>{await worker.evaluate('sync()');return client.evaluate(`location.protocol==='chrome-extension:' && document.querySelector('#reason')?.textContent===${JSON.stringify(name)} && !!document.querySelector('#opening-choices button:not(:disabled)')`);},name+' cover',12000);
+      };
+      const work=async client=>client.evaluate("document.querySelector('#opening-choices button:not(:disabled)').click()");
+      await covered(page,'Offline website budget');await work(page);
+      await until(()=>page.evaluate("location.hostname==='example.com' && !!document.querySelector('#direct')"),'first site opens');
+      await page.evaluate("document.querySelector('#direct').click()");
+      await covered(page,'Second website budget');
+      const history=await page.call('Page.getNavigationHistory');
+      console.log('Blocked link reaches second rule. History:',history.currentIndex,history.entries.map(e=>e.url));
+      await page.call('Page.navigateToHistoryEntry',{entryId:history.entries[history.currentIndex-1].id});
+      await until(async()=>{await worker.evaluate('sync()');return page.evaluate("location.hostname==='example.com' && !!document.querySelector('#new')");},'one Back step returns to previously admitted first site');
+      console.log('Back reaches first site');
+      const old=new Set((await targets()).map(t=>t.id));
+      await page.evaluate("document.querySelector('#new').click()",true);
+      const newTab=await until(async()=>(await targets()).find(t=>t.type==='page' && !old.has(t.id)),'new tab target');
+      const newPage=await cdp(newTab.webSocketDebuggerUrl);
+      try { await newPage.call('Page.bringToFront');await covered(newPage,'Second website budget'); }
+      finally {newPage.close();await connection.call('Target.closeTarget',{targetId:newTab.id});}
+      await page.call('Page.bringToFront');
+      await until(async()=>await page.evaluate("!!document.querySelector('#redirect') && !document.querySelector('#keep-improving-opening-choice')"),'original page still usable');
+      await page.evaluate("document.querySelector('#redirect').click()");
+      await covered(page,'Second website budget');
+      await work(page);
+      await until(()=>page.evaluate("location.hostname==='example.net' && location.pathname==='/landing' && !!document.querySelector('h1')"),'restores actual redirect destination');
+      const result={passed:true,direct:true,back:true,newTab:true,serverRedirect:true,restoredDestination:true};
+      await fs.writeFile(path.join(run,'result.json'),JSON.stringify(result));console.log(JSON.stringify(result));return;
+    }
+    if(usageChoice) {
+      const activeState=()=>worker.evaluate('({tab:websiteChoices.pending?.tabId,options:websiteChoices.pending?.value.options,visit:websiteChoices.visit?.token})');
+      const readChoice=()=>page.evaluate("location.protocol==='chrome-extension:' && document.getElementById('heading')?.textContent==='Why are you opening this?' && [...document.querySelectorAll('#opening-choices button')].map(b=>[b.firstChild.textContent,b.disabled,b.querySelector('small')?.textContent])");
+      const clickInline=async label=>{
+        const {root}=await page.call('DOM.getDocument',{depth:-1,pierce:true});
+        function visit(n){if(n.nodeName==='BUTTON' && n.children?.[0]?.nodeValue===label)return n;return [...n.children||[],...n.shadowRoots||[]].map(visit).find(Boolean);}
+        const node=visit(root);assert.ok(node, label);
+        const {object}=await page.call('DOM.resolveNode',{nodeId:node.nodeId});
+        await page.call('Runtime.callFunctionOn',{objectId:object.objectId,functionDeclaration:'function(){this.click();}'});
+      };
+      if(liveExpiry) {
+        await until(async()=>{await worker.evaluate('sync()');return (await activeState()).tab;},'normal purpose overlay');
+        await page.evaluate("window.originalDocument='kept'");
+        await clickInline('Just checking');
+        await until(async()=>!await page.evaluate("!!document.querySelector('#keep-improving-opening-choice')"),'metered answer accepted');
+        await fs.writeFile(path.join(run,'scenario.json'),JSON.stringify({expiry:true}));
+        await until(async()=>{await worker.evaluate('sync()');return (await activeState()).options?.some(o=>o.locked_until<0);},'same-document expiry asks for a fresh purpose');
+      } else {
+        await until(async()=>{await worker.evaluate('sync()');return readChoice();},'expired cover asks before loading website');
+      }
+      const visit=(await activeState()).visit;
+      // The final metered sample can straddle the threshold. Establish the
+      // baseline after the cover has suspended further measurement.
+      await delay(2150);await worker.evaluate('sync()');
+      const usedAtCover=(await status()).web_used;
+      assert.ok(liveExpiry ? usedAtCover>=600 && usedAtCover<603 : usedAtCover===600);
+      for(let i=0;i<3;i++) {
+        await delay(2150);await worker.evaluate('sync()');
+        assert.equal((await activeState()).visit,visit);
+        if(liveExpiry) {
+          const state=await activeState();assert.ok(state.options.some(o=>o.id==='checking' && o.locked_until<0));
+          assert.equal(await page.evaluate('window.originalDocument'),'kept');
+        } else {
+          assert.deepEqual(await readChoice(),[['For work',false,'Unlimited'],['Just checking',true,'2 of 2 visits left today · Daily time used up']]);
+          await page.evaluate("document.querySelectorAll('#opening-choices button')[1].click()");
+          assert.equal(await page.evaluate("document.querySelector('#extra').hidden"),true);
+        }
+      }
+      const unanswered=await status();assert.equal(unanswered.web_used,usedAtCover);
+      assert.deepEqual(unanswered.answers,liveExpiry?[['checking',1]]:[]);
+      if(liveExpiry)await clickInline('For work');
+      else await page.evaluate("document.querySelector('#opening-choices button').click()");
+      await until(async()=>{await worker.evaluate('sync()');return page.evaluate("location.hostname==='example.com' && !document.querySelector('#keep-improving-opening-choice')");},'work opens website');
+      for(let i=0;i<3;i++) {
+        await delay(2150);await worker.evaluate('sync()');
+        assert.equal(await page.evaluate('location.hostname'),'example.com');
+        assert.equal((await activeState()).visit,visit);
+        if(liveExpiry)assert.equal(await page.evaluate('window.originalDocument'),'kept');
+      }
+      await page.call('Page.navigate',{url:'https://example.com/another-path'});
+      await until(async()=>await page.evaluate("location.pathname==='/another-path' && !document.querySelector('#keep-improving-opening-choice')"),'same host navigation stays admitted');
+      const after=await status();assert.equal(after.web_used,usedAtCover);assert.deepEqual(after.answers,liveExpiry?[['checking',1],['work',1]]:[['work',1]]);
+      await fs.writeFile(path.join(run,'scenario.json'),JSON.stringify({hard_focus:true}));
+      await until(async()=>{await worker.evaluate('sync()');return page.evaluate("location.protocol==='chrome-extension:' && !document.querySelector('#opening-choices button')");},'unrelated Focus is still enforced');
+      const result={passed:true,checkedAt600:true,stableAcrossRefresh:true,liveExpiry,sameHostNavigation:true,countedOptionLocked:true,hardFocusStillBlocks:true,profile:run};
+      await fs.writeFile(path.join(run,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));return;
+    }
     await delay(1200);await worker.evaluate('sync()');
     const online=await status();
     await fs.writeFile(path.join(run,'scenario.json'),JSON.stringify({remaining:7,budget:online.wellbeing+6}));
@@ -74,7 +170,7 @@ async function until(fn,label,timeout=30000) {const end=Date.now()+timeout;while
       replay_preserved_totals:true,offline_website_seconds:gained,elapsed_seconds:elapsed,profile:run};
     await fs.writeFile(path.join(run,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
   } catch(error) {
-    if(worker) console.log(await worker.evaluate('({busy,connected:continuity.connected,snapshot:!!continuity.model?.value.snapshot,error:continuity.error,records:continuity.model?.value.records.length})').catch(()=>null));
+    if(worker) console.log(await worker.evaluate('({busy,connected:continuity.connected,snapshot:!!continuity.model?.value.snapshot,error:continuity.error,records:continuity.model?.value.records.length,restrictions:policy.restrictions})').catch(()=>null));
     if(page) {console.log(await page.evaluate('document.body.innerText').catch(()=>null));const shot=await page.call('Page.captureScreenshot',{format:'png'}).catch(()=>null);if(shot)await fs.writeFile(path.join(run,'failure.png'),Buffer.from(shot.data,'base64'));}
     console.log('Evidence: '+run);throw error;
   } finally {
@@ -91,5 +187,5 @@ async function cdp(url) {
   socket.onmessage=event=>{const reply=JSON.parse(event.data);if(reply.method){listeners.get(reply.method)?.(reply.params);return;}const item=requests.get(reply.id);if(!item)return;requests.delete(reply.id);clearTimeout(item.timer);reply.error?item.reject(Error(JSON.stringify(reply.error))):item.resolve(reply.result);};
   socket.onclose=()=>{for(const item of requests.values()){clearTimeout(item.timer);item.reject(Error('Target closed'));}requests.clear();};
   return {close:()=>socket.close(),on:(name,fn)=>listeners.set(name,fn),call(method,params={}){return new Promise((resolve,reject)=>{const request=++id,timer=setTimeout(()=>{requests.delete(request);reject(Error('CDP timeout: '+method));},15000);requests.set(request,{resolve,reject,timer});socket.send(JSON.stringify({id:request,method,params}));});},
-    async evaluate(expression){const value=await this.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(value.exceptionDetails)throw Error(JSON.stringify(value.exceptionDetails));return value.result.value;}};
+    async evaluate(expression,userGesture=false){const value=await this.call('Runtime.evaluate',{expression,userGesture,awaitPromise:true,returnByValue:true});if(value.exceptionDetails)throw Error(JSON.stringify(value.exceptionDetails));return value.result.value;}};
 }

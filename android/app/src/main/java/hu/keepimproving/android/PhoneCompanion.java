@@ -41,7 +41,8 @@ final class PhoneCompanion {
         var db=store.getWritableDatabase();db.beginTransaction();try{
             try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM commands WHERE status='pending' AND (target=? AND kind=? AND resource=?)",new String[]{device.getString("device"),kind,key})){if(c.moveToFirst()&&c.getInt(0)>0)throw new IllegalStateException("pending");}
             if(commands(store).length()>=100)throw new IllegalStateException("full");
-            JSONObject hashes=device.getJSONObject("hashes");String base=hashes.optString(kind+":"+key,device.optString("empty_hash"));if(!base.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Unsupported PC version");
+            JSONObject hashes=device.getJSONObject("hashes");String resource=kind+":"+key;
+            String base=hashes.optString(resource,kind.equals("focus")&&!key.isEmpty()?"":device.optString("empty_hash"));if(!base.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Unsupported PC version");
             String id=UUID.randomUUID().toString().replace("-","");JSONObject item=new JSONObject().put("id",id).put("target",device.getString("device")).put("kind",kind).put("key",key).put("base",base).put("value",value==null?JSONObject.NULL:value).put("created",System.currentTimeMillis());
             db.execSQL("INSERT INTO commands VALUES (?,?,?,?,?,'pending','')",new Object[]{id,device.getString("device"),kind,key,item.toString()});db.setTransactionSuccessful();
         }finally{db.endTransaction();}

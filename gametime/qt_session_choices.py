@@ -15,10 +15,11 @@ class ChoiceFields(QWidget):
         box = QVBoxLayout(self); box.setContentsMargins(0, 0, 0, 0); box.setSpacing(10)
         self.enabled = QCheckBox(t('Ask why when opening')); box.addWidget(self.enabled)
         self.body = QWidget(); self.body_box = QVBoxLayout(self.body); self.body_box.setContentsMargins(0, 0, 0, 0)
-        self.body_box.addWidget(label(t('Session allowance'), 'muted'))
+        self.allocation_label=label(t('Session allowance'), 'muted'); self.body_box.addWidget(self.allocation_label)
         self.allocation = NoWheelComboBox(); self.allocation.setAccessibleName(t('Session allowance'))
         self.allocation.addItem(t('Shared allowance'),'shared');self.allocation.addItem(t('Separate allowance per member'),'activity')
         self.body_box.addWidget(self.allocation)
+        if card.owner.has_single_member(): self.allocation_label.hide(); self.allocation.hide()
         self.body_box.addWidget(label(t('Do not ask again for (minutes)'), 'muted'))
         self.remember_minutes=NoWheelDoubleSpinBox();self.remember_minutes.setDecimals(0);self.remember_minutes.setRange(0,1440)
         self.remember_minutes.setAccessibleName(t('Do not ask again for (minutes)'));self.remember_minutes.setKeyboardTracking(False)
@@ -29,10 +30,10 @@ class ChoiceFields(QWidget):
         self.rows = QWidget(); self.rows_box = QVBoxLayout(self.rows); self.rows_box.setContentsMargins(0, 0, 0, 0)
         self.body_box.addWidget(self.rows)
         self.add = button(t('Add choice'), self.add_choice, 'quiet'); self.body_box.addWidget(self.add)
-        scope = help_text(t('After answering, return to the same activity without another question for this many minutes. Returning does not use another allowance or extend the delay. Zero asks on every return. Other restrictions still apply.')+'\n\n'+
+        scope = help_text(t('For this many minutes, this device remembers your answer when you return to the same activity. Returning does not use another allowance or extend the delay. Zero asks on every return. Other restrictions still apply.')+'\n\n'+
             t('Shared: all members use the same count for each answer. Separate: each application or website gets the full count for each answer.')+'\n\n'+
             t('Each choice has its own allowance. Exhausted choices stay visible but cannot be selected. Other budget rules still apply.')+'\n\n'+
-            t('Choice allowances are counted on this computer and reset with this budget. Keep the desktop application running to show choices over applications and websites.'))
+            t('On budgets shared across devices, limited answers count together after sync. Local or per-device budgets count separately. Counts reset at budget renewal. Keep the desktop app running to show opening questions on this computer.'))
         scope.setWordWrap(True); self.body_box.addWidget(scope); box.addWidget(self.body)
         self.enabled.setChecked(bool(card.value.get('session_choice')))
         self.enabled.toggled.connect(self.toggle)
@@ -82,7 +83,7 @@ class ChoiceFields(QWidget):
             name = QLineEdit(option['label']); name.setMaxLength(120); name.setAccessibleName(t('Choice name {number}', number=index+1))
             heading.addWidget(name, 1)
             remove = button(t('Remove choice'), lambda checked=False, identity=option['id']: self.remove_choice(identity), 'quiet')
-            remove.setEnabled(len(value['options']) > 2); heading.addWidget(remove); layout.addLayout(heading)
+            heading.addWidget(remove); layout.addLayout(heading)
             allowance = QHBoxLayout(); allowance.setSpacing(12)
             unlimited = QCheckBox(t('Unlimited')); unlimited.setChecked(option['limit'] is None); allowance.addWidget(unlimited)
             caption = label(t('Daily sessions'), 'muted'); allowance.addWidget(caption)
@@ -100,6 +101,7 @@ class ChoiceFields(QWidget):
             count.valueChanged.connect(lambda amount, option=option: self.limit_changed(option, amount))
             unlimited.toggled.connect(lambda checked, option=option, count=count, caption=caption: self.unlimited_changed(option, checked, count, caption))
             self.option_widgets.append((name, unlimited, count, remove)); self.rows_box.addWidget(row)
+            if len(value['options']) <= 2: remove.hide()
         self.add.setEnabled(len(value['options']) < 8)
 
     def rename(self, option, text): option['label'] = text; self.changed()

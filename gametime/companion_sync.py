@@ -67,7 +67,7 @@ def snapshot(store,focus):
     for kind in KINDS:
         rule=builtin(config,kind)
         if rule and rule['id'] not in identities:rules.append(notification(rule))
-    from .companion_commands import budgets as budget_views,digest,resource,results
+    from .companion_commands import budgets as budget_views,digest,resource,results,tracking_state
     budgets=budget_views(store)
     from .statistics_sync import game_key
     games=[dict(id=game.id,statistics_id=game_key(game.id,game.name,game.source),name=game.name,source=game.source) for game in store.games()]
@@ -82,7 +82,19 @@ def snapshot(store,focus):
         try:hashes['setting:'+key]=digest(resource(store,focus,'setting',key))
         except ValueError:pass
     hashes['focus:']=digest(resource(store,focus,'focus',''))
-    value=dict(format=FORMAT,settings=settings,focus=focus_values,budgets=budgets,notifications=rules,games=games,activities=local_activities(store,config,focus),events=events,hashes=hashes,
+    activities=local_activities(store,config,focus)
+    if focus:
+        paths=focus.tracked_app_paths()
+        count=0
+        for activity in activities:
+            key=activity['key']
+            if activity['kind']!='app' or key not in paths:continue
+            state=tracking_state(focus,paths[key])
+            activity['tracking']=state[1]>0
+            hashes['focus:app:'+key]=digest(state)
+            count+=1
+            if count>=1000:break
+    value=dict(format=FORMAT,settings=settings,focus=focus_values,budgets=budgets,notifications=rules,games=games,activities=activities,events=events,hashes=hashes,
                empty_hash=digest(None),command_results=results(store,config.statistics_sync_group),icons=cached_icons(store,focus))
     if focus:
         # Only a ticking timer needs a wall-clock anchor for remote countdowns.

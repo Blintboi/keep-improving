@@ -64,6 +64,10 @@ final class PhoneRules {
             HashSet<String> ids=new HashSet<>();
             for(int i=0;i<steps.length();i++) {
                 JSONObject s=steps.optJSONObject(i);if(s==null||!s.optString("id").matches("[a-f0-9]{32}")||!ids.add(s.optString("id"))||!Set.of("notify","break","block").contains(s.optString("kind"))||!Set.of("usage","clock","relative","sessions").contains(s.optString("mode")))throw new IllegalArgumentException("step");
+                if(s.has("session_choice")){
+                    if(!s.optString("mode").equals("sessions"))throw new IllegalArgumentException("choice timing");
+                    PhoneOpeningChoice.validate(s.optJSONObject("session_choice"));
+                }
                 if(s.optString("mode").equals("sessions"))bounded(s,"sessions",1,10000);
                 if(s.has("seconds")){double seconds=s.optDouble("seconds",Double.NaN);if(!Double.isFinite(seconds)||seconds< -86400||seconds>86400||!s.optString("mode").equals("relative")&&seconds<0)throw new IllegalArgumentException("seconds");}
                 else if(!s.optString("mode").equals("sessions"))bounded(s,"minutes",s.optString("mode").equals("relative")?-10080:1,10080);bounded(s,"clock",0,1439);bounded(s,"duration",1,1440);
@@ -72,12 +76,27 @@ final class PhoneRules {
         }
     }
     record Notice(String id,String title,String text,boolean sound,String action,JSONObject details) {}
-    record Result(boolean blocked,boolean pause,long until,long next,boolean allowance) {}
+    enum CounterKind { USAGE, CLOCK, BREAK, SESSIONS, REACHED }
+    record Counter(CounterKind kind,long remaining) {
+        boolean timed() {return kind==CounterKind.USAGE||kind==CounterKind.CLOCK||kind==CounterKind.BREAK;}
+        static Counter sooner(Counter a,Counter b) {
+            if(a==null)return b;
+            if(b==null)return a;
+            if(a.kind==CounterKind.REACHED||b.kind==CounterKind.REACHED)return a.kind==CounterKind.REACHED?a:b;
+            if(a.kind==CounterKind.BREAK||b.kind==CounterKind.BREAK)return a.kind==CounterKind.BREAK?a:b;
+            if(a.timed()!=b.timed())return a.timed()?a:b;
+            return a.remaining<=b.remaining?a:b;
+        }
+    }
+    record Result(boolean blocked,boolean pause,long until,long next,boolean allowance,Counter counter,boolean usageCover) {
+        Result(boolean blocked,boolean pause,long until,long next,boolean allowance){this(blocked,pause,until,next,allowance,null,false);}
+        Result(boolean blocked,boolean pause,long until,long next,boolean allowance,Counter counter){this(blocked,pause,until,next,allowance,counter,false);}
+    }
     static Result evaluate(JSONObject b,JSONObject state,long used,long now,int renewal,ZoneId zone,boolean consuming,List<Notice> notices) {
         return evaluate(b,state,used,0,now,renewal,zone,consuming,notices);
     }
     static boolean sessionSteps(JSONObject b) {
-        JSONArray steps=b.optJSONArray("steps");if(steps!=null)for(int i=0;i<steps.length();i++)if(steps.optJSONObject(i).optString("mode").equals("sessions"))return true;return false;
+        JSONArray steps=b.optJSONArray("steps");if(steps!=null)for(int i=0;i<steps.length();i++)if(!steps.optJSONObject(i).has("session_choice")&&steps.optJSONObject(i).optString("mode").equals("sessions"))return true;return false;
     }
     static boolean hasPhoneBudgetTarget(JSONObject b) {
         return hasAppBudgetTarget(b)||BraveSiteTracker.hasSites(b);
@@ -105,12 +124,14 @@ final class PhoneRules {
         long limit=b.optBoolean("limit",true)?limit(b):Long.MAX_VALUE;
         if(used<limit)state.remove("expired");
         if(used>=limit&&!state.has("expired")){set(state,"expired",now);if(dailyExpiryNoticeEnabled(b))notices.add(new Notice("budget_end:"+b.optString("id")+":"+day,b.optString("name"),"budget_end",true,"none",new JSONObject()));}
+        Counter counter=null;
         boolean blocked=used>=limit&&(legacy&&b.optBoolean("block",true)&&(plan==null||plan.optBoolean("legacy_enforce",true))||limit==0),pause=false;long until=0;
+        boolean hardBlock=blocked,usageCover=false;
         JSONArray delivered=state.optJSONArray("delivered");if(delivered==null){delivered=new JSONArray();set(state,"delivered",delivered);}
         JSONObject breaks=state.optJSONObject("breaks");if(breaks==null){breaks=new JSONObject();set(state,"breaks",breaks);}
         JSONArray steps=b.optJSONArray("steps");if(steps==null)steps=new JSONArray();
         for(int i=0;i<steps.length();i++) {
-            JSONObject s=steps.optJSONObject(i);if(s==null)continue;String id=s.optString("id"),mode=s.optString("mode"),kind=s.optString("kind");
+            JSONObject s=steps.optJSONObject(i);if(s==null||s.has("session_choice"))continue;String id=s.optString("id"),mode=s.optString("mode"),kind=s.optString("kind");
             boolean sessionMode=mode.equals("sessions");long measured=sessionMode?sessions:used;
             long threshold=sessionMode?s.optLong("sessions",5):Math.round(s.optDouble("seconds",s.optDouble("minutes")*60)*1000),at=0;
             if(mode.equals("clock"))at=clock(day,s.optInt("clock"),renewal,zone);
@@ -131,14 +152,35 @@ final class PhoneRules {
                     if(!day.equals(item.optString("clockDay"))&&due) {set(item,"clockDay",day);if(used<limit&&now<at+s.optLong("duration",5)*60000){end=at+s.optLong("duration",5)*60000;set(item,"until",end);}}
                 } else if(end==0&&(sessionMode?sessions>item.optLong("next",threshold):used>=item.optLong("next",threshold))&&used<limit&&(sessionMode||item.optLong("next",threshold)<limit)) {end=now+s.optLong("duration",5)*60000;set(item,"until",end);}
                 if(end>now){pause=true;until=Math.max(until,end);next=Math.min(next,end);if(item.optLong("announced")!=end){set(item,"announced",end);notices.add(new Notice("budget_break:"+b.optString("id")+":"+id+":"+end,b.optString("name"),"budget_break",s.optBoolean("sound",true),"none",new JSONObject()));}}
-                else if(consuming&&!sessionMode&&!mode.equals("clock")&&item.optLong("next",threshold)>used)next=Math.min(next,now+item.optLong("next",threshold)-used);
-            } else if(due&&kind.equals("block"))blocked=true;
+                else if(mode.equals("clock")) {
+                    if(at>now&&used<limit)counter=Counter.sooner(counter,new Counter(CounterKind.CLOCK,at-now));
+                } else {
+                    long target=item.optLong("next",threshold);
+                    if(sessionMode&&used<limit)counter=Counter.sooner(counter,new Counter(CounterKind.SESSIONS,Math.max(0,target-sessions)));
+                    else if(!sessionMode&&target>used) {
+                        if(consuming)next=Math.min(next,now+target-used);
+                        if(target<limit)counter=Counter.sooner(counter,new Counter(CounterKind.USAGE,target-used));
+                    }
+                }
+            } else if(kind.equals("block")) {
+                if(due){
+                    blocked=true;
+                    JSONObject source=s.optJSONObject("_source");
+                    if(mode.equals("usage")&&threshold>0&&(source==null||source.optString("kind").equals("cover")))usageCover=true;
+                    else hardBlock=true;
+                }
+                else if(sessionMode)counter=Counter.sooner(counter,new Counter(CounterKind.SESSIONS,Math.max(0,threshold-sessions)));
+                else if(at>now&&at<Long.MAX_VALUE)counter=Counter.sooner(counter,new Counter(CounterKind.CLOCK,at-now));
+                else if(at==0&&threshold>used&&(!mode.equals("relative")||limit<Long.MAX_VALUE))counter=Counter.sooner(counter,new Counter(CounterKind.USAGE,threshold-used));
+            }
             else if(due&&kind.equals("notify")&&!contains(delivered,id)) {delivered.put(id);notices.add(new Notice("budget:"+b.optString("id")+":"+day+":"+id,b.optString("name"),"budget",s.optBoolean("sound",true),"none",new JSONObject()));}
             if(at>now&&at<Long.MAX_VALUE)next=Math.min(next,at);
             else if(consuming&&!sessionMode&&at==0&&threshold>used)next=Math.min(next,now+threshold-used);
         }
         if(consuming&&limit>used&&limit<Long.MAX_VALUE)next=Math.min(next,now+limit-used);
         if(state.optLong("grantUntil")>now)next=Math.min(next,state.optLong("grantUntil"));
-        return new Result(blocked||pause,!blocked&&pause,blocked?0:until,next,blocked&&limit!=0&&!state.optBoolean("usedAllowance")&&b.optInt("allowance")>0);
+        if(blocked)counter=new Counter(CounterKind.REACHED,0);
+        else if(pause)counter=new Counter(CounterKind.BREAK,until-now);
+        return new Result(blocked||pause,!blocked&&pause,blocked?0:until,next,blocked&&limit!=0&&!state.optBoolean("usedAllowance")&&b.optInt("allowance")>0,counter,usageCover&&!hardBlock&&!pause);
     }
 }

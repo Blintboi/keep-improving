@@ -30,11 +30,11 @@ class BudgetListTests(unittest.TestCase):
 
     def test_list_shows_all_types_and_saves_edits_to_multiple_budgets_together(self):
         editor=self.app.budget_editor
-        self.app.open_budget(member=target('app',r'C:\Apps\editor.exe')); editor.minutes.setValue(20)
+        self.app.open_budget(member=target('app',r'C:\Apps\editor.exe')); editor.usage_limit.setChecked(True); editor.minutes.setValue(20)
         app_id=editor.current
-        self.app.open_budget(member=target('site','example.com')); editor.minutes.setValue(30)
+        self.app.open_budget(member=target('site','example.com')); editor.usage_limit.setChecked(True); editor.minutes.setValue(30)
         site_id=editor.current
-        self.app.open_budget(member=target('game',self.games[0].id)); editor.minutes.setValue(40)
+        self.app.open_budget(member=target('game',self.games[0].id)); editor.usage_limit.setChecked(True); editor.minutes.setValue(40)
         editor.show_list()
         self.assertEqual(set(editor.row_keys),{'shared-games',app_id,site_id,'game:'+self.games[0].id})
         rows={row[0]:row for row in editor.list_rows()}
@@ -85,7 +85,7 @@ class BudgetListTests(unittest.TestCase):
     def test_one_new_form_accepts_single_or_mixed_members_and_requires_selection(self):
         self.app.open_budget(); editor=self.app.budget_editor; before=self.store.settings()
         editor.add_button.click(); identity=editor.current
-        self.assertTrue(editor.name.isVisible()); self.assertTrue(editor.minutes.isVisible()); self.assertTrue(editor.members_button.isVisible())
+        self.assertTrue(editor.name.isVisible()); self.assertFalse(editor.minutes.isVisible()); self.assertTrue(editor.members_button.isVisible())
         self.assertFalse(editor.appearance.isVisible())
         self.app.save_budgets(); self.assertTrue(self.app.budget_error.text()); self.assertEqual(self.store.settings(),before)
         editor.replace_members(editor.rule(identity),[target('site','example.com')]); editor.minutes.setValue(15)
@@ -95,6 +95,36 @@ class BudgetListTests(unittest.TestCase):
         editor.replace_members(editor.rule(identity),members); self.app.save_budgets()
         rules=self.store.settings().wellbeing_rules; self.assertEqual(len(rules),1); self.assertEqual(rules[0]['members'],members)
         self.assertEqual(rules[0]['name'],'Leisure'); self.assertEqual(rules[0]['seconds'],900)
+
+    def test_new_restriction_starts_without_a_daily_cap_and_keeps_existing_caps(self):
+        import math
+        from datetime import datetime
+        from gametime.restriction_policy import Budget, RestrictionState
+        self.app.open_budget(); editor=self.app.budget_editor
+        before=self.store.settings()
+        editor.add_button.click(); key=editor.current
+        self.assertFalse(editor.usage_limit.isChecked())
+        self.assertTrue(editor.minutes.isHidden())
+        self.assertEqual(editor.steps.cards,[])
+        editor.replace_members(editor.rule(key),[target('site','example.com')])
+        editor.steps.add_restriction.click()
+        card=editor.steps.cards[0]; card.minutes.setValue(10)
+        self.assertTrue(self.app.save_budgets(),self.app.budget_error.text())
+        saved=self.store.settings()
+        self.assertFalse(saved.budget_usage_limits[key])
+        self.assertEqual(saved.budget_usage_limits.get('shared-games',True),before.budget_usage_limits.get('shared-games',True))
+        self.assertEqual(saved.restriction_plans[key]['steps'][0]['time_mode'],'usage')
+        self.assertEqual(saved.restriction_plans[key]['steps'][0]['offset'],600)
+        runtime=RestrictionState(self.store)
+        day=datetime.now().astimezone().date().isoformat()
+        runtime.update(day,1000,[Budget(key,'Website',math.inf,599,())],saved.restriction_plans)
+        self.assertFalse(runtime.action(key,'site:example.com'))
+        runtime.update(day,1001,[Budget(key,'Website',math.inf,600,())],saved.restriction_plans)
+        self.assertEqual(runtime.action(key,'site:example.com'),'cover')
+        editor.show_editor(key); self.assertFalse(editor.usage_limit.isChecked())
+        editor.usage_limit.setChecked(True); self.assertFalse(editor.minutes.isHidden())
+        editor.cancel_edit(); editor.show_editor(key)
+        self.assertFalse(editor.usage_limit.isChecked()); self.assertTrue(editor.minutes.isHidden())
 
     def test_abandoned_empty_form_and_deletion_do_not_restore_a_budget(self):
         editor=self.app.budget_editor; editor.create_new(); draft=editor.current; editor.show_list()
@@ -117,6 +147,8 @@ class BudgetListTests(unittest.TestCase):
         self.app.save_budgets(); saved=self.store.settings()
         self.assertTrue(saved.game_budget_enabled); self.assertEqual(saved.limit_seconds,4500)
         self.assertIn('shared-games',saved.restriction_plans)
+        self.assertFalse(saved.budget_usage_limits['shared-games'])
+        self.assertNotIn(draft,saved.budget_usage_limits)
         editor.add_button.click()
         editor.pick_members([],lambda members:editor.replace_members(editor.rule(editor.current),members))
         window=next(w for w in self.app.findChildren(QDialog) if w.isVisible())

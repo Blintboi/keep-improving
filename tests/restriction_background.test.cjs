@@ -26,7 +26,7 @@ async function fixture(options={}) {
       async update(id,data){Object.assign(tabs.get(id),data); return copy(tabs.get(id));},
       async remove(id){tabs.delete(id);state.removed.push(id);},onActivated:event(),onUpdated:event(),onRemoved:event()},
     declarativeNetRequest:{async getSessionRules(){return state.rules;},async updateSessionRules(data){state.rules=copy(data.addRules);}},
-    action:{async setBadgeText(value){state.badge=value.text;},onClicked:event()},alarms:{create(){},onAlarm:event()},webNavigation:{onBeforeNavigate:event()},
+    action:{async setBadgeText(value){state.badge=value.text;},onClicked:event()},alarms:{create(){},onAlarm:event()},webNavigation:{onBeforeNavigate:event(),onCommitted:event(),onErrorOccurred:event()},
     runtime:{id:'fixture',getURL:path=>'chrome-extension://fixture/'+path,getManifest:()=>({version:options.loadedVersion || '2.39.23'}),
       reload(){state.reloads=(state.reloads||0)+1;state.reloadedLocal=copy(local);},onMessage:event(),onStartup:event(),onInstalled:event(),openOptionsPage(){throw Error('No options page expected');}}};
   const context=vm.createContext({chrome,URL,crypto,AbortSignal,console,setTimeout:()=>1,clearTimeout:()=>{},
@@ -132,7 +132,8 @@ test('old session records migrate to durable storage before a cover is rewritten
   const token='a'.repeat(32),record={host:'example.com',url:'https://example.com/original',token};
   const f=await fixture({session:{blockedTabs:{1:record}},tabs:[[1,{id:1,url:'chrome-extension://fixture/blocked.html',active:true,incognito:false,windowId:1}]]});
   assert.equal(f.local.returnPages[token].url,record.url);
-  assert.equal(f.tabs.get(1).url,'chrome-extension://fixture/blocked.html?key='+token);
+  assert.equal(f.tabs.get(1).url,'chrome-extension://fixture/blocked.html');
+  assert.equal((await f.message('status')).key,token);
 });
 
 test('reused tab IDs and unrelated navigation cannot recover someone else’s saved URL',async()=>{
@@ -211,6 +212,7 @@ test('DNR generic block page can recover a before-navigation record',async()=>{
   const f=await fixture();
   await f.chrome.webNavigation.onBeforeNavigate.listeners[0]({frameId:0,tabId:1,url:'https://example.com/new'});
   f.tabs.get(1).url='chrome-extension://fixture/blocked.html';
+  await f.chrome.webNavigation.onCommitted.listeners[0]({frameId:0,tabId:1,url:f.tabs.get(1).url});
   assert.equal((await f.message('status')).minutes,3);
 });
 test('break redirects the existing tab without leaking its original URL or looping',async()=>{
@@ -251,6 +253,7 @@ test('a newly opened blocked page redirects to the configured break destination'
   f.tabs.set(3,{id:3,url:'https://other.com/',active:false,windowId:1,incognito:false});
   await f.chrome.webNavigation.onBeforeNavigate.listeners[0]({frameId:0,tabId:3,url:'https://example.com/new'});
   f.tabs.get(3).url='chrome-extension://fixture/blocked.html';
+  await f.chrome.webNavigation.onCommitted.listeners[0]({frameId:0,tabId:3,url:f.tabs.get(3).url});
   await vm.runInContext('sync()',f.context);
   assert.equal(f.tabs.get(3).url,'https://rest.example.org/');
   assert.equal(f.storage.blockedTabs['3'].url,'https://example.com/new');

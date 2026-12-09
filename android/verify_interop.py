@@ -58,6 +58,18 @@ def main():
                 assert data.snapshot(value['code'],'Desktop')['sessions']['rows']==[]
             finally:store.close()
         print('Encrypted Android session counts imported without echoing remote counts')
+        from gametime.shared_choices import subject_key
+        value=json.loads((args.build_dir/'opening-counts-phone-export.json').read_text(encoding='utf-8'))
+        opening=unseal(value['entry'],value['code'])
+        [row]=opening['opening_counts']
+        assert row[0]=='d'*32 and row[1]=='why' and row[3:]==[0,'checking',subject_key('site:example.com'),1]
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'opening.sqlite3')
+            try:
+                assert StatisticsData(store).ingest(opening,value['code'])
+                assert [tuple(x) for x in store.db.execute('SELECT choice,subject,count FROM shared_opening_counts')]==[tuple(row[4:])]
+            finally:store.close()
+        print('Encrypted Android opening counts accepted with matching portable step and configured-site identity')
         value = json.loads((args.build_dir / 'interop-export.json').read_text(encoding='utf-8'))
         snapshot = unseal(value['entry'], value['code'])
         validate_snapshot(snapshot, value['code'])
@@ -99,6 +111,21 @@ def main():
         phone=unseal(value['entry'],value['code'])
         from dataclasses import replace
         from gametime import device_sharing
+        phone_timing=json.loads((args.build_dir/'choice-time-phone.json').read_text(encoding='utf-8'))
+        code=phone_timing['group']
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'choice-time.sqlite3')
+            try:
+                store.save_settings(replace(store.settings(),statistics_sync_enabled=True,statistics_sync_group=code))
+                data=StatisticsData(store)
+                assert data.ingest(phone_timing,code)
+                device_sharing.apply(store)
+                echoed=data.snapshot(code,'Desktop')
+                assert echoed['choice_time']==phone_timing['choice_time']=={'c'*32:{'why':['work']}}
+                options=echoed['scoped_rules_v2']['records']['c'*32]['value']['plan']['steps'][0]['session_choice']['options']
+                assert all('count_time' not in option for option in options)
+            finally:store.close()
+        print('Android and desktop preserve unmetered answers and the previous shared-plan wire format')
         with tempfile.TemporaryDirectory() as directory:
             store=Store(Path(directory)/'shared.sqlite3')
             try:
@@ -116,6 +143,32 @@ def main():
         validate_plans({'phone':plan})
         assert plan['steps'][0]['offset']==120
         print('Desktop accepted phone-edited common action plan with platform options preserved')
+        from gametime import companion_commands
+        from gametime.focus import Focus
+        from datetime import date
+        exported=json.loads((args.build_dir/'app-tracking-phone-export.json').read_text(encoding='utf-8'))
+        code=exported['code']
+        phone=unseal(exported['entry'],code)
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'app-tracking.sqlite3')
+            try:
+                store.save_settings(replace(store.settings(),statistics_sync_enabled=True,statistics_sync_group=code))
+                focus=Focus(store)
+                pc=StatisticsData(store,focus)
+                day=date.today().isoformat()
+                with store.db:
+                    store.db.execute("INSERT OR REPLACE INTO settings VALUES ('statistics_device_id',?)",('b'*32,))
+                    store.db.execute("INSERT INTO activity_items VALUES ('app',?,?)",(r'c:\fixture\reader.exe','Reader'))
+                    store.db.execute("INSERT INTO activity_usage VALUES (?,'app',?,60)",(day,r'c:\fixture\reader.exe'))
+                assert pc.ingest(phone,code)
+                assert companion_commands.apply_pending(store,code,focus)
+                assert not focus.history(day,day,'apps')
+                assert store.db.execute('SELECT SUM(seconds) FROM activity_usage').fetchone()[0]==60
+                assert not pc.ingest(phone,code) and not companion_commands.apply_pending(store,code,focus)
+                [result]=pc.snapshot(code,'PC')['companion']['command_results']
+                assert result['status']=='applied' and result['origin']==phone['device']
+            finally:store.close()
+        print('Encrypted request from the Android editor changed only the intended PC application; replay did not delete history')
 
 if __name__ == '__main__':
     main()

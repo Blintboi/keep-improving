@@ -6,7 +6,7 @@ import java.util.List;
 
 /** Count foreground activity only while the display is interactive and unlocked. */
 public final class UsageLedger {
-    static final int RESUME=1, PAUSE=2, SCREEN_ON=15, SCREEN_OFF=16,
+    static final int APP_WINDOW=-1, RESUME=1, PAUSE=2, SCREEN_ON=15, SCREEN_OFF=16,
         LOCK=17, UNLOCK=18, SHUTDOWN=26, STARTUP=27;
 
     public record Event(long time, int type, String pkg, String activity) {}
@@ -30,6 +30,11 @@ public final class UsageLedger {
         public State(long cursor,String pkg,String activity){this(cursor,pkg,activity,Visibility.OPEN);}
     }
     public record Result(State state, List<Slice> slices) {}
+    static List<Event> withWindows(List<Event> lifecycle,List<Event> windows){
+        if(windows.isEmpty())return lifecycle;
+        var events=new ArrayList<>(lifecycle);events.addAll(windows);
+        events.sort(java.util.Comparator.comparingLong(Event::time));return events;
+    }
 
     static boolean relevant(int type){
         return type==RESUME||type==PAUSE||type==SCREEN_ON||type==SCREEN_OFF
@@ -64,7 +69,9 @@ public final class UsageLedger {
                 // Some phones resume the app just before reporting keyguard hidden.
                 // Keep it as a candidate, but begin counting only from unlock.
                 pkg = e.pkg; activity = e.activity;
-            } else if (e.type == PAUSE && e.pkg.equals(pkg) && e.activity.equals(activity)
+            } else if(e.type==APP_WINDOW&&visibility.visible()&&!pkg.equals(e.pkg)){
+                pkg=e.pkg;activity="";
+            } else if (e.type == PAUSE && e.pkg.equals(pkg) && (activity.isEmpty()||e.activity.equals(activity))
                 || e.type == SCREEN_OFF || e.type == LOCK || e.type == SHUTDOWN || e.type == STARTUP) {
                 pkg = ""; activity = "";
             }

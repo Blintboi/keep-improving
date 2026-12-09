@@ -50,7 +50,7 @@ public class BraveSiteTrackerTest {
             s.getWritableDatabase().setVersion(7);
         }
         try(PhoneStore s=new PhoneStore(context)){
-            assertEquals(8,s.getReadableDatabase().getVersion());
+            assertEquals(11,s.getReadableDatabase().getVersion());
             assertEquals("Existing phone",s.name());
             assertEquals(7,s.rows(false).getJSONArray(0).getDouble(4),0);
             assertTrue(Statistics.rows(s.localSnapshot("00000000000000000000000000000000"),"websites").isEmpty());
