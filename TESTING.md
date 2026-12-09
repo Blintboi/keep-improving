@@ -34,6 +34,12 @@ The installed Brave worker reported 2.50.22 and matched its manifest.
 `packaging/verify_delivery.py` and the additional bilingual download check
 passed locally for both Windows filenames, the APK and all three checksums.
 
+After publishing release commit `5d12a0d`, `python packaging/verify_delivery.py
+--online` verified the live update manifest, both README links and the Windows
+compatibility installer. The additional download check followed the links in
+both languages and verified the branded Windows installer, Android APK and
+all three published checksums against the tested files.
+
 ## Home to Brave on Android · 0.7.35
 
 On the physical phone with 0.7.34, WindowManager reported the shield as
