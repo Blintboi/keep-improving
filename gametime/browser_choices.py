@@ -1,7 +1,8 @@
 """Purpose choices for a browser visit, using the desktop's durable allowance."""
 from datetime import datetime
 import re
-from .focus import BROWSERS,domain,matches
+from .focus import BROWSERS,domain
+from .website_identity import policy_site_blocked
 from .session_choices import OpeningQuestion,allowance_activity,counts_time
 
 
@@ -24,7 +25,7 @@ def request(app,data,choose=False):
     runtime=app.restrictions;runtime.prepare(datetime.now().astimezone());ledger=runtime.choices.ledger
     atom=('','',host);keys=runtime.matching(atom)
     base=app.wellbeing.policy(app.focus.policy(app.settings.wellbeing_rules),datetime.now().astimezone(),runtime.delegated_website_rules())
-    blocked=base['active'] and (any(matches(host,h) for h in base['block']) or base['mode']=='allowlist' and not any(matches(host,h) for h in base['allow']))
+    blocked=policy_site_blocked(base,host)
     subject='site:'+host
     covers={key for key in keys if runtime.state.action(key,subject)}
     switchable={key for key in covers if runtime.state.usage_choice_cover(key,subject)}
@@ -34,7 +35,7 @@ def request(app,data,choose=False):
     pending=[];selected=None;accepted=False;unmetered=set()
     for key in keys:
         budget=runtime.state.budgets[key]
-        activity=allowance_activity(budget.members,atom,'site')
+        activity=allowance_activity(budget.members,atom,'site',boundaries=app.settings.budget_site_boundaries)
         visit='web:'+data['browser']+':'+host+':'+budget.day+':'+token
         for step in runtime.state.plans[key]['steps']:
             value=step.get('session_choice')

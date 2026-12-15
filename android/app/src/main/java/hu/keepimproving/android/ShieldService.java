@@ -7,8 +7,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.net.Uri;
 import android.provider.Browser;
+import android.provider.Settings;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.lang.ref.WeakReference;
 
@@ -23,11 +25,16 @@ public final class ShieldService extends AccessibilityService {
     private final java.util.ArrayDeque<UsageLedger.Event> appWindows=new java.util.ArrayDeque<>();
     private String lastConfirmed="";
     private String visitPackage="",confirmedSite="";
+    private long admittedVisit=-1;
     private int windowGeneration;
-    private boolean inFlight,refreshAgain;
+    private boolean inFlight,refreshAgain,registered;
     private String panelReturn="";
     private long blankUntil;
     private final Handler handler=new Handler(Looper.getMainLooper());private View overlay;private volatile String foreground="",covered="";private String signature="";private volatile String coverId="";
+    private final java.util.Set<String> keyboardPackages=new java.util.HashSet<>();
+    private final android.database.ContentObserver keyboardsChanged=new android.database.ContentObserver(handler){
+        @Override public void onChange(boolean selfChange){loadKeyboards();}
+    };
     private final Runnable refresh=this::queue;
     private long foregroundSince;
     private final Runnable checkCovered=this::checkCoveredApp;
@@ -57,16 +64,44 @@ public final class ShieldService extends AccessibilityService {
     static boolean connected(){return current.get()!=null;}
     static void refreshSoon(){ShieldService s=current.get();if(s!=null)s.handler.post(s::queue);}
     @Override protected void onServiceConnected(){
+        super.onServiceConnected();
+        if(registered){queue();return;}
         current=new WeakReference<>(this);visits.incrementAndGet();
+        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),false,keyboardsChanged);
+        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS),false,keyboardsChanged);
+        loadKeyboards();
         IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_USER_PRESENT);filter.addAction(Intent.ACTION_SCREEN_ON);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,filter);
+        registered=true;
+        BraveSiteService.checkWindowSoon();
         CollectionJob.WORK.execute(()->{
             try(PhoneStore store=new PhoneStore(this)){
                 targets=ShieldTargets.openingRules(store);
                 handler.post(()->{if(current.get()==this)showPendingIfNeeded();});
-            }
+            }catch(android.database.sqlite.SQLiteException e){android.util.Log.w("ShieldService","Opening rules will be reloaded on refresh",e);}
         });
         queue();
+    }
+    private void loadKeyboards(){
+        keyboardPackages.clear();
+        try{
+            for(var keyboard:getSystemService(InputMethodManager.class).getEnabledInputMethodList())keyboardPackages.add(keyboard.getPackageName());
+        }catch(RuntimeException e){android.util.Log.w("ShieldService","Using the selected input method",e);}
+        var selected=ComponentName.unflattenFromString(java.util.Objects.toString(
+                Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD),""));
+        if(selected!=null)keyboardPackages.add(selected.getPackageName());
+    }
+    private boolean keyboardWindow(String pkg,CharSequence windowClass){
+        if(!keyboardPackages.contains(pkg))return false;
+        // A keyboard's input surface belongs to the current editor. Its settings
+        // and other declared activities are ordinary application visits.
+        if(windowClass==null)return true;
+        String name=windowClass.toString();
+        if(name.isEmpty()||name.startsWith("android.inputmethodservice.")||name.startsWith("android.widget."))return true;
+        try{
+            getPackageManager().getActivityInfo(ComponentName.createRelative(pkg,name),0);
+            return false;
+        }catch(android.content.pm.PackageManager.NameNotFoundException e){return true;}
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if(event.getPackageName()==null)return;
@@ -79,10 +114,13 @@ public final class ShieldService extends AccessibilityService {
         // Only the real activity is an application visit, including when a late
         // overlay event arrives after the window has already been removed.
         if(pkg.equals(getPackageName())&&!MainActivity.class.getName().contentEquals(event.getClassName()==null?"":event.getClassName()))return;
-        observeForeground(pkg);
+        if(!pkg.equals(foreground)&&!keyboardWindow(pkg,event.getClassName()))observeForeground(pkg);
     }
     private void observeForeground(String pkg){
         if(pkg.isEmpty()||pkg.equals(foreground))return;
+        // The provisional cover takes keyboard focus. A shade dismissal within
+        // an already admitted visit only needs the normal rule re-evaluation.
+        boolean returning=isPanelReturn(foreground,panelReturn,pkg)&&admittedVisit==visitNumber();
         if(SYSTEM_UI.equals(pkg))setPanelReturn(AppCatalog.safe(this,foreground)?"":foreground);
         else setPanelReturn("");
         if(!SYSTEM_UI.equals(pkg)&&!pkg.equals(visitPackage)){
@@ -90,7 +128,7 @@ public final class ShieldService extends AccessibilityService {
         }
         foreground=pkg;foregroundSince=System.currentTimeMillis();windowGeneration++;
         if(overlay!=null&&!pkg.equals(covered))hide();
-        showPendingIfNeeded();
+        if(!returning)showPendingIfNeeded();
         queue();
     }
     static void siteChanged(String host){
@@ -185,7 +223,15 @@ public final class ShieldService extends AccessibilityService {
                 handler.postDelayed(refresh,overlay==null?10000:1000);
             }else{
                 if(foreground.isEmpty()&&interactive()){foreground=state.decision().pkg();visitPackage=foreground;}
+                boolean hadCover=overlay!=null;
+                if(!SYSTEM_UI.equals(foreground)){
+                    admittedVisit=state.question()==null&&!state.decision().blocked()
+                            &&foreground.equals(state.decision().pkg())?visitNumber():-1;
+                }
                 if(state.question()!=null)applyChoice(state.question());else apply(state.decision());
+                // The worker evaluated the counter while the cover was still visible.
+                // Reconcile it once when this window is actually released.
+                if(hadCover&&overlay==null)repeat=true;
                 if(state.next()<Long.MAX_VALUE)handler.postDelayed(refresh,Math.max(500,state.next()-System.currentTimeMillis()));
             }
         }
@@ -277,10 +323,7 @@ public final class ShieldService extends AccessibilityService {
             android.text.SpannableString label=new android.text.SpannableString(option.label()+"\n"+detail);
             label.setSpan(new android.text.style.RelativeSizeSpan(.84f),option.label().length()+1,label.length(),0);
             b.setText(label);styleChoiceButton(b,true);
-            b.setOnClickListener(v->{b.setEnabled(false);CollectionJob.WORK.execute(()->{
-                try{PhoneOpeningChoice.choose(this,q,option.id());}
-                finally{handler.post(()->{if(b.isAttachedToWindow())b.setEnabled(true);queue();});}
-            });});
+            b.setOnClickListener(v->{b.setEnabled(false);submitAnswer(b,q,option.id(),0);});
             card.addView(b);
         }
         if(q.subject().startsWith("site:")&&BraveSiteTracker.PACKAGE.equals(q.pkg())){
@@ -290,6 +333,31 @@ public final class ShieldService extends AccessibilityService {
         home.setOnClickListener(v->performGlobalAction(GLOBAL_ACTION_HOME));
         styleChoiceButton(home,false);card.addView(home);
         mount(c,box,q.pkg(),next);
+    }
+    private void submitAnswer(Button button,PhoneOpeningChoice.Question question,String option,int attempt){
+        CollectionJob.WORK.execute(()->{
+            try{
+                if(current.get()==this)PhoneOpeningChoice.choose(this,question,option);
+            }catch(android.database.sqlite.SQLiteDatabaseLockedException busy){
+                if(attempt<2){
+                    handler.postDelayed(()->{
+                        if(current.get()==this&&button.isAttachedToWindow())submitAnswer(button,question,option,attempt+1);
+                    },150L*(attempt+1));
+                    return;
+                }
+                answerFailed(button,busy);
+            }catch(android.database.sqlite.SQLiteException error){
+                answerFailed(button,error);
+            }
+            handler.post(()->{if(button.isAttachedToWindow())button.setEnabled(true);queue();});
+        });
+    }
+    private void answerFailed(Button button,Exception error){
+        android.util.Log.w("ShieldService","Could not save opening choice",error);
+        handler.post(()->{
+            if(button.isAttachedToWindow())Toast.makeText(this,PhoneLocale.text(this,
+                    "Could not save your answer. Try again.","Nem sikerült menteni a választ. Próbáld újra."),Toast.LENGTH_SHORT).show();
+        });
     }
     private void apply(PhoneRuntime.Decision decision) {
         if(!decision.blocked()||!decision.pkg().equals(foreground)||AppCatalog.safe(this,foreground)||!getSystemService(PowerManager.class).isInteractive()){hide();return;}
@@ -339,5 +407,17 @@ public final class ShieldService extends AccessibilityService {
         covered="";signature="";
     }
     @Override public void onInterrupt(){queue();}
-    @Override public void onDestroy(){if(current.get()==this)current.clear();handler.removeCallbacksAndMessages(null);hide();try{unregisterReceiver(screen);}catch(IllegalArgumentException ignored){}super.onDestroy();}
+    private void disconnect(){
+        if(!registered)return;
+        registered=false;
+        if(current.get()==this)current.clear();
+        getContentResolver().unregisterContentObserver(keyboardsChanged);
+        handler.removeCallbacksAndMessages(null);hide();unregisterReceiver(screen);
+        windowGeneration++;inFlight=false;refreshAgain=false;
+        foreground="";visitPackage="";confirmedSite="";lastConfirmed="";panelReturn="";targets=null;
+        Context app=getApplicationContext();
+        CollectionJob.WORK.execute(()->{if(!connected())PhoneNotifications.clearBudget(app);});
+    }
+    @Override public boolean onUnbind(Intent intent){disconnect();return super.onUnbind(intent);}
+    @Override public void onDestroy(){disconnect();super.onDestroy();}
 }

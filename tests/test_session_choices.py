@@ -134,6 +134,7 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(allowance_activity(members,('','','www.example.com'),'site'),'site:example.com')
         self.assertEqual(allowance_activity(members,('','','a.example.com'),'site'),'site:example.com')
         self.assertEqual(allowance_activity(members,('','','special.example.com'),'site'),'site:special.example.com')
+        self.assertEqual(allowance_activity(members[:1],('','','special.example.com'),'site',boundaries={'special.example.com'}),'site:special.example.com')
         self.assertEqual(allowance_activity([],('',r'C:\New\App.exe',''),'app'),'app:app.exe')
         self.assertEqual(allowance_activity([{'kind':'category','value':'games'}],('g1','main.exe',''),'app'),'game:g1')
         self.value['allocation']='bad'

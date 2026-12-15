@@ -53,7 +53,7 @@ class TimerActions:
             present=set()
             for subject in scopes:
                 relevant=[m for m in budget.members if (m['kind']=='site' or m=={'kind':'category','value':'sites'})==subject.startswith('site:')]
-                if budget.key==redirect or budget.key in exempt or not applies(relevant,atom): continue
+                if budget.key==redirect or budget.key in exempt or not applies(relevant,atom,boundaries=self.settings.budget_site_boundaries): continue
                 if overlays:
                     if not activity_settings(self.settings,member,rule).overlay_enabled: continue
                 elapsed=0

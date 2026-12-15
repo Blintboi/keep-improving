@@ -16,12 +16,17 @@ def original(settings,key):
     return next((dict(item) for item in settings.scheduled_notifications if 'scheduled:'+item['id']==key),None)
 
 
-def apply(settings,changes):
+def apply(settings,changes,*,preview=False):
     scheduled={item['id']:dict(item) for item in settings.scheduled_notifications}
     messages=dict(settings.notification_messages); removed=set(settings.removed_notifications)
     overrides=deepcopy(settings.notification_overrides)
     for key,item in changes.items():
         group,ident=key.split(':',1)
+        if not preview and item is not None and 'additional_minutes' in item:
+            from .notification_rules import separate_reminders
+            item,*others=separate_reminders(item)
+        else:
+            others=[]
         if group=='builtin':
             if item is None:
                 removed.add(ident); messages.pop(ident,None); overrides.pop(ident,None)
@@ -34,6 +39,9 @@ def apply(settings,changes):
                 overrides[ident]=deepcopy(item); removed.add(ident)
         elif item is None: scheduled.pop(ident,None)
         else: scheduled[ident]=dict(item)
+        for other in others:
+            # Retrying the same draft must preserve independently edited reminders.
+            scheduled.setdefault(other['id'],other)
     return replace(settings,scheduled_notifications=list(scheduled.values()),notification_messages=messages,
                    notification_overrides=overrides,removed_notifications=[kind for kind in KINDS if kind in removed])
 
@@ -51,7 +59,7 @@ def read(store):
             if key.startswith('builtin:'):
                 if set(item)=={'text'}: continue
             if item is not None:
-                from .scheduled_notifications import validate_notifications
+                from .notification_rules import validate_item
                 # Incomplete title/message is a legitimate unapplied draft.
                 if not isinstance(item.get('title'),str) or len(item['title'])>80 or not isinstance(item.get('icon'),str) or len(item['icon'])>32767: return {}
                 # Unselected application paths are valid unapplied drafts too.
@@ -62,7 +70,13 @@ def read(store):
                 elif isinstance(action,dict) and action.get('kind')=='pomodoro' and type(action.get('work')) is int and action['work']==0:
                     validate_action(dict(action,work=1))  # Preserve an incomplete duration until Save validates it.
                 else: validate_action(action)
-                validate_notifications([dict(item,title='Draft',text='Draft',icon='',action={'kind':'none'})])
+                check=dict(item,title='Draft',text='Draft',icon='',action={'kind':'none'})
+                extra=check.get('additional_minutes')
+                if isinstance(extra,list) and len(extra)<=99 and all(type(m) is int for m in extra):
+                    # The time editors may temporarily contain duplicates before a save.
+                    check['additional_minutes']=list(dict.fromkeys(m for m in extra if m!=check.get('minute')))
+                    if not check['additional_minutes']: check.pop('time_batch_id',None)
+                validate_item(check,draft=True)
                 from .notification_rules import BUILTIN_IDS
                 expected=BUILTIN_IDS[key.split(':',1)[1]] if key.startswith('builtin:') else key.split(':',1)[1]
                 if item['id']!=expected: return {}

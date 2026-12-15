@@ -255,6 +255,33 @@ class HubTests(unittest.TestCase):
         self.assertEqual(digest(original), before)
         self.assertEqual(len(list(self.root.glob("*.url"))), 1)
 
+    def test_shutdown_during_shortcut_inventory_is_not_a_failed_update(self):
+        started = threading.Event()
+        stopped = threading.Event()
+        class RunningInventory:
+            returncode = None
+            def poll(self):
+                return self.returncode
+            def communicate(self, timeout):
+                started.set()
+                if not stopped.wait(timeout=5):
+                    raise AssertionError("Inventory was not stopped")
+                return b"", b""
+            def terminate(self):
+                self.returncode = 1
+                stopped.set()
+        data = self.base / "data"
+        with patch("gametime.hub.subprocess.Popen", return_value=RunningInventory()), self.assertNoLogs("gametime.hub", "ERROR"):
+            worker = HubWorker(data, Hub(data, locations=[]))
+            try:
+                worker.request(self.settings, [], {}, {})
+                self.assertTrue(started.wait(timeout=5))
+            finally:
+                worker.close()
+            self.assertFalse(worker.thread.is_alive())
+            self.assertTrue(worker.results.empty())
+            self.assertEqual(worker.failures, 0)
+
     def test_same_named_separate_installations_have_clear_source_labels(self):
         games = [self.game("steam:123", "Same Game", "Steam", "Steam Game"),
                  self.game("manual:1", "Same Game", "Kézi", "Standalone Game")]

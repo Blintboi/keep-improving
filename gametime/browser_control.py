@@ -166,7 +166,7 @@ class BrowserControl(QObject):
         self.library.register_icons(icon_entries,sources,reset=True)
         self.library.notification_images={n['key']:n['value']['icon'] for n in notifications}
         return dict(background_media=deepcopy(app.background_media.members),live=self.live({}),settings={k:deepcopy(getattr(settings,k)) for k in GENERAL},
-                    focus=asdict(app.focus.settings),focus_site_rules=dict(all=all_focus_sites,domains=focus_sites),activity_appearances=deepcopy(settings.activity_overlays),members=rows(app.focus.settings,settings.wellbeing_rules,app.catalog,inventory,names,app.t),
+                    focus=asdict(app.focus.settings),focus_site_rules=dict(all=all_focus_sites,domains=focus_sites,site_boundaries=sorted(settings.budget_site_boundaries)),activity_appearances=deepcopy(settings.activity_overlays),members=rows(app.focus.settings,settings.wellbeing_rules,app.catalog,inventory,names,app.t),
                     groups=[dict(id=k,name=str(v)) for k,v in names.items()],games=games,library=self.library.summary(),
                     activities=[dict(member=member,name=name,excluded=member['kind']=='app' and all(app.focus.settings.app_excluded(path) for path in sources[activity_key(member)]))
                                 for member,name in activities],
@@ -377,7 +377,7 @@ class BrowserControl(QObject):
     def notification_save(self,data):
         from .notification_rules import validate_item,validate_files,BUILTIN_IDS
         from .notification_drafts import apply
-        key=data['key']; item=data['value']; validate_item(item); validate_files(item)
+        key=data['key']; item=data['value']; validate_item(item,draft=True); validate_files(item)
         expected=BUILTIN_IDS.get(key.removeprefix('builtin:')) if key.startswith('builtin:') else key.removeprefix('scheduled:') if key.startswith('scheduled:') else None
         if expected!=item['id']: raise ValueError('Invalid notification.')
         self.save(apply(self.app.settings,{key:item})); return True
@@ -390,7 +390,7 @@ class BrowserControl(QObject):
 
     def notification_preview(self,data):
         from .notification_rules import validate_item,validate_files
-        validate_item(data['value']); validate_files(data['value'])
+        validate_item(data['value'],draft=True); validate_files(data['value'])
         # The browser renders its own preview; no startup trigger or app launch.
         return data['value']
 

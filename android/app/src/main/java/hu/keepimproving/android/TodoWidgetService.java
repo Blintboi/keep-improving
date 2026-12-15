@@ -11,13 +11,13 @@ import java.util.*;
 public final class TodoWidgetService extends RemoteViewsService {
     @Override public RemoteViewsFactory onGetViewFactory(Intent intent){return new Factory(getApplicationContext(),intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,0));}
     static final class Factory implements RemoteViewsFactory {
-        final Context base;final int widget;Context context;List<JSONObject> rows=List.of();Set<String> promised=Set.of();String scope="";
+        final Context base;final int widget;Context context;List<JSONObject> rows=List.of();Set<String> promised=Set.of();String scope="",day="";
         Factory(Context c){this(c,0);}
         Factory(Context c,int widget){base=c;context=PhoneLocale.context(c);this.widget=widget;}
         @Override public void onCreate(){onDataSetChanged();}
         @Override public void onDataSetChanged(){context=PhoneLocale.context(base);try(PhoneStore s=new PhoneStore(context)){
-            PhoneTodos m=new PhoneTodos(s,Vault.read(context));scope=m.scope;List<JSONObject> ordered=m.ordered();Set<String> priority=new HashSet<>();
-            for(JSONObject receipt:m.history(m.today(),m.today())){
+            PhoneTodos m=new PhoneTodos(s,Vault.read(context));scope=m.scope;day=m.today();List<JSONObject> ordered=m.ordered(day);Set<String> priority=new HashSet<>();
+            for(JSONObject receipt:m.history(day,day)){
                 if(receipt.optBoolean("promised"))priority.add(receipt.optString("id"));
             }
             rows=ordered;promised=priority;
@@ -31,7 +31,7 @@ public final class TodoWidgetService extends RemoteViewsService {
             view.setTextColor(R.id.todo_title,priority?Color.rgb(255,209,131):Color.rgb(237,244,242));
             view.setInt(R.id.todo_row,"setBackgroundResource",priority?(item.optBoolean("done")?R.drawable.todo_commitment_done:R.drawable.todo_commitment):android.R.color.transparent);
             view.setContentDescription(R.id.todo_check,t(item.optBoolean("done")?"Reopen: ":"Complete: ",item.optBoolean("done")?"Visszanyitás: ":"Elvégzés: ")+item.optString("title"));
-            view.setOnClickFillInIntent(R.id.todo_check,command(id,"check").putExtra("done",!item.optBoolean("done")));
+            view.setOnClickFillInIntent(R.id.todo_check,command(id,"check").putExtra("day",day).putExtra("done",!item.optBoolean("done")));
             Intent open=command(id,"open");
             view.setOnClickFillInIntent(R.id.todo_row,open);
             view.setOnClickFillInIntent(R.id.todo_text,open);

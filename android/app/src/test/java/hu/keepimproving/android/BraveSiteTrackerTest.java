@@ -66,6 +66,45 @@ public class BraveSiteTrackerTest {
         assertEquals("com.other.app",PhoneRuntime.budgetCardPackage("com.other.app",BraveSiteService.Window.BRAVE));
     }
 
+    @org.robolectric.annotation.Implements(value=ShieldService.class,isInAndroidSdk=false)
+    public static class DisconnectedShield {
+        @org.robolectric.annotation.Implementation protected static boolean connected(){return false;}
+    }
+
+    @Test @Config(shadows=DisconnectedShield.class)
+    public void websiteAlonePostsLiveCounterAndRecoversImmediatelyAfterObservationGap() throws Exception {
+        long now=System.currentTimeMillis();
+        var window=BraveSiteService.class.getDeclaredField("window");
+        window.setAccessible(true);
+        window.set(null,BraveSiteService.Window.BRAVE);
+        try(PhoneStore s=new PhoneStore(context)){
+            var rule=importRule(s,members(),0,3600,0,now);
+            s.put("enabled","true");
+            Settings.Secure.putString(context.getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    new ComponentName(context,BraveSiteService.class).flattenToString());
+            assertEquals("",ShieldService.foregroundPackage());
+            assertFalse(ShieldService.connected());
+            var manager=Shadows.shadowOf(context.getSystemService(android.app.NotificationManager.class));
+            BraveSiteTracker.observe(context,"example.com",now-30_000);
+            PhoneRuntime.refresh(context,false);
+            assertNull(manager.getNotification(101));
+            BraveSiteTracker.observe(context,"example.com",now);
+            var card=manager.getNotification(101);
+            assertNotNull("First fresh address must restore the website notification",card);
+            assertTrue(card.extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER));
+            assertEquals(0,PhoneShared.localUsed(s,rule,now));
+            window.set(null,BraveSiteService.Window.SYSTEM_PANEL);
+            PhoneRuntime.refresh(context,false);
+            card=manager.getNotification(101);
+            assertNotNull(card);
+            assertFalse(card.extras.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER));
+            window.set(null,BraveSiteService.Window.OTHER);
+            BraveSiteTracker.observe(context,"",now+1);
+            PhoneRuntime.refresh(context,false);
+            assertNull(manager.getNotification(101));
+        } finally {window.set(null,BraveSiteService.Window.OTHER);}
+    }
+
     @Test public void notificationShadeKeepsTheWebsiteCardPausedThenResumes() throws Exception {
         long now=System.currentTimeMillis();
         try(PhoneStore s=new PhoneStore(context)){
@@ -130,6 +169,46 @@ public class BraveSiteTrackerTest {
                         CODE,store.device(),revision));
         java.nio.file.Files.write(java.nio.file.Path.of(System.getProperty("keepImprovingReports"),name),
                 new JSONObject().put("code",CODE).put("entry",entry).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test public void separateStudioMembershipSurvivesReopeningAndCorrectsSharedTimeAndSessions() throws Exception {
+        long now=LocalDate.now().atTime(12,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        String root="youtube.com", child="studio.youtube.com", stats="e".repeat(32), both="d".repeat(32);
+        var parent=new JSONObject(java.util.Map.of("kind","site","value",root));
+        var studio=new JSONObject(java.util.Map.of("kind","site","value",child));
+        var config=new JSONObject();
+        for(String id:new String[]{ID,stats,both}){
+            JSONArray members=new JSONArray();
+            if(!id.equals(stats))members.put(parent);
+            if(!id.equals(ID))members.put(studio);
+            var budget=PhoneSharedTest.budget(PhoneSharedTest.scope("all","")).put("members",members);
+            config.put(id,PhoneSharedTest.record("budget",budget,1));
+        }
+        try(PhoneStore s=new PhoneStore(context)){
+            PhoneShared.merge(s,PhoneSharedTest.incoming(s,config,new JSONArray()),CODE);
+            assertEquals(root,BraveSiteTracker.selectedDomain(s,"m."+root));
+            assertEquals(child,BraveSiteTracker.selectedDomain(s,"beta."+child));
+            BraveSiteTracker.record(s,root,now,now+3000);
+            BraveSiteTracker.record(s,child,now+3000,now+10000);
+        }
+        try(PhoneStore s=new PhoneStore(context)){
+            JSONArray rules=s.rules("budget");
+            assertEquals(3,rules.length());
+            for(int i=0;i<rules.length();i++){
+                JSONObject r=rules.getJSONObject(i);
+                String id=r.getString("_shared");
+                assertEquals(!id.equals(ID),BraveSiteTracker.matches(r,child));
+                assertEquals(id.equals(ID)?"":child,BraveSiteTracker.matchingSite(s,r,"beta."+child));
+                assertEquals(id.equals(ID)?3000:id.equals(stats)?7000:10000,PhoneShared.used(s,r,now));
+                assertEquals(id.equals(both)?2:1,PhoneShared.sessions(s,r,now));
+            }
+            JSONArray shared=s.snapshot(CODE).getJSONObject("scoped_rules_v2").getJSONArray("usage");
+            for(int i=0;i<shared.length();i++){
+                JSONArray row=shared.getJSONArray(i);String id=row.getString(0);
+                assertEquals(id.equals(ID)?3:id.equals(stats)?7:10,row.getDouble(3),0);
+            }
+            assertEquals(3,shared.length());
+        }
     }
 
     @Test public void capturesOnlyConfiguredHostAndKeepsDomainOutOfSync() throws Exception {

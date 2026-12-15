@@ -25,7 +25,7 @@ class CountdownTargets:
     def rule(self,key):
         if not key or not key.startswith(('app:','site:')): return None
         rules=matching_rules(self.app.settings,self.member(key))
-        return countdown_rule(self.member(key),rules)
+        return countdown_rule(self.member(key),rules,boundaries=self.app.settings.budget_site_boundaries)
 
     def profile(self,key):
         if not key: return {}
@@ -78,9 +78,11 @@ class BudgetCountdownTargets:
         choices={activity_key(m):(m,editor.member_name(m)) for m in members if m['kind'] not in ('category','android')}
         candidates=[(target('game',g.id),g.name) for g in app.catalog.games.values() if g.installed and app.catalog.enabled(g)]
         candidates.extend(known_activities(app.store,app.settings,app.catalog))
+        from .website_identity import budget_site_boundaries
+        boundaries=budget_site_boundaries(editor.rules)
         for member,name in candidates:
             atom=tuple(member['value'] if member['kind']==kind else '' for kind in ('game','app','site'))
-            if applies(members,atom): choices.setdefault(activity_key(member),(member,name))
+            if applies(members,atom,boundaries=boundaries): choices.setdefault(activity_key(member),(member,name))
         for key,(member,name) in sorted(choices.items(),key=lambda item:(str(item[1][1]).casefold(),item[0])):
             kind=t({'game':'Game','app':'Application','site':'Website'}[member['kind']])
             self._rows.append((t('{kind} · {name}',kind=kind,name=name),key))

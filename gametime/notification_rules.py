@@ -16,6 +16,23 @@ def normalized(item):
     return {'trigger':'time','count':4,'action':{'kind':'none'},'timeout':None,'template':'','days':list(range(7)),**item}
 
 
+def reminder_times(item):
+    return [item['minute'], *item.get('additional_minutes', [])]
+
+
+def separate_reminders(draft):
+    """Keep the original identity and give each extra time its own reminder."""
+    validate_item(draft, draft=True)
+    item = dict(draft)
+    extra = item.pop('additional_minutes', [])
+    batch = item.pop('time_batch_id', item['id'])
+    yield item
+    if normalized(item)['trigger'] == 'time':
+        for minute in extra:
+            ident = uuid.uuid5(uuid.UUID(batch), str(minute)).hex
+            yield dict(item, id=ident, minute=minute)
+
+
 def builtin(settings,kind):
     if kind in settings.notification_overrides: return dict(settings.notification_overrides[kind])
     if kind in settings.removed_notifications: return None
@@ -46,9 +63,11 @@ def validate_action(action):
     raise ValueError('Invalid notification button.')
 
 
-def validate_item(item):
+def validate_item(item, *, draft=False):
     required={'id','title','text','icon','minute','enabled'}
-    if not isinstance(item,dict) or not required<=set(item) or set(item)-required-{'trigger','count','action','timeout','template','devices','days'}:
+    allowed={'trigger','count','action','timeout','template','devices','days'}
+    if draft: allowed.update(('additional_minutes','time_batch_id'))
+    if not isinstance(item,dict) or not required<=set(item) or set(item)-required-allowed:
         raise ValueError('Invalid notification.')
     rule=normalized(item)
     from .device_scopes import validate as validate_scope
@@ -64,6 +83,14 @@ def validate_item(item):
     icon=rule['icon']
     if icon and icon not in {'preset:'+name for name in ICONS} and not ntpath.isabs(icon): raise ValueError('Choose an absolute icon path.')
     if type(rule['minute']) is not int or not 0<=rule['minute']<1440 or type(rule['enabled']) is not bool: raise ValueError('Invalid notification.')
+    extra=rule.get('additional_minutes',[])
+    if 'time_batch_id' in rule and (not extra or not isinstance(rule['time_batch_id'],str) or
+                                    not re.fullmatch('[0-9a-f]{32}',rule['time_batch_id'])):
+        raise ValueError('Invalid notification.')
+    if not isinstance(extra,list) or len(extra)>99 or any(type(m) is not int or not 0<=m<1440 for m in extra):
+        raise ValueError('Invalid notification time.')
+    if len(set(reminder_times(rule)))!=len(extra)+1:
+        raise ValueError('Choose distinct notification times.')
     if type(rule['count']) is not int or not 1<=rule['count']<=1000: raise ValueError('Choose a Pomodoro count from 1 to 1000.')
     if rule['timeout'] is not None and (type(rule['timeout']) is not int or not 0<=rule['timeout']<=3600):
         raise ValueError('Choose a duration from 1 to 3600 seconds, or manual closing.')

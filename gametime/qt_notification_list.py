@@ -65,12 +65,12 @@ class NotificationsPage(QWidget):
                 text=notification_text(plan,kind)
             state=t('Countdown or popup') if kind=='warning' and enabled and settings.overlay_enabled and settings.overlay_replace_warning else t('Enabled' if enabled else 'Disabled')
             entries.append(('builtin:'+kind,t(TITLES[kind]),timing+' · '+state,text,'preset:moon' if kind=='bedtime' else 'preset:bell'))
-        from .notification_rules import normalized,TRIGGERS,title,message
+        from .notification_rules import normalized,TRIGGERS,title,message,reminder_times
         records=[('builtin:'+kind,item) for kind,item in settings.notification_overrides.items()]
         records += [('scheduled:'+item['id'],item) for item in settings.scheduled_notifications]
         for key,item in records:
             item=normalized(item); trigger=item['trigger']; timing=t(TRIGGERS[trigger])
-            if trigger=='time': timing=t('Daily at {time}',time=f'{item["minute"]//60:02d}:{item["minute"]%60:02d}')
+            if trigger=='time': timing=t('Daily at {time}',time=', '.join(f'{m//60:02d}:{m%60:02d}' for m in sorted(reminder_times(item))))
             elif trigger=='pomodoros': timing=t('After {count} focus rounds today',count=item['count'])
             entries.append((key,title(item,t),timing+' · '+t('Enabled' if item['enabled'] else 'Disabled'),message(item,plan),item['icon']))
         return entries
@@ -104,7 +104,7 @@ class NotificationsPage(QWidget):
             self.rows.addWidget(card); self.row_keys.append(key)
         self.empty.setVisible(not self.row_keys and self.editor.isHidden())
 
-    def draft_settings(self): return notification_drafts.apply(self.app.settings,self.changes)
+    def draft_settings(self): return notification_drafts.apply(self.app.settings,self.changes,preview=True)
 
     def record(self,key,item):
         notification_drafts.update(self.changes,self.app.settings,key,item); self._revision+=1
@@ -173,7 +173,7 @@ class NotificationsPage(QWidget):
     def save(self):
         from .notification_rules import validate_files
         try:
-            settings=self.draft_settings().validate()
+            settings=notification_drafts.apply(self.app.settings,self.changes).validate()
             for key,item in self.changes.items():
                 if item and 'id' in item: validate_files(item)
             self.app.store.save_settings(settings)

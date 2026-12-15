@@ -129,13 +129,13 @@ class ChoiceRuntime:
             for step in self.runtime.state.plans[key]['steps']:
                 if not step.get('session_choice'): continue
                 scope = next((name for name,members in (('site',site_members),('app',app_members))
-                    if applies(members,atom) and step.get('targets',{}).get(name,{}).get('enabled',True)),None)
+                    if applies(members,atom,boundaries=self.app.settings.budget_site_boundaries) and step.get('targets',{}).get(name,{}).get('enabled',True)),None)
                 if not scope: continue
                 bridge=self.app.browser_bridge
                 if scope=='site' and bridge and bridge.uses_site_choices(current.path): continue
                 subject = 'app:' + app_key(current.path) if scope == 'app' else 'site:' + atom[2]
                 if self.runtime.state.action(key, subject, current.identity): continue
-                result.append((budget, step, (current.identity,subject,budget.day), allowance_activity(budget.members,atom,scope)))
+                result.append((budget, step, (current.identity,subject,budget.day), allowance_activity(budget.members,atom,scope,boundaries=self.app.settings.budget_site_boundaries)))
         return result
 
     def restricted(self):
@@ -146,7 +146,7 @@ class ChoiceRuntime:
             for scope, selected in (
                 ('app:' + app_key(self.target.path), [m for m in members if m['kind'] != 'site' and m != {'kind':'category','value':'sites'}]),
                 ('site:' + self.atom[2], [m for m in members if m['kind'] == 'site' or m == {'kind':'category','value':'sites'}])):
-                if applies(selected, self.atom) and self.runtime.state.action(key, scope, self.target.identity): return True
+                if applies(selected,self.atom,boundaries=self.app.settings.budget_site_boundaries) and self.runtime.state.action(key, scope, self.target.identity): return True
         return False
 
     def defer_to_restriction(self):

@@ -76,6 +76,7 @@ public class PhoneBudgetCounterTest {
             var facebook=rule(FACEBOOK,"Facebook","block","usage",30);
             post(c,s,FACEBOOK,NOW,false,view(facebook,5*60_000,NOW));
             assertTrue(manager.getNotification(101).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));
+            assertTrue(manager.getNotification(101).extras.getString(Notification.EXTRA_TEXT).contains("25 min"));
             assertEquals(NOW+25*60_000,manager.getNotification(101).when);
             long paused=NOW+10_000;
             post(c,s,"",paused,true,view(facebook,5*60_000+10_000,paused));
@@ -116,6 +117,137 @@ public class PhoneBudgetCounterTest {
         assertFalse(ShieldService.isPanelReturn(system,FACEBOOK,system));
         assertFalse(ShieldService.isPanelReturn(system,"",FACEBOOK));
         assertFalse(ShieldService.isPanelReturn(OTHER,FACEBOOK,FACEBOOK));
+    }
+    @Test public void dailyCardFollowsTheForegroundAndCannotComeBackFromHomeInTheShade()throws Exception{
+        Application c=RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        var manager=Shadows.shadowOf(c.getSystemService(NotificationManager.class));
+        try(PhoneStore s=new PhoneStore(c)){
+            s.put("enabled","true");
+            var fb=view(PhoneRules.budget().put("name","FB").put("apps",new JSONArray().put(FACEBOOK)),0,NOW);
+            post(c,s,FACEBOOK,NOW,false,fb);
+            assertNotNull(manager.getNotification(101));
+            post(c,s,OTHER,NOW+1000,false,fb);
+            assertNull(manager.getNotification(101));
+            post(c,s,"",NOW+2000,true,fb);
+            assertNull(manager.getNotification(101));
+            post(c,s,FACEBOOK,NOW+3000,false,fb);
+            assertNotNull(manager.getNotification(101));
+            s.put("excluded",new JSONArray().put(FACEBOOK).toString());
+            post(c,s,FACEBOOK,NOW+4000,false,fb);
+            assertNull(manager.getNotification(101));
+        }
+    }
+
+    @Test public void focusTimerCanBeSwipedAndStaysDismissedForThatPhase()throws Exception{
+        Application c=RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        var manager=c.getSystemService(NotificationManager.class);
+        var shadow=Shadows.shadowOf(manager);
+        var timer=new JSONObject().put("running",true).put("token","first").put("phase","work").put("remaining",60000).put("wall",NOW);
+        PhoneNotifications.timer(c,timer);
+        Notification first=shadow.getNotification(100);
+        assertNotNull(first);
+        assertEquals(0,first.flags&Notification.FLAG_ONGOING_EVENT);
+        assertFalse(manager.getNotificationChannel(first.getChannelId()).canShowBadge());
+        assertNotNull(first.deleteIntent);
+        manager.cancel(100);
+        new ReminderReceiver().onReceive(c,Shadows.shadowOf(first.deleteIntent).getSavedIntent());
+        PhoneNotifications.timer(c,timer.put("wall",NOW+2000));
+        assertNull(shadow.getNotification(100));
+        PhoneNotifications.timer(c,timer.put("phase","short"));
+        assertNotNull(shadow.getNotification(100));
+        PhoneNotifications.timer(c,timer.put("running",false));
+        assertNull(shadow.getNotification(100));
+    }
+
+    @Test public void missingActiveCardIsRestoredWhenOpeningShadeButNeverAfterLeaving() throws Exception {
+        Application c=RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        var manager=c.getSystemService(NotificationManager.class);
+        var notifications=Shadows.shadowOf(manager);
+        try(PhoneStore s=new PhoneStore(c)){
+            s.put("enabled","true");
+            var counted=view(rule(OTHER,"Reader","block","sessions",0),0,NOW);
+            post(c,s,OTHER,NOW,false,counted);
+            assertNotNull(notifications.getNotification(101));
+            manager.cancel(101);
+            post(c,s,"com.android.systemui",NOW+1,true,counted);
+            assertNotNull(notifications.getNotification(101));
+            manager.cancel(101);
+            post(c,s,"com.example.home",NOW+2,false,counted);
+            post(c,s,"com.android.systemui",NOW+3,true,counted);
+            assertNull(notifications.getNotification(101));
+        }
+    }
+    @org.robolectric.annotation.Implements(NotificationManager.class)
+    public static class CountingManager extends org.robolectric.shadows.ShadowNotificationManager {
+        static int cancellations,registrations;
+        @Override @org.robolectric.annotation.Implementation protected void cancel(int id){cancellations++;super.cancel(id);}
+        @Override @org.robolectric.annotation.Implementation protected void createNotificationChannels(List<android.app.NotificationChannel> channels){
+            registrations++;super.createNotificationChannels(channels);
+        }
+    }
+    @Test @Config(shadows=CountingManager.class)
+    public void repeatedIdleRefreshesDoNotCancelCardsOrRegisterChannelsAgain()throws Exception{
+        Application c=RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        try(PhoneStore s=new PhoneStore(c)){
+            var off=new JSONObject();
+            s.put("enabled","true");
+            post(c,s,OTHER,NOW,false,view(rule(OTHER,"Reader","block","usage",20),0,NOW));
+            PhoneNotifications.timer(c,new JSONObject().put("running",true).put("token","count-test").put("phase","work").put("remaining",60000).put("wall",NOW));
+            CountingManager.cancellations=0;
+            post(c,s,"",NOW,false);
+            PhoneNotifications.timer(c,off);
+            PhoneNotifications.channels(c);
+            int cancelled=CountingManager.cancellations,registered=CountingManager.registrations;
+            assertEquals(2,cancelled);assertEquals(1,registered);
+            for(int i=1;i<=30;i++){
+                post(c,s,"",NOW+i*1000,false);PhoneNotifications.timer(c,off);
+                PhoneNotifications.deliver(c,s);PhoneNotifications.channels(c);
+            }
+            assertEquals(cancelled,CountingManager.cancellations);
+            assertEquals(registered,CountingManager.registrations);
+        }
+    }
+    @Test public void upgradeKeepsMutedChannelsAndExistingUnreadAlerts() {
+        Application c=RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        var m=c.getSystemService(NotificationManager.class);
+        m.createNotificationChannel(new android.app.NotificationChannel("focus","Muted",NotificationManager.IMPORTANCE_NONE));
+        m.createNotificationChannel(new android.app.NotificationChannel("reminders","Reminders",NotificationManager.IMPORTANCE_LOW));
+        m.notify(3456,new Notification.Builder(c,"reminders").setSmallIcon(R.drawable.ic_notification).build());
+        PhoneNotifications.channels(c);
+        assertEquals(NotificationManager.IMPORTANCE_NONE,m.getNotificationChannel(PhoneNotificationChannels.FOCUS).getImportance());
+        assertEquals(NotificationManager.IMPORTANCE_LOW,m.getNotificationChannel(PhoneNotificationChannels.REMINDERS).getImportance());
+        for(String id:List.of(PhoneNotificationChannels.FOCUS,PhoneNotificationChannels.BUDGET,PhoneNotificationChannels.REMINDERS,PhoneNotificationChannels.QUIET)){
+            assertFalse(m.getNotificationChannel(id).canShowBadge());
+        }
+        assertNotNull(Shadows.shadowOf(m).getNotification(3456));
+    }
+    @Test public void upgradeMovesDefaultBudgetCounterOutOfLowImportanceWithoutSoundOrBadge() {
+        var c=RuntimeEnvironment.getApplication();
+        var manager=c.getSystemService(NotificationManager.class);
+        var old=new android.app.NotificationChannel("active_budget","Budget",NotificationManager.IMPORTANCE_LOW);
+        old.setSound(null,null);manager.createNotificationChannel(old);
+        PhoneNotifications.channels(c);
+        var budget=manager.getNotificationChannel(PhoneNotificationChannels.BUDGET);
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT,budget.getImportance());
+        assertNull(budget.getSound());assertFalse(budget.shouldVibrate());assertFalse(budget.canShowBadge());
+        assertEquals(NotificationManager.IMPORTANCE_LOW,manager.getNotificationChannel(PhoneNotificationChannels.FOCUS).getImportance());
+    }
+
+    @Test public void explicitlyQuietBudgetCounterStaysQuietAfterUpgrade() {
+        var c=RuntimeEnvironment.getApplication();
+        var manager=c.getSystemService(NotificationManager.class);
+        var old=new android.app.NotificationChannel("active_budget","Budget",NotificationManager.IMPORTANCE_LOW);
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(old,"lockFields",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class,4)); // USER_LOCKED_IMPORTANCE
+        assertTrue(old.hasUserSetImportance());
+        manager.createNotificationChannel(old);
+        PhoneNotifications.channels(c);
+        assertEquals(NotificationManager.IMPORTANCE_LOW,manager.getNotificationChannel(PhoneNotificationChannels.BUDGET).getImportance());
     }
     @Test public void disabledAndOutOfScopeRulesDoNotShowInTheMatchingApp()throws Exception{
         Application c=RuntimeEnvironment.getApplication();

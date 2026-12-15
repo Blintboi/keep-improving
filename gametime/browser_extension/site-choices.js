@@ -35,7 +35,7 @@ class WebsiteChoices {
     }
   }
   rule(host,policy) {
-    return host && (policy.choice_rules || []).find(r=>r.all || r.domains.some(h=>host===h || host.endsWith('.'+h)));
+    return host && (policy.choice_rules || []).find(r=>r.all || r.domains.some(h=>SiteIdentity.budgetMatches(host,h,policy.site_boundaries)));
   }
   async hide(tabId,force=false) {
     if(!this.showing.has(tabId) && (!force || this.cleaned.has(tabId)))return;

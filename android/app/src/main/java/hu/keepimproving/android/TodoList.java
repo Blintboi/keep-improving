@@ -13,9 +13,14 @@ import java.util.*;
 /** Task actions stay on their rows; the keyboard edits/adds directly in the list. */
 final class TodoList {
     static final class State {
-        String parent="",editing="",draft="",focusTarget=""; boolean selectAll,saving;int cursor=-1;
+        String parent="",editing="",draft="",focusTarget=""; boolean selectAll,saving; String keyboardTarget="";int cursor=-1;
         final Map<String,String> additions=new HashMap<>();
         final Set<String> adding=new HashSet<>();
+        void openEditor(String tag,boolean select){
+            focusTarget=keyboardTarget=tag;
+            selectAll=select;
+            cursor=-1;
+        }
         void save(Bundle out){Bundle b=new Bundle(),drafts=new Bundle();b.putString("parent",parent);b.putString("editing",editing);b.putString("draft",draft);b.putString("focus",focusTarget);b.putInt("cursor",cursor);for(var e:additions.entrySet())drafts.putString(e.getKey(),e.getValue());b.putBundle("additions",drafts);out.putBundle("todo-inline",b);}
         void restore(Bundle saved){Bundle b=saved==null?null:saved.getBundle("todo-inline");if(b==null)return;parent=b.getString("parent","");editing=b.getString("editing","");draft=b.getString("draft","");focusTarget=b.getString("focus","");cursor=b.getInt("cursor",-1);Bundle drafts=b.getBundle("additions");if(drafts!=null)for(String key:drafts.keySet())additions.put(key,drafts.getString(key,""));}
     }
@@ -29,7 +34,7 @@ final class TodoList {
     static void show(MainActivity a)throws Exception{
         State state=a.todoInline;
         LinearLayout toolbar=new LinearLayout(a);toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        CheckBox complete=new CheckBox(a);complete.setText(a.t("Show completed","Elvégzettek mutatása"));complete.setTextColor(MainActivity.MUTED);complete.setTextSize(13);complete.setChecked(a.todoCompleted);complete.setOnCheckedChangeListener((b,v)->{a.todoCompleted=v;a.render();});toolbar.addView(complete,new LinearLayout.LayoutParams(0,-2,1));
+        CheckBox complete=new CheckBox(a);complete.setText(a.t("Show completed","Elvégzettek mutatása"));complete.setTextColor(MainActivity.MUTED);complete.setTextSize(13);complete.setChecked(a.todoCompleted);complete.setOnCheckedChangeListener((b,v)->{dismissInput(a);a.todoCompleted=v;a.render();});toolbar.addView(complete,new LinearLayout.LayoutParams(0,-2,1));
         ImageButton more=icon(a,"more",a.t("List options","Lista beállításai"),MainActivity.MUTED);more.setOnClickListener(v->options(a,more));toolbar.addView(more,new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));a.content.addView(toolbar);
         try(PhoneStore store=new PhoneStore(a)){
             a.todoResetAt=PhoneRules.nextDay(System.currentTimeMillis(),(int)store.number("day_start",0),java.time.ZoneId.systemDefault());
@@ -55,7 +60,7 @@ final class TodoList {
         LinearLayout titleBox=a.column();row.addView(titleBox,new LinearLayout.LayoutParams(0,-2,1));
         if(id.equals(state.editing)){
             EditText edit=editor(a,state.draft);edit.setTag("rename:"+id);edit.setEnabled(!state.saving);edit.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_DONE){saveRename(a,id,edit);return true;}return false;});watch(edit,text->state.draft=text);
-            edit.setOnKeyListener((v,key,event)->{if(key==KeyEvent.KEYCODE_ESCAPE&&event.getAction()==KeyEvent.ACTION_UP){state.editing="";state.focusTarget="";a.render();return true;}return false;});titleBox.addView(edit);
+            edit.setOnKeyListener((v,key,event)->{if(key==KeyEvent.KEYCODE_ESCAPE&&event.getAction()==KeyEvent.ACTION_UP){dismissInput(a);state.editing="";a.render();return true;}return false;});titleBox.addView(edit);
             CheckBox repeat=new CheckBox(a);repeat.setText(a.t("Repeat daily","Naponta ismétlődik"));repeat.setTextColor(MainActivity.TEXT);
             repeat.setChecked(item.optBoolean("daily"));repeat.setOnCheckedChangeListener((button,active)->TodoScreens.act(a,m->m.setDaily(id,active),null));titleBox.addView(repeat);
         }else{
@@ -64,7 +69,7 @@ final class TodoList {
         }
         if(promised){TextView badge=a.text(done?a.t("✓ COMMITMENT MET","✓ TELJESÍTVE"):a.t("★ I COMMIT TODAY","★ MA ELVÉGZEM"),11,done?MainActivity.ACCENT:TodoScreens.GOLD);badge.setTypeface(null,Typeface.BOLD);badge.setPadding(0,0,0,a.dp(6));titleBox.addView(badge);}
         ImageButton star=icon(a,promised?"star-filled":"star",promised?a.t("Remove today's commitment","Mai vállalás visszavonása"):a.t("I commit today","Ma elvégzem"),promised?TodoScreens.GOLD:MainActivity.MUTED);star.setOnClickListener(v->TodoScreens.act(a,m->m.promise(id,!promised,m.today()),null));row.addView(star,new LinearLayout.LayoutParams(a.dp(40),a.dp(48)));
-        if(parent.isEmpty()){ImageButton add=icon(a,"plus",a.t("Add subtask","Részelem hozzáadása"),MainActivity.MUTED);add.setOnClickListener(v->{state.parent=id;state.focusTarget="add:"+id;state.selectAll=false;a.render();});row.addView(add,new LinearLayout.LayoutParams(a.dp(40),a.dp(48)));}
+        if(parent.isEmpty()){ImageButton add=icon(a,"plus",a.t("Add subtask","Részelem hozzáadása"),MainActivity.MUTED);add.setOnClickListener(v->{state.parent=id;state.openEditor("add:"+id,false);a.render();});row.addView(add,new LinearLayout.LayoutParams(a.dp(40),a.dp(48)));}
         ImageButton remove=icon(a,"cross",a.t("Delete task: ","Teendő törlése: ")+item.optString("title"),MainActivity.MUTED);
         remove.setOnClickListener(v->confirmDelete(a,id));row.addView(remove,new LinearLayout.LayoutParams(a.dp(40),a.dp(48)));
         row.setOnDragListener((view,event)->{
@@ -92,23 +97,85 @@ final class TodoList {
     };
     static EditText editor(MainActivity a,String text){EditText e=new EditText(a);e.setTextColor(MainActivity.TEXT);e.setTextSize(16);e.setSingleLine();e.setFilters(new InputFilter[]{TITLE_LIMIT});e.setText(text);e.setImeOptions(EditorInfo.IME_ACTION_DONE);return e;}
     static void watch(EditText edit,java.util.function.Consumer<String> change){edit.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int af){}public void onTextChanged(CharSequence s,int st,int before,int count){change.accept(s.toString());}public void afterTextChanged(Editable e){}});}
-    static void focus(MainActivity a,EditText edit,boolean select){edit.post(()->{if(!edit.isAttachedToWindow())return;edit.requestFocus();if(select)edit.selectAll();else edit.setSelection(edit.length());a.getSystemService(InputMethodManager.class).showSoftInput(edit,InputMethodManager.SHOW_IMPLICIT);});}
-    static void rememberFocus(MainActivity a){if(!a.todoInline.focusTarget.isEmpty())return;View view=a.root==null?null:a.root.findFocus();if(view instanceof EditText edit&&view.getTag() instanceof String tag&&(tag.startsWith("add:")||tag.startsWith("rename:"))){a.todoInline.focusTarget=tag;a.todoInline.cursor=edit.getSelectionStart();a.todoInline.selectAll=false;}}
-    static void restoreFocus(MainActivity a,View list){State s=a.todoInline;if(s.focusTarget.isEmpty())return;View view=list.findViewWithTag(s.focusTarget);s.focusTarget="";if(view instanceof EditText edit){int caret=s.cursor;boolean select=s.selectAll;s.selectAll=false;s.cursor=-1;edit.requestFocus();if(select)edit.selectAll();else edit.setSelection(Math.min(edit.length(),caret<0?edit.length():caret));edit.post(()->{if(!edit.isAttachedToWindow())return;edit.requestFocus();a.getSystemService(InputMethodManager.class).showSoftInput(edit,InputMethodManager.SHOW_IMPLICIT);});}}
+    static void dismissInput(MainActivity a){
+        State state=a.todoInline;
+        state.focusTarget=state.keyboardTarget="";
+        state.cursor=-1;
+        state.selectAll=false;
+        if(a.pageScroll!=null && a.root.findFocus() instanceof EditText){
+            a.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(a.pageScroll.getWindowToken(),0);
+            a.pageScroll.requestFocus();
+        }
+    }
+    static void rememberFocus(MainActivity a){
+        State state=a.todoInline;
+        if(!state.focusTarget.isEmpty())return;
+        View view=a.root==null?null:a.root.findFocus();
+        if(view instanceof EditText edit && view.getTag() instanceof String tag && (tag.startsWith("add:")||tag.startsWith("rename:"))){
+            state.focusTarget=tag;
+            state.cursor=edit.getSelectionStart();
+            state.selectAll=false;
+        }
+    }
+    static void restoreFocus(MainActivity a,View list){
+        State state=a.todoInline;
+        String target=state.focusTarget;
+        if(target.isEmpty())return;
+        state.focusTarget="";
+        View view=list.findViewWithTag(target);
+        if(!(view instanceof EditText edit) || !edit.requestFocus()){
+            if(target.equals(state.keyboardTarget))state.keyboardTarget="";
+            return;
+        }
+        if(state.selectAll)edit.selectAll();
+        else edit.setSelection(Math.min(edit.length(),state.cursor<0?edit.length():state.cursor));
+        state.selectAll=false;
+        state.cursor=-1;
+        // A refresh restores the caret. Only a deliberate edit opens the keyboard.
+        if(target.equals(state.keyboardTarget))edit.post(()->{
+            if(edit.isAttachedToWindow() && target.equals(state.keyboardTarget)){
+                state.keyboardTarget="";
+                if(edit.hasFocus())a.getSystemService(InputMethodManager.class).showSoftInput(edit,InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
     static void composer(MainActivity a,LinearLayout list,String parent){State state=a.todoInline;LinearLayout row=new LinearLayout(a);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(a.dp(parent.isEmpty()?0:18),a.dp(4),a.dp(8),a.dp(4));row.setTag("todo-add:"+parent);list.addView(row);
         EditText input=editor(a,parent.isEmpty()?a.todoDraft:state.additions.getOrDefault(parent,""));input.setHint(a.t(parent.isEmpty()?"Add task…":"Add subtask…",parent.isEmpty()?"Új teendő…":"Új részelem…"));input.setHintTextColor(MainActivity.MUTED);input.setContentDescription(a.t(parent.isEmpty()?"New task":"Add subtask",parent.isEmpty()?"Új teendő":"Részelem hozzáadása"));input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(46,59,66)));
-        input.setTag("add:"+parent);input.setEnabled(!state.adding.contains(parent));Runnable add=()->{String text=input.getText().toString().trim();if(text.isEmpty()){focus(a,input,false);return;}if(!state.adding.add(parent))return;input.setEnabled(false);TodoScreens.act(a,m->m.add(text,parent),()->{state.adding.remove(parent);if(parent.isEmpty()){a.todoDraft="";a.getPreferences(0).edit().remove("todoDraft").apply();}else state.additions.remove(parent);state.focusTarget="add:"+parent;});};
+        input.setTag("add:"+parent);input.setEnabled(!state.adding.contains(parent));Runnable add=()->{String text=input.getText().toString().trim();if(text.isEmpty()){state.openEditor("add:"+parent,false);restoreFocus(a,list);return;}if(!state.adding.add(parent))return;TodoScreens.act(a,m->m.add(text,parent),()->{state.adding.remove(parent);if(parent.isEmpty()){a.todoDraft="";a.getPreferences(0).edit().remove("todoDraft").apply();}else state.additions.remove(parent);});input.setEnabled(false);};
         ImageButton plus=icon(a,"plus",a.t("Add","Hozzáadás"),MainActivity.ACCENT);plus.setOnClickListener(v->add.run());row.addView(plus,new LinearLayout.LayoutParams(a.dp(40),a.dp(48)));row.addView(input,new LinearLayout.LayoutParams(0,-2,1));
         watch(input,text->{if(parent.isEmpty()){a.todoDraft=text;a.getPreferences(0).edit().putString("todoDraft",text).apply();}else state.additions.put(parent,text);});input.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_DONE){add.run();return true;}return false;});
     }
-    static void saveRename(MainActivity a,String id,EditText edit){State s=a.todoInline;String text=edit.getText().toString().trim();if(text.isEmpty()){edit.setError(a.t("Enter a task","Adj meg egy teendőt"));return;}if(s.saving)return;s.saving=true;edit.setEnabled(false);TodoScreens.act(a,m->m.rename(id,text),()->{s.saving=false;s.editing="";s.draft="";});}
-    static void openRename(MainActivity a,String id,String title){State s=a.todoInline;Runnable open=()->{s.editing=id;s.draft=title;s.focusTarget="rename:"+id;s.selectAll=true;a.render();};if(!s.editing.isEmpty()&&!s.editing.equals(id)){if(s.saving)return;String previous=s.editing,text=s.draft.trim();if(text.isEmpty()){Toast.makeText(a,a.t("Enter a task","Adj meg egy teendőt"),Toast.LENGTH_SHORT).show();return;}s.saving=true;TodoScreens.act(a,m->m.rename(previous,text),()->{s.saving=false;open.run();});}else open.run();}
-    static void addFromWidget(MainActivity a){a.todoInline.parent="";a.todoInline.editing="";a.todoInline.focusTarget="add:";a.showPage(7);}
+    static void saveRename(MainActivity a,String id,EditText edit){State s=a.todoInline;String text=edit.getText().toString().trim();if(text.isEmpty()){edit.setError(a.t("Enter a task","Adj meg egy teendőt"));return;}if(s.saving)return;s.saving=true;TodoScreens.act(a,m->m.rename(id,text),()->{s.saving=false;s.editing="";s.draft="";});edit.setEnabled(false);}
+    static void openRename(MainActivity a,String id,String title){
+        State state=a.todoInline;
+        String target="rename:"+id;
+        Runnable open=()->{
+            state.editing=id;
+            state.draft=title;
+            state.openEditor(target,true);
+            a.render();
+        };
+        if(state.editing.isEmpty() || state.editing.equals(id)){open.run();return;}
+        if(state.saving)return;
+        String previous=state.editing,text=state.draft.trim();
+        if(text.isEmpty()){
+            Toast.makeText(a,a.t("Enter a task","Adj meg egy teendőt"),Toast.LENGTH_SHORT).show();
+            return;
+        }
+        state.saving=true;
+        TodoScreens.act(a,m->m.rename(previous,text),()->{
+            state.saving=false;
+            if(target.equals(state.keyboardTarget))open.run();
+        });
+        state.keyboardTarget=target;
+    }
+    static void addFromWidget(MainActivity a){a.todoInline.parent="";a.todoInline.editing="";a.todoInline.openEditor("add:",false);a.showPage(7);}
     static void confirmDelete(MainActivity a,String id){
+        dismissInput(a);
         new android.app.AlertDialog.Builder(a).setTitle(a.t("Delete task?","Törlöd a teendőt?")).setMessage(a.t("Its subtasks are also deleted. Completed history and past commitments are kept.","A részelemei is törlődnek. Az elvégzések és a korábbi vállalások megmaradnak az előzményekben.")).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Delete","Törlés"),(d,w)->TodoScreens.act(a,m->m.delete(id),null)).show();
     }
-    static void context(MainActivity a,View anchor,String id){PopupMenu menu=new PopupMenu(a,anchor);menu.getMenu().add(a.t("Move up","Mozgatás feljebb")).setOnMenuItemClickListener(x->{TodoScreens.act(a,m->m.move(id,-1),null);return true;});menu.getMenu().add(a.t("Move down","Mozgatás lejjebb")).setOnMenuItemClickListener(x->{TodoScreens.act(a,m->m.move(id,1),null);return true;});menu.getMenu().add(a.t("Delete","Törlés")).setOnMenuItemClickListener(x->{confirmDelete(a,id);return true;});menu.show();}
-    static void options(MainActivity a,View anchor){PopupMenu menu=new PopupMenu(a,anchor);menu.getMenu().add(a.t("Home screen widget","Kezdőképernyős widget")).setOnMenuItemClickListener(x->{TodoWidget.pin(a);return true;});
+    static void context(MainActivity a,View anchor,String id){dismissInput(a);PopupMenu menu=new PopupMenu(a,anchor);menu.getMenu().add(a.t("Move up","Mozgatás feljebb")).setOnMenuItemClickListener(x->{TodoScreens.act(a,m->m.move(id,-1),null);return true;});menu.getMenu().add(a.t("Move down","Mozgatás lejjebb")).setOnMenuItemClickListener(x->{TodoScreens.act(a,m->m.move(id,1),null);return true;});menu.getMenu().add(a.t("Delete","Törlés")).setOnMenuItemClickListener(x->{confirmDelete(a,id);return true;});menu.show();}
+    static void options(MainActivity a,View anchor){dismissInput(a);PopupMenu menu=new PopupMenu(a,anchor);menu.getMenu().add(a.t("Home screen widget","Kezdőképernyős widget")).setOnMenuItemClickListener(x->{TodoWidget.pin(a);return true;});
         int[] widgets=TodoWidget.ids(a);
         for(int i=0;i<widgets.length;i++){
             int widget=widgets[i];String label=a.t("Widget background","Widget háttere")+(widgets.length>1?" · "+(i+1):"");

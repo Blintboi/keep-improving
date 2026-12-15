@@ -18,6 +18,54 @@ class NotificationManagementTests(TestCase):
     setUpClass=classmethod(fixture.QtInterfaceTests.setUpClass.__func__)
     setUp=fixture.QtInterfaceTests.setUp; tearDown=fixture.QtInterfaceTests.tearDown; pump=fixture.QtInterfaceTests.pump
 
+    def test_add_time_to_a_saved_reminder_after_reopen(self):
+        from test_scheduled_notifications import item
+        page=self.app.notifications_page
+        old=item(minute=1370)
+        settings=replace(self.app.settings,scheduled_notifications=[old])
+        self.store.save_settings(settings)
+        self.app.settings=self.app.catalog.settings=settings
+        key='scheduled:'+old['id']
+        page.edit(key)
+        editor=page.editor
+        self.assertFalse(editor.schedule.add.isHidden())
+        editor.schedule.add.click()
+        page.cancel_edit()
+        self.assertEqual(self.store.settings().scheduled_notifications,[old])
+        page.edit(key)
+        self.assertEqual(editor.schedule.times(),[1370])
+        editor.schedule.add.click()
+        self.assertTrue(page.save())
+        first,second=self.store.settings().scheduled_notifications
+        self.assertEqual((first['id'],first['minute'],second['minute']),(old['id'],1370,1380))
+        self.assertNotEqual(first['id'],second['id'])
+        page.edit('scheduled:'+second['id'])
+        self.assertEqual(editor.schedule.times(),[1380])
+
+    def test_time_rows_round_trip_through_draft_save_cancel_and_removal(self):
+        from PySide6.QtCore import QTime
+        page=self.app.notifications_page;page.create()
+        editor=page.editor;key=editor.key
+        editor.title.setText('Test');editor.message.setPlainText('Evening')
+        editor.schedule.rows[0][1].setTime(QTime(22,50));editor.schedule.add.click()
+        self.assertEqual(editor.schedule.times(),[1370,1380])
+        page.show_list();self.assertEqual(drafts.read(self.store)[key]['additional_minutes'],[1380])
+        page.edit(key)
+        editor.schedule.rows[1][2].click();page.cancel_edit();page.edit(key)
+        self.assertEqual(editor.schedule.times(),[1370,1380])
+        self.assertTrue(page.save())
+        rows=self.store.settings().scheduled_notifications
+        self.assertEqual([r['minute'] for r in rows],[1370,1380])
+        self.assertEqual(len({r['id'] for r in rows}),2)
+        second='scheduled:'+rows[1]['id']
+        page.edit(second);self.assertEqual(editor.schedule.times(),[1380])
+        editor.title.setText('Second only');editor.enabled.setChecked(False)
+        self.assertTrue(page.save())
+        first,other=self.store.settings().scheduled_notifications
+        self.assertTrue(first['enabled']);self.assertEqual(first['title'],'Test')
+        self.assertFalse(other['enabled']);self.assertEqual(other['title'],'Second only')
+        self.assertTrue(all('additional_minutes' not in row for row in (first,other)))
+
     def test_all_rows_have_trash_and_builtin_deletion_only_applies_on_save(self):
         page=self.app.notifications_page; before=self.store.settings()
         for index in range(page.rows.count()):

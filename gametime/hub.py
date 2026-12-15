@@ -143,6 +143,10 @@ def game_executables(root):
     return result
 
 
+class HubStopped(OSError):
+    """The owner deliberately stopped the shortcut helper during shutdown."""
+
+
 class PowerShellLinks:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
@@ -160,12 +164,14 @@ class PowerShellLinks:
                        "-File", str(Path(__file__).with_name("hub_links.ps1")), "-RequestPath", str(request_path)]
             with self.lock:
                 if self.closed:
-                    raise OSError("Gaming Hub stopped")
+                    raise HubStopped("Gaming Hub stopped")
                 process = self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             try:
                 output, errors = process.communicate(timeout=30)
                 if process.returncode:
+                    if self.closed:
+                        raise HubStopped("Gaming Hub stopped")
                     raise OSError(errors.decode("utf-8", "replace")[-1500:])
                 return json.loads(output.decode("utf-8-sig"))
             except subprocess.TimeoutExpired:
@@ -485,6 +491,8 @@ class HubWorker:
                              result["games"], result["links"], result["changed"])
                 self.results.put(result)
             except Exception as exc:
+                if self.closed and isinstance(exc, HubStopped):
+                    return
                 log.exception("Gaming Hub update failed")
                 self.failures = self.problems.update("shortcuts", True)
                 self.results.put({"error": str(exc), "persistent": bool(self.problems.reported)})

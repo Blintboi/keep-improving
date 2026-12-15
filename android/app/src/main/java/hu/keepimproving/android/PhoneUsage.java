@@ -65,6 +65,7 @@ final class PhoneUsage {
         Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         var launcher=pm.resolveActivity(home,PackageManager.MATCH_DEFAULT_ONLY);
         String homePackage=launcher==null?"":launcher.activityInfo.packageName;
+        if(!homePackage.isEmpty()&&homePackage.equals(ShieldService.foregroundPackage()))TodoWidget.afterHostReturn(context);
         HashMap<String,App> metadata=new HashMap<>();
         var excluded=PhoneRules.array(store.get("excluded","[]"));var games=PhoneRules.array(store.get("game_apps","[]"));
         var db=store.getWritableDatabase(); db.beginTransaction();

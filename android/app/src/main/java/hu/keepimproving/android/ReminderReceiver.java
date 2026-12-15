@@ -2,6 +2,10 @@ package hu.keepimproving.android;
 import android.content.*;
 public final class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context,Intent intent) {
+        if("focus.dismiss".equals(intent.getAction())){
+            context.getSharedPreferences("notification_cards",0).edit().putString("dismissed_focus",intent.getStringExtra("token")).apply();
+            return;
+        }
         PendingResult pending=goAsync();Context app=context.getApplicationContext();
         CollectionJob.WORK.execute(()->{try {
             PhoneAlarms.invalidate(app);String action=intent.getAction();

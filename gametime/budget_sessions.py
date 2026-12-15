@@ -26,11 +26,11 @@ def intervals(rows):
     return result
 
 
-def count(rows,members,start,end,resolve=lambda key:''):
+def count(rows,members,start,end,resolve=lambda key:'',*,boundaries=()):
     selected=[]
     for kind,key,begin,finish in intervals(rows):
         atom=(key,'','') if kind=='game' else (resolve(key),key,'') if kind=='app' else ('','',key) if kind=='site' else None
-        if applies(members,atom):selected.append((begin,finish))
+        if applies(members,atom,boundaries=boundaries):selected.append((begin,finish))
     merged=[]
     for begin,finish in sorted(selected):
         if merged and begin<merged[-1][1]-EPSILON:
@@ -61,7 +61,7 @@ class Counter:
                 game=app.catalog.resolve(path);resolved[path]=game.id if game else ''
             return resolved[path]
         from .device_sharing import remote_sessions
-        return {b.key:count(rows,b.members,boundaries[b.key],wall.timestamp()+EPSILON,resolve)+remote_sessions(app.store,app.settings,b.key,wall) for b in selected}
+        return {b.key:count(rows,b.members,boundaries[b.key],wall.timestamp()+EPSILON,resolve,boundaries=app.settings.budget_site_boundaries)+remote_sessions(app.store,app.settings,b.key,wall) for b in selected}
 
 
 def local_counts(store,settings,key,members,minute,days=8):
@@ -80,5 +80,5 @@ def local_counts(store,settings,key,members,minute,days=8):
         if path not in resolved:
             game=catalog.resolve(path);resolved[path]=game.id if game else ''
         return resolved[path]
-    return {str(day):count(rows,members,reset_at(day,minute,wall).timestamp(),reset_at(day+timedelta(days=1),minute,wall).timestamp(),resolve)
+    return {str(day):count(rows,members,reset_at(day,minute,wall).timestamp(),reset_at(day+timedelta(days=1),minute,wall).timestamp(),resolve,boundaries=settings.budget_site_boundaries)
             for day in (first+timedelta(days=i) for i in range(days))}

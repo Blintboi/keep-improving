@@ -10,10 +10,29 @@ import sys
 import time
 
 
+def installed_profile(executable):
+    """Direct launches must use the same profile as setup and the shortcuts."""
+    directory = Path(executable).resolve().parent
+    try:
+        manifest = json.loads((directory / "bundle-install.json").read_text(encoding="utf-8-sig"))
+        data = Path(manifest["DataDir"])
+        if (manifest["Marker"] == "GameTimeMonitor.bundle.v1"
+                and Path(manifest["InstallDir"]).resolve() == directory
+                and data.is_absolute() and not data.resolve().is_relative_to(directory)):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def default_data():
     # An unpacked source launcher must reuse the installed user's catalog.
     if os.name == "nt":
         import ctypes
+        if getattr(sys, "frozen", False):
+            profile = installed_profile(sys.executable)
+            if profile is not None:
+                return profile
         buffer = ctypes.create_unicode_buffer(32768)
         if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) == 0:
             installed = Path(buffer.value) / "GameTimeMonitor"
@@ -34,7 +53,7 @@ def main():
         from gametime.restriction_audio import run_guard
         run_guard(); return
     parser = argparse.ArgumentParser(description="Windows 11 Keep Improving")
-    parser.add_argument("--data-dir", type=Path, default=default_data())
+    parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--hub", action="store_true", help="Open the integrated Gaming Hub, reusing the running monitor")
     parser.add_argument("--configure", action="store_true")
@@ -55,6 +74,8 @@ def main():
         parser.error("Run --diagnose separately from configuration and scanning.")
     if os.name != "nt":
         parser.error("Windows 11 is required.")
+    if args.data_dir is None:
+        args.data_dir = default_data()
     args.data_dir.mkdir(parents=True, exist_ok=True)
     from gametime.win32 import Instance
     instance = Instance(args.data_dir)
@@ -166,13 +187,29 @@ def main():
         instance.close()
 
 
+def startup_failure(error):
+    """Keep useful diagnostics even when opening the profile itself failed."""
+    import tempfile
+    import traceback
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="KeepImproving-startup-",
+                                         suffix=".log", delete=False) as report:
+            traceback.print_exception(error, file=report)
+        return f"{type(error).__name__}: {error}\n\n{report.name}"
+    except OSError:
+        return f"{type(error).__name__}: {error}"
+
+
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as error:
         logging.exception("Keep Improving could not start")
         if os.name == "nt":
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, "Keep Improving encountered an error. See monitor.log in your data folder.",
-                                            "Keep Improving", 0x10)
+            hu = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x0e
+            title = "A Keep Improving nem indult el" if hu else "Keep Improving could not start"
+            ctypes.windll.user32.MessageBoxW(None, startup_failure(error), title, 0x10)
+            # Report failure to setup without a second, generic frozen 'main' dialog.
+            sys.exit(1)
         raise

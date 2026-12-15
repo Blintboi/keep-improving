@@ -115,7 +115,7 @@ class RestrictionRuntime:
         return max(0,min(deadlines)-now) if deadlines else None
 
     def matching(self, atom):
-        return [key for key, budget in self.state.budgets.items() if applies(budget.members, atom)]
+        return [key for key, budget in self.state.budgets.items() if applies(budget.members,atom,boundaries=self.app.settings.budget_site_boundaries)]
 
     def legacy_block(self, atom, permitted=()):
         app = self.app
@@ -178,7 +178,7 @@ class RestrictionRuntime:
                 members=self.state.budgets[key].members
                 scopes=[]
                 if applies([m for m in members if m['kind']!='site' and m!={'kind':'category','value':'sites'}],observed): scopes.append('app:'+observed[1])
-                if observed[2] and applies([m for m in members if m['kind']=='site' or m=={'kind':'category','value':'sites'}],observed): scopes.append('site:'+observed[2].split('\0')[0])
+                if observed[2] and applies([m for m in members if m['kind']=='site' or m=={'kind':'category','value':'sites'}],observed,boundaries=app.settings.budget_site_boundaries): scopes.append('site:'+observed[2].split('\0')[0])
                 for scope in scopes:
                     for warning in self.state.warnings(key,scope):
                         identity=(key,warning['id'])
@@ -384,6 +384,7 @@ class RestrictionRuntime:
         # dormant focus lists when adding this unconditional block.
         if zero_domains or zero_all:
             active = base.get('active', False)
+            if not active and 'wide_block' in policy:policy['wide_block']=[]
             policy.update(active=True,
                           mode='allowlist' if zero_all else base.get('mode','blocklist') if active else 'blocklist',
                           allow=list(base.get('allow',())) if active and not zero_all else [],
@@ -428,8 +429,8 @@ class RestrictionRuntime:
                 atom = ('', '', host); subject = 'site:' + host + ':' + token
                 keys = self.state.dominant(self.matching(atom),subject); active = [k for k in keys if self.state.action(k, subject)]
                 base = self.app.wellbeing.policy(self.app.focus.policy(self.app.settings.wellbeing_rules), datetime.now().astimezone(),self.delegated_website_rules())
-                from .focus import matches
-                legacy = base['active'] and (any(matches(host, h) for h in base['block']) or base['mode'] == 'allowlist')
+                from .website_identity import policy_site_blocked
+                legacy = policy_site_blocked(base,host)
                 until = None if legacy else self.extend(active, subject)
                 answer.update(ok=bool(until), until=until)
             except (ValueError, KeyError, TypeError): answer.update(ok=False)

@@ -51,6 +51,25 @@ class CompanionTests(unittest.TestCase):
         self.assertFalse(self.apply([item]));self.assertTrue(self.store.settings().check_updates)
         item['target']=self.data.device_id();commands.stage(self.store,'c'*32,self.data.device_id(),'b'*32,[item])
         self.assertFalse(commands.apply_pending(self.store,GROUP,self.focus));self.assertTrue(self.store.settings().check_updates)
+
+    def test_phone_adds_time_to_existing_pc_reminder_atomically(self):
+        from test_scheduled_notifications import item
+        rule=dict(item(minute=1370),action={'kind':'app','path':r'C:\Apps\Reader.exe'},days=[1,4])
+        self.store.save_settings(replace(self.store.settings(),scheduled_notifications=[rule]))
+        snapshot=companion.snapshot(self.store,self.focus)
+        self.assertTrue(snapshot['notification_time_batches'])
+        old=next(r for r in snapshot['notifications'] if r['id']==rule['id'])
+        draft=dict(old,additional_minutes=[1380],time_batch_id='d'*32)
+        command=self.command('notification',rule['id'],draft)
+        stale=self.command('notification',rule['id'],draft,base=commands.digest(None))
+        self.assertFalse(self.apply([stale]))
+        self.assertEqual(self.store.settings().scheduled_notifications,[rule])
+        self.assertTrue(self.apply([command]))
+        self.assertFalse(self.apply([command]))
+        first,second=self.store.settings().scheduled_notifications
+        self.assertEqual((first['id'],first['minute'],second['minute']),(rule['id'],1370,1380))
+        self.assertEqual(second['action'],rule['action'])
+        self.assertEqual(second['days'],rule['days'])
     def test_conflict_and_invalid_edit_keep_local_value(self):
         item=self.command('setting','overlay_font_size',35)
         self.store.save_settings(replace(self.store.settings(),overlay_font_size=30))

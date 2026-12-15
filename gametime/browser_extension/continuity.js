@@ -1,5 +1,6 @@
 /* Durable browser fallback. Pure model is shared by worker and regression tests. */
 const CONTINUITY_LIMIT = 25000;
+const continuitySites=globalThis.SiteIdentity || require('./sites.js');
 const copyContinuity = value => JSON.parse(JSON.stringify(value));
 function localDay(stamp, minute) {
   const d = new Date(stamp * 1000);
@@ -16,10 +17,10 @@ function localClock(day, minute, renewal = 0, dayOffset = 0) {
   // time does not carry its one-hour shift into the following day.
   return new Date(y,m-1,d+dayOffset+(minute<renewal?1:0),Math.floor(minute/60),minute%60).getTime()/1000;
 }
-function browserMember(members, path, host) {
-  const app = (path || '').split(/[\\/]/).at(-1).toLowerCase(), site = host.replace(/^www\./,'');
+function browserMember(members, path, host, boundaries) {
+  const app = (path || '').split(/[\\/]/).at(-1).toLowerCase();
   return members.some(m => m.kind === 'app' && m.value.split(/[\\/]/).at(-1).toLowerCase() === app ||
-    m.kind === 'site' && (site === m.value.replace(/^www\./,'') || site.endsWith('.'+m.value.replace(/^www\./,''))) ||
+    m.kind === 'site' && continuitySites.budgetMatches(host,m.value,boundaries) ||
     m.kind === 'category' && (m.value === 'sites' && !!host || m.value === 'apps' && !!app));
 }
 function budgetActive(budget, stamp) {
@@ -95,6 +96,7 @@ function updateBudget(budget, now, notices) {
 function offlinePolicy(snapshot, now=Date.now()/1000) {
   const f=snapshot.focus;
   const policy={active:f.running && f.phase==='focus',tracking:snapshot.tracking,
+    site_boundaries:snapshot.site_boundaries || [],wide_block:f.settings?.block_sites || f.domains,
     local_sites:snapshot.local_sites || [],bridge_port:snapshot.bridge_port,
     mode:f.all?'allowlist':'blocklist',block:f.domains,allow:[],remaining:f.remaining,
     lease_seconds:90,language:snapshot.language,restrictions:[],restriction_version:1,choice_rules:[]};
@@ -167,7 +169,7 @@ class BrowserJournal {
         updateBudget(b,cursor,[]);
         const end=Math.min(record.end,localClock(b.day,b.renewal,b.renewal,1));
         if (end<=cursor) break;
-        if (record.active && s.tracking && record.redirect!==b.id && browserMember(b.members,s.path,record.host)) {
+        if (record.active && s.tracking && record.redirect!==b.id && browserMember(b.members,s.path,record.host,s.site_boundaries)) {
           if(!record.unmetered?.includes(b.id)) b.used+=end-cursor;
           const key=browserMember(b.members,s.path,'')?'app:'+s.path:'site:'+record.host;
           const previous=b.session_visit;
@@ -326,7 +328,7 @@ class BrowserContinuityWorker {
     const current=offlinePolicy(s),decision=siteDecision(host,current,token);
     if(!(decision.minutes>0)) return false;
     const now=Date.now()/1000,until=now+decision.minutes*60;
-    let entries=current.restrictions.filter(e=>e.all || e.domains.some(h=>host===h || host.endsWith('.'+h)));
+    let entries=current.restrictions.filter(e=>e.all || e.domains.some(h=>continuitySites.budgetMatches(host,h,current.site_boundaries)));
     if(entries.some(e=>!e.is_break)) entries=entries.filter(e=>!e.is_break);
     entries=entries.filter(e=>!(e.grant?.subject===`site:${host}:${token}` && e.grant.until>now));
     const budgets=entries.map(e=>s.budgets.find(b=>b.id===e.key));

@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 final class TodoScreens {
     static final int GOLD=Color.rgb(255,209,131);
     static void act(MainActivity a,Consumer<PhoneTodos> action,Runnable success){
+        TodoList.dismissInput(a);
         Toast.makeText(a,a.t("Saving…","Mentés…"),Toast.LENGTH_SHORT).show();
         CollectionJob.WORK.execute(()->{try(PhoneStore s=new PhoneStore(a)){
             action.accept(new PhoneTodos(s,Vault.read(a)));TodoWidget.update(a);PhoneRuntime.changed(a);

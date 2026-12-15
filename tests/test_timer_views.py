@@ -108,6 +108,22 @@ class TimerInterfaceTests(unittest.TestCase):
         self.app.restrictions.current=self.sample
         return rule
 
+    def test_leaving_youtube_for_a_separate_studio_budget_switches_the_active_counter(self):
+        parent=self.setup_budget()
+        studio=new_rule('Studio',[target('site','studio.youtube.com')],'studio')
+        studio.update(enabled=True,overlay=True,seconds=600)
+        plan=new_plan();plan['steps']=[step('cover',600,usage=True)]
+        self.app.settings=self.app.catalog.settings=replace(self.app.settings,wellbeing_rules=[parent,studio],
+            restriction_plans={**self.app.settings.restriction_plans,'studio':plan})
+        for i,(host,key) in enumerate([('www.youtube.com','youtube'),('studio.youtube.com','studio'),('m.youtube.com','youtube')]):
+            sample=replace(self.sample,wall=self.now+timedelta(seconds=i),awake=100+i)
+            self.app.browser_bridge.website.return_value=host
+            self.app.wellbeing.tick(sample,host)
+            self.app.restrictions.prepare(sample.wall)
+            views=self.app.timer_views(sample)
+            self.assertEqual([v.key for v in views if v.active],[key])
+            self.assertEqual(self.app.restrictions.matching(('','',host)),[key])
+
     def test_desktop_shows_next_event_and_daily_total_then_redirect_hides_overlay_but_keeps_tray_break(self):
         self.setup_budget()
         with patch('gametime.qt_ui.win32.sample',return_value=self.sample): self.app.update_overlay()

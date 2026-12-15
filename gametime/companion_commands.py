@@ -102,18 +102,11 @@ def candidate(store,focus,item):
                 existing=next((rule for rule in items(s) if rule['id']==key),None)
                 if not existing or notification(existing)['action']!=value['action']:raise ValueError('Desktop application action cannot be changed here.')
                 value['action']=existing['action']
-            validate_item(value)
+            validate_item(value,draft=True)
         builtin_kind=next((kind for kind,id in BUILTIN_IDS.items() if id==key),None)
-        if builtin_kind:
-            overrides=dict(s.notification_overrides);removed=list(s.removed_notifications)
-            if value is None:overrides.pop(builtin_kind,None);removed=list(set(removed)|{builtin_kind})
-            else:
-                overrides[builtin_kind]=value
-                if builtin_kind not in removed:removed.append(builtin_kind)
-            return replace(s,notification_overrides=overrides,removed_notifications=removed).validate(),None
-        rules=[rule for rule in s.scheduled_notifications if rule['id']!=key]
-        if value is not None:rules.append(value)
-        return replace(s,scheduled_notifications=rules).validate(),None
+        from .notification_drafts import apply
+        draft_key='builtin:'+builtin_kind if builtin_kind else 'scheduled:'+key
+        return apply(s,{draft_key:value}).validate(),None
     if kind=='budget':
         if value is None:
             if old is None:return s,None

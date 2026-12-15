@@ -93,7 +93,7 @@ final class PhoneOpeningChoice {
         return consider(store,rule,activePkg,game,activeHost,day,now,duringBreak,false);
     }
     static boolean consider(PhoneStore store,JSONObject rule,String activePkg,boolean game,String activeHost,String day,long now,boolean meteredLocked,boolean timeUsed){
-        String site=BraveSiteTracker.mostSpecific(rule,activeHost);
+        String site=BraveSiteTracker.matchingSite(store,rule,activeHost);
         String subject=!site.isEmpty()?"site:"+site:PhoneRules.matches(rule,activePkg,game)?"app:"+activePkg:"";
         String budget=rule.optString("id");
         if(subject.isEmpty()||!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))return false;

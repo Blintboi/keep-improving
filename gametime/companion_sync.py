@@ -95,7 +95,7 @@ def snapshot(store,focus):
             count+=1
             if count>=1000:break
     value=dict(format=FORMAT,settings=settings,focus=focus_values,budgets=budgets,notifications=rules,games=games,activities=activities,events=events,hashes=hashes,
-               empty_hash=digest(None),command_results=results(store,config.statistics_sync_group),icons=cached_icons(store,focus))
+               notification_time_batches=True,empty_hash=digest(None),command_results=results(store,config.statistics_sync_group),icons=cached_icons(store,focus))
     if focus:
         # Only a ticking timer needs a wall-clock anchor for remote countdowns.
         # Idle/paused snapshots must retain their revision and cached ciphertext.

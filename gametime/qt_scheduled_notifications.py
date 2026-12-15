@@ -3,11 +3,12 @@ from dataclasses import replace
 from pathlib import Path
 import uuid
 from sqlite3 import Error as SQLiteError
-from PySide6.QtCore import Qt,QTime
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout,QHBoxLayout,QFileDialog
 from .qt_translation import QLineEdit,QPlainTextEdit,QCheckBox
-from .qt_widgets import label,button,back_button,NoWheelComboBox,NoWheelTimeEdit
-from .scheduled_notifications import validate_notifications
+from .qt_widgets import label,button,back_button,NoWheelComboBox
+from .notification_rules import reminder_times
+from .qt_reminder_times import ReminderTimes
 from .tracker import Alert
 from .quota import current_day
 
@@ -17,14 +18,15 @@ def dialog(app,initial_id=None,*,single=False):
     t=app.t; window=app._dialog(t('Scheduled notifications'),700); window.resize(700,650)
     layout=QVBoxLayout(window); layout.setContentsMargins(26,24,26,24); layout.setSpacing(10)
     layout.addWidget(back_button(t,window.reject),0,Qt.AlignLeft)
-    note=label(t('Notifications appear every day at the selected time while the app is running.'),'muted'); note.setWordWrap(True); layout.addWidget(note)
+    note=label(t('Each time creates a separate notification.'),'muted'); note.setWordWrap(True); layout.addWidget(note)
     fullscreen_note=label(t('In exclusive fullscreen, notifications use the enabled RTSS overlay when the game permits it. Otherwise they wait until they can be shown.'),'muted'); fullscreen_note.setWordWrap(True); layout.addWidget(fullscreen_note)
     layout.addWidget(button(t('In-game notifications (RTSS)…'),app.rtss_dialog,'quiet'),0,Qt.AlignLeft)
     chooser=NoWheelComboBox(); chooser.setAccessibleName(t('Scheduled notifications')); layout.addWidget(chooser)
     chooser.setVisible(not single)
     layout.addWidget(label(t('Title'))); title=QLineEdit(); title.setMaxLength(80); title.setAccessibleName(t('Title')); layout.addWidget(title)
     layout.addWidget(label(t('Message'))); message=QPlainTextEdit(); message.setAccessibleName(t('Message')); message.setMaximumHeight(130); layout.addWidget(message)
-    row=QHBoxLayout(); row.addWidget(label(t('Time'))); time=NoWheelTimeEdit(); time.setDisplayFormat('HH:mm'); time.setAccessibleName(t('Time')); row.addWidget(time)
+    times=ReminderTimes(t);layout.addWidget(times)
+    row=QHBoxLayout()
     enabled=QCheckBox(t('Enabled')); row.addWidget(enabled); row.addStretch(); layout.addLayout(row)
     layout.addWidget(label(t('Icon (optional)'))); iconrow=QHBoxLayout(); icon=QLineEdit(); icon.setAccessibleName(t('Icon (optional)')); iconrow.addWidget(icon,1)
     def browse():
@@ -40,22 +42,27 @@ def dialog(app,initial_id=None,*,single=False):
         chooser.blockSignals(False); load()
     def load(*args):
         current[0]=chooser.currentData(); item=next((x for x in items if x['id']==current[0]),None)
+        times.add.setVisible(item is None or item.get('trigger','time')=='time')
         title.setText(item['title'] if item else ''); message.setPlainText(item['text'] if item else '')
-        icon.setText(item['icon'] if item else ''); time.setTime(QTime(item['minute']//60,item['minute']%60) if item else QTime(12,0))
+        icon.setText(item['icon'] if item else ''); times.set_times(reminder_times(item) if item else [720])
         enabled.setChecked(item['enabled'] if item else True); error.hide()
     chooser.currentIndexChanged.connect(load)
     def value():
+        minutes=times.times()
         item={**next((x for x in items if x['id']==current[0]),{}),'id':current[0] or uuid.uuid4().hex,'title':title.text().strip(),'text':message.toPlainText(),
-              'icon':icon.text().strip(),'minute':time.time().hour()*60+time.time().minute(),'enabled':enabled.isChecked()}
-        validate_notifications([item]); return item
+              'icon':icon.text().strip(),'minute':minutes[0],'enabled':enabled.isChecked()}
+        if len(minutes)>1:item.update(additional_minutes=minutes[1:],time_batch_id=uuid.uuid4().hex)
+        else:item.pop('additional_minutes',None)
+        from .notification_rules import validate_item
+        validate_item(item,draft=True); return item
     def save():
         try:
             item=value()
             from .notification_rules import validate_files
             validate_files(item)
-            updated=[dict(x) for x in app.settings.scheduled_notifications if x['id']!=item['id']]+[item]
-            settings=replace(app.settings,scheduled_notifications=updated).validate(); app.store.save_settings(settings)
-            app.settings=app.catalog.settings=settings; items[:]=updated; refresh(item['id']); app.set_status('Scheduled notification saved.')
+            from .notification_drafts import apply
+            settings=apply(app.settings,{'scheduled:'+item['id']:item}).validate(); app.store.save_settings(settings)
+            app.settings=app.catalog.settings=settings; items[:]=settings.scheduled_notifications; refresh(item['id']); app.set_status('Scheduled notification saved.')
             if single: window.accept()
         except (ValueError,OSError,SQLiteError) as exc: error.setText(t(str(exc))); error.show()
     def remove():

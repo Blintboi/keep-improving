@@ -188,7 +188,8 @@ async function update(full) {
               "quiet",
             ),
             !(state.focus_site_rules.all || state.focus_site_rules.domains.some(
-              rule => domain === rule || domain.endsWith("." + rule),
+              rule => state.focus.block_sites.includes(rule) ? domain === rule || domain.endsWith("." + rule)
+                : SiteIdentity.budgetMatches(domain, rule, state.focus_site_rules.site_boundaries),
             )) && button(
               "Block during focus",
               () =>

@@ -21,6 +21,17 @@
     const explicit='https?://'+host+':'+port+'(?:/|$)';
     return '^(?:'+explicit+(port==='80'?'|http://'+host+'(?:/|$)':port==='443'?'|https://'+host+'(?:/|$)':'')+')';
   }
-  const api={key,local,pattern};globalThis.SiteIdentity=api;
+  function budgetMatches(host, rule, boundaries = []) {
+    host = host.replace(/^www\./, '');
+    rule = rule.replace(/^www\./, '');
+    if (host === rule) return true;
+    if (!host.endsWith('.' + rule)) return false;
+    while (boundaries.length && host !== rule) {
+      if (boundaries.includes(host)) return false;
+      host = host.slice(host.indexOf('.') + 1);
+    }
+    return true;
+  }
+  const api={key,local,pattern,budgetMatches};globalThis.SiteIdentity=api;
   if(typeof module!=='undefined')module.exports=api;
 })();

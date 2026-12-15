@@ -418,7 +418,11 @@ class TimeBudgets(QWidget):
                 self.members_note.show(); self.members_button.show()
                 self.app.wellbeing.configure(datetime.now().astimezone())
                 from .wellbeing import applies
-                used=self.app.wellbeing.totals.get(rule['id'],sum(seconds for atom,seconds in self.app.wellbeing.atoms.items() if applies(rule['members'],atom)))
+                used=self.app.wellbeing.totals.get(rule['id'])
+                if used is None:
+                    from .website_identity import budget_site_boundaries
+                    boundaries=budget_site_boundaries(self.rules)
+                    used=sum(seconds for atom,seconds in self.app.wellbeing.atoms.items() if applies(rule['members'],atom,boundaries=boundaries))
                 if rule['id'].startswith('games-') and rule['members']==[target('category','games')]:
                     used=sum(self.app.tracker.quota_totals(datetime.now().astimezone(),rule['id']).values())
             self.usage.setText(self.app.t('Used in this budget: {time}',time=duration(used)))

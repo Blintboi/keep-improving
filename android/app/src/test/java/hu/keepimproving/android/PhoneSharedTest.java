@@ -156,7 +156,8 @@ public class PhoneSharedTest {
             s.put("enabled","true");JSONObject rule=PhoneRules.budget().put("name","Games").put("category","games");long now=System.currentTimeMillis();var view=new PhoneRuntime.BudgetView(rule,600000,new PhoneRules.Result(false,false,0,now+3000000,false));
             var state=new PhoneRuntime.State(new JSONObject(),new JSONObject(),List.of(view),new JSONArray(),0,now+3000000,PhoneRuntime.Decision.clear("com.game.test"));
             PhoneNotifications.budget(context,s,state,"com.game.test",true,now);var manager=Shadows.shadowOf(context.getSystemService(NotificationManager.class));Notification first=manager.getNotification(101);assertNotNull(first);assertTrue((first.flags&Notification.FLAG_ONGOING_EVENT)!=0);assertTrue(first.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));assertTrue(first.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN));assertEquals(now+3000000,first.when);
-            PhoneNotifications.budget(context,s,state,"",false,now+10000);Notification paused=manager.getNotification(101);assertFalse(paused.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));assertTrue(paused.extras.getString(Notification.EXTRA_TEXT).contains("0:50:00"));assertEquals(1,manager.size());
+            PhoneNotifications.budget(context,s,state,"",false,"",now+10000,true);Notification paused=manager.getNotification(101);assertFalse(paused.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));assertTrue(paused.extras.getString(Notification.EXTRA_TEXT).contains("0:50:00"));assertEquals(1,manager.size());
+            PhoneNotifications.budget(context,s,state,"",false,now+11000);assertNull(manager.getNotification(101));
             s.put("budget_counter","false");PhoneNotifications.budget(context,s,state,"",false,now);assertNull(manager.getNotification(101));
         }
     }

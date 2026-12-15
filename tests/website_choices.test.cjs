@@ -4,6 +4,7 @@ function fixture(storage={}){
   const chrome={runtime:{id:'fixture'},storage:{session:{get:async key=>({[key]:storage[key]}),set:async value=>Object.assign(storage,value)}},
     tabs:{sendMessage:async(id,message)=>(state.sent.push({id,message}),{ok:true})},scripting:{executeScript:async()=>{throw Error('Unexpected injection');}}};
   const context=vm.createContext({chrome,crypto,URL,blockedTabs:{},activeTab:async()=>state.tab,publicHost:t=>t?.incognito?'':new URL(t.url).hostname,tabDecision:()=>({kind:''})});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/site-choices.js','utf8'),context);
   const gate=vm.runInContext('new WebsiteChoices()',context);
   gate.call=async(pairing,action,data)=>{state.calls.push({action,data});return {choice:{budget:'budget',step:'step',question:'Why?',options:[]}};};
@@ -155,4 +156,12 @@ test('a click wakes a suspended worker and consumes the visible choice only once
   assert.equal((await f.gate.choose(msg,sender,{})).ok,false);
   assert.deepEqual(f.state.calls.map(r=>r.action),['choices.status','choices.choose']);
   await f.gate.forget(1);assert.equal(f.gate.cleaned.has(1),false);
+});
+
+test('an opening question for a parent website does not appear on a separately budgeted subdomain',async()=>{
+  const f=fixture();f.policy.site_boundaries=['studio.example.com'];
+  f.state.tab.url='https://studio.example.com/';await f.sync();
+  assert.equal(f.state.calls.length,0);
+  f.state.tab.url='https://m.example.com/';await f.sync();
+  assert.equal(f.state.calls.length,1);
 });

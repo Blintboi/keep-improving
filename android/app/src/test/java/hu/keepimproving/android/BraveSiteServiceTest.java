@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class BraveSiteServiceTest {
+    @Test public void visibleAddressUsesOnlyItsOwnAuthority() {
+        assertEquals("example.com",BraveSiteService.host("example.com/?next=https://other.org/page"));
+        assertEquals("example.com",BraveSiteService.host("https://example.com/a readable page"));
+        assertEquals("example.com",BraveSiteService.host("example.com/#https://example.org"));
+        assertEquals("example.com",BraveSiteService.host("example.com/?q="+"a".repeat(3000)));
+        assertEquals("",BraveSiteService.host("about:blank?next=https://example.com"));
+        assertEquals("",BraveSiteService.host("search words/https://example.com"));
+    }
     @Test public void extractsOnlyCanonicalDomainFromVisibleAddress() {
         assertEquals("www.example.com",BraveSiteService.host("https://WWW.Example.com/watch?v=secret#text"));
         assertEquals("m.example.com",BraveSiteService.host("m.example.com/news"));

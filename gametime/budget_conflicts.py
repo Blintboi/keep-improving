@@ -1,5 +1,4 @@
 """Explain overlapping budget coverage without rejecting intentional combinations."""
-from .focus import matches
 
 
 def member_overlap(left,right):
@@ -9,7 +8,6 @@ def member_overlap(left,right):
         return (b=='category' and x==y) or (x,b) in (('games','game'),('apps','app'),('sites','site'))
     if b=='category': return member_overlap(right,left)
     if a!=b: return False
-    if a=='site': return matches(x,y) or matches(y,x)
     from .activity_identity import activity_key
     return activity_key(left)==activity_key(right)
 

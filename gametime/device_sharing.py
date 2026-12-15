@@ -336,7 +336,7 @@ def local_usage(store,s,native,rule):
     members=next((r['members'] for r in s.wellbeing_rules if r['id']==native),[])
     from .wellbeing import applies
     for day,item,seconds in rows:
-        matched=(not native.startswith('game:') or item==native[5:]) if key.startswith('quota:') else applies(members,json.loads(item),budget=native)
+        matched=(not native.startswith('game:') or item==native[5:]) if key.startswith('quota:') else applies(members,json.loads(item),budget=native,boundaries=s.budget_site_boundaries)
         if matched:totals[day]=totals.get(day,0)+seconds
     if key.startswith('quota:') and 'independent_budget_usage' in tables:
         for day,seconds in store.db.execute('SELECT day,SUM(seconds) FROM independent_budget_usage WHERE budget=? AND day>=? GROUP BY day',('unmetered:'+native,before)):

@@ -475,6 +475,28 @@ async function until(fn, label, timeout = 25000) {
         ),
       "notification saved",
     );
+    await click("Új hozzáadása");
+    await fill("Cím", "Két esti időpont");
+    await fill("Szöveg", "Esti emlékeztető", "textarea");
+    const timeInputs = "document.querySelectorAll('form input[type=time]')";
+    await page.evaluate(`{const input=${timeInputs}[0];input.value='22:50';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+    await click("Időpont hozzáadása");
+    assert.deepEqual(await page.evaluate(`[...${timeInputs}].map(n=>n.value)`), ["22:50","23:00"]);
+    await shot("reminder-times-hu");
+    await click("Módosítások mentése");
+    const eveningRows = "[...document.querySelectorAll('.notification-row')].filter(row=>row.querySelector('h3')?.textContent==='Két esti időpont')";
+    await until(()=>page.evaluate(`${eveningRows}.length===2`),"two independent notifications saved");
+    for(const time of ["22:50","23:00"])
+      assert.ok(await page.evaluate(`${eveningRows}.some(row=>row.textContent.includes('${time}'))`));
+    await page.evaluate(`${eveningRows}.find(row=>row.textContent.includes('23:00')).querySelector('button').click()`);
+    assert.deepEqual(await page.evaluate(`[...${timeInputs}].map(n=>n.value)`), ["23:00"]);
+    await fill("Cím", "Második emlékeztető");
+    await click("Időpont hozzáadása");
+    assert.deepEqual(await page.evaluate(`[...${timeInputs}].map(n=>n.value)`), ["23:00","23:10"]);
+    await click("Módosítások mentése");
+    await until(()=>page.evaluate(`!document.querySelector('form')&&${eveningRows}.length===1&&${eveningRows}[0].textContent.includes('22:50')`),"editing one keeps the other unchanged");
+    const addedTimes = "[...document.querySelectorAll('.notification-row')].filter(row=>row.querySelector('h3')?.textContent==='Második emlékeztető')";
+    assert.deepEqual(await page.evaluate(`${addedTimes}.map(row=>row.textContent.match(/23:(?:00|10)/)?.[0]).sort()`), ["23:00","23:10"]);
     await click("Keretek");
     await click("Új hozzáadása");
     await fill("A keret neve", "Böngészős keret");

@@ -2,6 +2,7 @@
 import ipaddress
 import re
 from urllib.parse import urlsplit
+from .activity_identity import site_identity
 
 
 def is_local_site(value):
@@ -32,6 +33,34 @@ def domain(value):
     return host
 
 
+def budget_site_boundaries(rules):
+    """A separately listed subdomain starts a new website for budget purposes."""
+    hosts={site_identity(m['value']) for rule in rules
+           for m in rule['members'] if m['kind']=='site'}
+    return frozenset(host for host in hosts if any(host[i+1:] in hosts
+                     for i,ch in enumerate(host) if ch=='.'))
+
+
+def budget_site_matches(host,rule,boundaries=()):
+    host=site_identity(host)
+    rule=site_identity(rule)
+    if host==rule:return True
+    if not host.endswith('.'+rule):return False
+    while boundaries and host!=rule:
+        if host in boundaries:return False
+        host=host.partition('.')[2]
+    return True
+
+
+def policy_site_blocked(policy,host):
+    if not policy['active']:return False
+    from .focus import matches
+    wide=policy.get('wide_block',policy['block'])
+    return (any(matches(host,h) for h in wide)
+            or any(budget_site_matches(host,h,policy.get('site_boundaries',())) for h in policy['block'] if h not in wide)
+            or policy['mode']=='allowlist' and not any(matches(host,h) for h in policy.get('allow',())))
+
+
 def configured_local_sites(settings,focus,bridge_port=47853):
     members=[m['value'] for rule in settings.wellbeing_rules for m in rule['members'] if m['kind']=='site']
     return sorted({value for value in [*members,*focus.block_sites] if is_local_site(value) and value!=f'127.0.0.1:{bridge_port}'})
@@ -41,7 +70,7 @@ def compatible_local_policy(policy,supported):
     """Old workers must reach their automatic reload without invalid DNR domains."""
     if supported or policy is None:return policy
     result=dict(policy,local_sites=[])
-    for field in ('block','allow'):
+    for field in ('block','allow','wide_block'):
         if field in result:result[field]=[host for host in result[field] if not is_local_site(host)]
     for field in ('restrictions','choice_rules'):
         if field not in result:continue

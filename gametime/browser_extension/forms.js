@@ -621,6 +621,10 @@ export function notificationEditor(ctx, source) {
             n.trigger,
             (v) => {
               n.trigger = v;
+              if (v !== "time") {
+                delete n.additional_minutes;
+                delete n.time_batch_id;
+              }
               changed();
               redraw();
             },
@@ -630,13 +634,37 @@ export function notificationEditor(ctx, source) {
       first.classList.add("notification-editor");
       first.append(deviceScope(ctx, n, false, changed));
       first.append(weekdays(n.days, changed));
-      if (n.trigger === "time")
-        first.append(
-          field("Time", timeText(n.minute), (v) => (n.minute = minutes(v)), {
-            type: "time",
-            required: true,
-          }),
-        );
+      if (n.trigger === "time") {
+        const times = [n.minute, ...(n.additional_minutes || [])];
+        const storeTimes = () => {
+          n.minute = times[0];
+          if (times.length > 1) {
+            n.additional_minutes = times.slice(1);
+            n.time_batch_id ||= crypto.randomUUID().replaceAll("-", "");
+          } else {
+            delete n.additional_minutes;
+            delete n.time_batch_id;
+          }
+          changed();
+        };
+        times.forEach((value, index) => {
+          const row = el("div", {class: "row"}, field("Time", value == null ? "" : timeText(value), v => {
+            times[index] = v ? minutes(v) : null;
+            storeTimes();
+          }, {type: "time", required: true}));
+          if (times.length > 1) row.append(button("Remove time", () => {
+            times.splice(index, 1); storeTimes(); redraw();
+          }, "quiet"));
+          first.append(row);
+        });
+        if (times.length < 100) first.append(button("Add time", () => {
+          let next = ((times.findLast(Number.isInteger) ?? 710) + 10) % 1440;
+          const used = new Set(times);
+          while (used.has(next)) next = (next + 1) % 1440;
+          times.push(next); storeTimes(); redraw();
+        }, "quiet"));
+        if (times.length > 1) first.append(note("Each time creates a separate notification."));
+      }
       if (n.trigger === "pomodoros")
         first.append(number("Completed rounds today", n, "count", 1, 1000));
       first.append(

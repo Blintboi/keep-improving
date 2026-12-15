@@ -23,6 +23,23 @@ class SharedDeviceTests(unittest.TestCase):
     def transfer(self,source,target):
         snapshot=self.data[source].snapshot(CODE,'Test')
         self.data[target].ingest(snapshot,CODE);sharing.observe(self.stores[target],self.stores[target].settings());sharing.apply(self.stores[target]);return snapshot
+
+    def test_multiple_reminder_times_round_trip_with_legacy_readable_records(self):
+        settings=self.a.settings()
+        rule=dict(id='a'*32,title='Evening',text='Pause',icon='preset:bell',minute=1370,
+                  additional_minutes=[1380],enabled=True,devices={'mode':'all','connection':scopes.connection(CODE)})
+        from gametime.notification_drafts import apply
+        self.a.save_settings(apply(settings,{'scheduled:'+rule['id']:rule}))
+        snapshot=self.transfer(0,1)
+        for field in ('scoped_rules','scoped_rules_v2'):
+            rules=[r['value'] for r in snapshot[field]['records'].values() if r['kind']=='notification']
+            self.assertEqual(sorted(r['minute'] for r in rules),[1370,1380])
+            self.assertTrue(all('additional_minutes' not in r for r in rules))
+        remote=self.b.settings()
+        self.b.save_settings(replace(remote,scheduled_notifications=[dict(r,title='Later') if r['minute']==1380 else r for r in remote.scheduled_notifications]))
+        self.transfer(1,0)
+        self.assertEqual({r['minute']:r['title'] for r in self.a.settings().scheduled_notifications},{1370:'Evening',1380:'Later'})
+
     def test_origin_usage_never_republished_and_no_duplicate_projection(self):
         self.a.add_usage({(date.today().isoformat(),'game'):600});self.share()
         snap=self.transfer(0,1);self.assertEqual(len(self.b.settings().wellbeing_rules),1)

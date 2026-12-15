@@ -50,6 +50,59 @@ final class PhoneEditor {
     void toggle(String field,String label){int start=box.getChildCount();Switch s=new Switch(a);s.setText(label);s.setTextColor(MainActivity.TEXT);s.setMinHeight(a.dp(48));s.setChecked(value.optBoolean(field));s.setOnCheckedChangeListener((b,on)->ScrollPosition.change(s,()->set(field,on)));box.addView(s);tracked(field,start);}
     void select(String field,String label,String[] keys,String[] labels){box.addView(a.text(label,14,MainActivity.TEXT));int current=Arrays.asList(keys).indexOf(value.optString(field));box.addView(a.spinner(labels,Math.max(0,current),i->set(field,keys[i])));}
     void clock(String field,String label){int start=box.getChildCount();Button b=a.button("",()->{});Runnable refresh=()->b.setText(label+"  "+String.format(Locale.ROOT,"%02d:%02d",value.optInt(field)/60,value.optInt(field)%60));refresh.run();b.setOnClickListener(v->new TimePickerDialog(a,(picker,h,m)->{set(field,h*60+m);refresh.run();},value.optInt(field)/60,value.optInt(field)%60,true).show());box.addView(b);tracked(field,start);}
+    void reminderTimes(String field){
+        int start=box.getChildCount();
+        LinearLayout rows=a.column();box.addView(rows);
+        renderTimes(rows,field,ReminderTimes.values(value,field));
+        tracked(field,start);
+    }
+    void renderTimes(LinearLayout rows,String field,List<Integer> minutes){
+        rows.removeAllViews();
+        for(int index=0;index<minutes.size();index++){
+            final int slot=index,minute=minutes.get(slot);
+            LinearLayout row=new LinearLayout(a);
+            String text=String.format(Locale.ROOT,"%02d:%02d",minute/60,minute%60);
+            Button edit=a.button(text,()->pickTime(rows,field,minutes,slot,minute));
+            edit.setContentDescription(a.t("Time","Időpont")+" "+text);
+            row.addView(edit,new LinearLayout.LayoutParams(0,-2,1));
+            if(minutes.size()>1){
+                Button remove=a.button("×",()->{minutes.remove(slot);saveTimes(rows,field,minutes);});
+                remove.setContentDescription(a.t("Remove time","Időpont törlése")+" "+text);
+                var buttonSize=new LinearLayout.LayoutParams(a.dp(56),-2);
+                buttonSize.setMarginStart(a.dp(8));
+                row.addView(remove,buttonSize);
+            }
+            var rowSize=new LinearLayout.LayoutParams(-1,-2);
+            rowSize.bottomMargin=a.dp(6);
+            rows.addView(row,rowSize);
+        }
+        if(minutes.size()<100)rows.addView(a.button(a.t("Add time","Időpont hozzáadása"),()->{
+            int next=(minutes.get(minutes.size()-1)+10)%1440;
+            while(minutes.contains(next))next=(next+1)%1440;
+            pickTime(rows,field,minutes,minutes.size(),next);
+        }));
+        if(minutes.size()>1)rows.addView(a.text(a.t("Each time creates a separate notification.","Minden időpont külön értesítésként kerül a listába."),13,MainActivity.MUTED));
+    }
+    void pickTime(LinearLayout rows,String field,List<Integer> minutes,int index,int initial){
+        new TimePickerDialog(a,(picker,h,m)->{
+            int minute=h*60+m,existing=minutes.indexOf(minute);
+            if(existing>=0&&existing!=index){
+                Toast.makeText(a,a.t("This time is already listed.","Ez az időpont már szerepel."),Toast.LENGTH_SHORT).show();return;
+            }
+            if(index==minutes.size())minutes.add(minute);else minutes.set(index,minute);
+            saveTimes(rows,field,minutes);
+        },initial/60,initial%60,true).show();
+    }
+    void saveTimes(LinearLayout rows,String field,List<Integer> minutes){
+        if(minutes.size()==1){
+            value.remove(ReminderTimes.EXTRA);
+            value.remove(ReminderTimes.BATCH);
+        }else{
+            PhoneRules.set(value,ReminderTimes.EXTRA,new JSONArray(minutes.subList(1,minutes.size())));
+            if(!value.has(ReminderTimes.BATCH))PhoneRules.set(value,ReminderTimes.BATCH,UUID.randomUUID().toString().replace("-",""));
+        }
+        set(field,minutes.get(0));renderTimes(rows,field,minutes);
+    }
     void weekdays(){a.heading(box,a.t("Active days","Aktív napok"));String[] labels=a.t("Mon,Tue,Wed,Thu,Fri,Sat,Sun","H,K,Sze,Cs,P,Szo,V").split(",");LinearLayout row=new LinearLayout(a);
         for(int i=0;i<7;i++){final int bit=1<<i;CheckBox day=new CheckBox(a);day.setText(labels[i]);day.setTextSize(11);day.setButtonDrawable((android.graphics.drawable.Drawable)null);day.setGravity(Gravity.CENTER);day.setMinHeight(a.dp(48));day.setPadding(0,0,0,0);day.setChecked((value.optInt("days")&bit)!=0);day.setTextColor(day.isChecked()?MainActivity.ACCENT:MainActivity.MUTED);day.setBackground(a.background(MainActivity.CARD));day.setOnCheckedChangeListener((b,on)->{set("days",on?value.optInt("days")|bit:value.optInt("days")&~bit);day.setTextColor(on?MainActivity.ACCENT:MainActivity.MUTED);});row.addView(day,new LinearLayout.LayoutParams(0,-2,1));}box.addView(row);
     }
@@ -159,10 +212,10 @@ final class PhoneEditor {
     static void reminder(MainActivity a,JSONObject original){
         PhoneEditor e=new PhoneEditor(a,"reminder",original,a.t("Reminder","Emlékeztető"));e.text("title",a.t("Title","Cím"),80,false);e.text("text",a.t("Message","Üzenet"),1000,true);e.toggle("enabled",a.t("Enabled","Bekapcsolva"));e.weekdays();
         e.devices(false,e.localDevice());
-        String[] triggers=e.value.optString("_shared").isEmpty()?new String[]{"clock","rounds","startup"}:new String[]{"clock","rounds","startup","warning","limit","session","bedtime"};e.select("trigger",a.t("When","Mikor"),triggers,Arrays.stream(triggers).map(k->switch(k){case "clock"->a.t("Time of day","Adott időpontban");case "rounds"->a.t("Daily focus goal","Napi fókuszcél elérésekor");case "startup"->a.t("When opening the app","Az alkalmazás megnyitásakor");default->RemoteLabels.label(a,k);}).toArray(String[]::new));e.clock("clock",a.t("Time","Időpont"));e.number("rounds",a.t("Completed focus rounds","Befejezett fókuszkörök"),1,100);e.toggle("sound",a.t("Sound","Hang"));e.number("timeout",a.t("Dismiss after seconds (0 = keep)","Eltűnés ennyi másodperc után (0 = marad)"),0,3600);
+        String[] triggers=e.value.optString("_shared").isEmpty()?new String[]{"clock","rounds","startup"}:new String[]{"clock","rounds","startup","warning","limit","session","bedtime"};e.select("trigger",a.t("When","Mikor"),triggers,Arrays.stream(triggers).map(k->switch(k){case "clock"->a.t("Time of day","Adott időpontban");case "rounds"->a.t("Daily focus goal","Napi fókuszcél elérésekor");case "startup"->a.t("When opening the app","Az alkalmazás megnyitásakor");default->RemoteLabels.label(a,k);}).toArray(String[]::new));e.reminderTimes("clock");e.number("rounds",a.t("Completed focus rounds","Befejezett fókuszkörök"),1,100);e.toggle("sound",a.t("Sound","Hang"));e.number("timeout",a.t("Dismiss after seconds (0 = keep)","Eltűnés ennyi másodperc után (0 = marad)"),0,3600);
         e.select("action",a.t("Notification action","Értesítés művelete"),new String[]{"none","focus","app"},new String[]{a.t("Open Keep Improving","Keep Improving megnyitása"),a.t("Start Pomodoro","Pomodoro indítása"),a.t("Open an application","Alkalmazás megnyitása")});
         Button choose=a.button("",()->{});Runnable selectedLabel=()->{String pkg=e.value.optString("package"),name=pkg;for(var app:a.apps)if(app.pkg().equals(pkg))name=app.name();choose.setText(a.t("Target application: ","Célalkalmazás: ")+(name.isEmpty()?a.t("Choose","Kiválasztás"):name));};selectedLabel.run();choose.setOnClickListener(v->chooseApps(a,new JSONArray().put(e.value.optString("package")),selected->{e.set("package",selected.optString(0,""));selectedLabel.run();},true));e.box.addView(choose);e.tracked("package",e.box.getChildCount()-1);
-        a.heading(e.box,a.t("Pomodoro action settings","Pomodoro művelet beállításai"));e.tracked("focus_heading",e.box.getChildCount()-1);e.focusNumbers();e.hint("Each reminder appears once a day.","Az emlékeztető naponta egyszer jelenik meg.");e.dialog.show();
+        a.heading(e.box,a.t("Pomodoro action settings","Pomodoro művelet beállításai"));e.tracked("focus_heading",e.box.getChildCount()-1);e.focusNumbers();e.dialog.show();
     }
     void focusNumbers(){number("work",a.t("Focus (minutes)","Fókusz (perc)"),1,240);number("short",a.t("Short break (minutes)","Rövid szünet (perc)"),0,60);number("long",a.t("Long break (minutes)","Hosszú szünet (perc)"),0,180);number("cycles",a.t("Rounds before long break (0 = single timer)","Körök hosszú szünetig (0 = egyszeri időzítő)"),0,12);}
     static void focus(MainActivity a){if(a.state==null)return;PhoneEditor e=new PhoneEditor(a,"focus",a.state.config(),a.t("Focus settings","Fókusz beállításai"));e.focusNumbers();e.apps("apps",a.t("Cover these apps during focus","Fókusz közben eltakart alkalmazások"));
@@ -174,6 +227,7 @@ final class PhoneEditor {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);JSONObject saved=PhoneRules.copy(value);
         CollectionJob.WORK.execute(()->{try{PhoneRuntime.State state=PhoneRuntime.refresh(a,false);try(PhoneStore store=new PhoneStore(a)){
             if(kind.equals("focus")){if(state.focus().optBoolean("running"))throw new IllegalStateException("running");var db=store.getWritableDatabase();db.beginTransaction();try{store.put("focus_config",saved.toString());store.put("focus_timer",PhoneFocus.state(saved).toString());db.setTransactionSuccessful();}finally{db.endTransaction();}}
+            else if(kind.equals("reminder") && saved.has(ReminderTimes.EXTRA))store.saveReminderBatch(saved);
             else store.saveRule(kind,saved);
         }PhoneRuntime.refresh(a,false);PhoneRuntime.changed(a);a.runOnUiThread(()->{clear();dialog.dismiss();a.syncChanged();});}
         catch(Exception ex){a.runOnUiThread(()->{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);Toast.makeText(a,"conflict".equals(ex.getMessage())?a.t("This rule changed on another device. Your draft is kept; sync and reopen the editor.","Ez a szabály egy másik eszközön megváltozott. A vázlat megmaradt; szinkronizálj, majd nyisd újra a szerkesztőt."):ex instanceof IllegalStateException?a.t("Stop the running timer first.","Előbb állítsd le a futó időzítőt."):a.t("Could not save changes.","Nem sikerült menteni."),Toast.LENGTH_LONG).show();});}});

@@ -43,6 +43,37 @@ class WellbeingTests(unittest.TestCase):
         self.tick(2,self.browser,'example.com'); self.tick(3,self.browser,'example.com')
         self.assertEqual(self.totals(),dict(mixed=3,app=3,site=2,**{'all-sites':3}))
 
+    def test_separately_listed_site_reassigns_recorded_seconds_sessions_and_shared_usage(self):
+        from gametime import budget_sessions,device_sharing
+        root=target('site','youtube.com'); studio=target('site','studio.youtube.com')
+        youtube=rule('youtube',[root]); stats=rule('stats',[studio]); both=rule('sleep',[root,studio])
+        self.start=datetime.now().replace(hour=12,minute=0,second=0,microsecond=0)
+        self.configure([youtube])
+        for second,host in enumerate(('m.youtube.com','www.studio.youtube.com','beta.studio.youtube.com','youtube.com','elsewhere.com')):
+            self.tick(second,self.browser,host)
+        self.assertEqual(self.totals(),{'youtube':4})
+        self.configure([youtube,stats,both,rule('all',[target('category','sites')])])
+        expected={'youtube':2,'stats':2,'sleep':4,'all':4}
+        self.assertEqual(self.totals(),expected)
+        self.engine.flush()
+        self.store.save_settings(self.settings)
+        from gametime.website_identity import budget_site_matches
+        saved=self.store.settings()
+        self.assertFalse(budget_site_matches('notyoutube.com','youtube.com',saved.budget_site_boundaries))
+        self.catalog.settings=saved
+        restored=Wellbeing(self.store,self.catalog,self.focus)
+        self.assertEqual({s.rule['id']:s.used for s in restored.states(self.start)},expected)
+        self.assertEqual({s.rule['id'] for s in restored.states(self.start,('','','studio.youtube.com'))},{'stats','sleep','all'})
+        rows=[('site',host,n,n+1) for n,host in enumerate(('m.youtube.com','studio.youtube.com','beta.studio.youtube.com','youtube.com'))]
+        for rule_id,total in expected.items():
+            members=next(r['members'] for r in saved.wellbeing_rules if r['id']==rule_id)
+            self.assertEqual(budget_sessions.count(rows,members,0,10,boundaries=saved.budget_site_boundaries),total)
+            self.assertEqual(sum(device_sharing.local_usage(self.store,saved,rule_id,{'reset_minute':0}).values()),total)
+        self.configure([youtube,dict(stats,enabled=False)])
+        self.assertEqual(self.totals(),{'youtube':2})
+        self.configure([youtube])
+        self.assertEqual(self.totals(),{'youtube':4})
+
     def test_work_visit_exempts_only_selected_budgets_across_restart(self):
         member=[target('site','example.com')]
         self.configure([rule(key,member) for key in ('work','redirect','other')])

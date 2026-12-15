@@ -1,9 +1,9 @@
 ﻿param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\GameTimeMonitor'),
-    [string]$DataDir = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'GameTimeMonitor\data'),
+    [string]$DataDir,
     [string]$StartupName = 'GameTimeMonitor',
     [string]$GamesRoot,
-    [string]$DesktopDir = ([Environment]::GetFolderPath('Desktop')),
+    [string]$DesktopDir = ([Environment]::GetFolderPath('Desktop','DoNotVerify')),
     [switch]$NoHubShortcut,
     [switch]$NoDesktopShortcut,
     [switch]$NoStart,
@@ -12,13 +12,58 @@
 $ErrorActionPreference = 'Stop'
 $taskLog = Join-Path $env:TEMP 'GameTimeMonitor-setup.log'
 $taskStage = Join-Path $env:TEMP ('GameTimeMonitor-stage-' + [guid]::NewGuid().ToString('N'))
+$warnings = @()
+$old = $null
+$newFolder = $null
 function Get-PayloadHash([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
     $hasher = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-','') }
     finally { $hasher.Dispose(); $stream.Dispose() }
 }
+function Write-InstallRecord([string]$Directory, $Record) {
+    $target = Join-Path $Directory 'bundle-install.json'
+    $temp = Join-Path $Directory ([guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $Record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temp -Encoding UTF8
+        if ([IO.File]::Exists($target)) {
+            # Windows PowerShell 5 marshals a null backup name as an empty path.
+            [IO.File]::Replace($temp,$target,($temp + '.bak'))
+            [IO.File]::Delete($temp + '.bak')
+        }
+        else { [IO.File]::Move($temp,$target) }
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+function Test-InterruptedPublicInstall([string]$Directory) {
+    # 2.50.22 wrote no receipt until *after* creating the desktop link. Only
+    # reclaim the exact published tree, including every relative name and hash.
+    foreach ($required in 'GameTimeMonitor.exe','uninstall-bundled.ps1','_internal') {
+        if (-not (Test-Path -LiteralPath (Join-Path $Directory $required))) { return $false }
+    }
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Directory)
+    $rows = New-Object 'System.Collections.Generic.List[string]'
+    while ($pending.Count) {
+        foreach ($item in (Get-ChildItem -LiteralPath $pending.Pop() -Force)) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName); continue }
+            $relative = $item.FullName.Substring($Directory.Length + 1).ToLowerInvariant()
+            $rows.Add($relative + '|' + (Get-PayloadHash $item.FullName) + "`n")
+            if ($rows.Count -gt 326) { return $false }
+        }
+    }
+    if ($rows.Count -ne 326) { return $false }
+    $rows.Sort([StringComparer]::Ordinal)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($rows -join ''))
+        return [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace('-','') -eq '8EC18960D9635361420F40DAF722A88DC3808C78C0A8CE3127F4C3C782E5FEC8'
+    } finally { $hasher.Dispose() }
+}
 try {
+    $documents = [Environment]::GetFolderPath('MyDocuments','DoNotVerify')
+    if (-not $documents) { $documents = Join-Path $env:USERPROFILE 'Documents' }
+    if (-not $PSBoundParameters.ContainsKey('DataDir')) { $DataDir = Join-Path $documents 'GameTimeMonitor\data' }
     $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     $DataDir = [IO.Path]::GetFullPath($DataDir).TrimEnd('\')
     if ([IO.Path]::GetPathRoot($InstallDir).TrimEnd('\') -eq $InstallDir -or $InstallDir -eq $env:USERPROFILE -or
@@ -26,8 +71,14 @@ try {
         throw 'Choose a dedicated application folder, separate from the data folder.'
     }
     $oldManifest = Join-Path $InstallDir 'bundle-install.json'
-    if (Test-Path -LiteralPath $InstallDir) {
-        if (-not (Test-Path -LiteralPath $oldManifest)) { throw 'The target folder already exists and is not owned by Game Time Monitor.' }
+    $fresh = -not (Test-Path -LiteralPath $InstallDir)
+    if (-not $fresh -and ((Get-Item -LiteralPath $InstallDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Application folder contains a directory junction.'
+    }
+    if (-not $fresh -and -not (Test-Path -LiteralPath $oldManifest)) {
+        if (-not (Test-InterruptedPublicInstall $InstallDir)) { throw 'The target folder already exists and is not owned by Game Time Monitor.' }
+    } elseif (-not $fresh) {
+        if ((Get-Item -LiteralPath $oldManifest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid installation marker.' }
         $old = Get-Content -LiteralPath $oldManifest -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($old.Marker -ne 'GameTimeMonitor.bundle.v1' -or [IO.Path]::GetFullPath($old.InstallDir) -ne $InstallDir) {
             throw 'Invalid installation marker. No files were replaced.'
@@ -54,7 +105,17 @@ try {
         if (-not $path.StartsWith($taskStage + '\', [StringComparison]::OrdinalIgnoreCase) -or
             (Get-PayloadHash $path) -ne $file.SHA256) { throw 'Payload integrity check failed.' }
     }
-    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+    try {
+        [IO.Directory]::CreateDirectory($DataDir) | Out-Null
+    } catch {
+        # A first installation can still start when the redirected Documents
+        # folder is missing. Never redirect a known profile or an explicit path.
+        if (-not $fresh -or $PSBoundParameters.ContainsKey('DataDir') -or
+            (Test-Path -LiteralPath $DataDir -ErrorAction Stop)) { throw }
+        $DataDir = Join-Path $env:LOCALAPPDATA 'KeepImproving\data'
+        [IO.Directory]::CreateDirectory($DataDir) | Out-Null
+        if (-not $GamesRoot) { $GamesRoot = Join-Path $env:LOCALAPPDATA 'KeepImproving\Gaming Hub' }
+    }
     # The new bundled runtime can stop both old Python installs and bundled ones.
     $stageExe = Join-Path $taskStage 'GameTimeMonitor.exe'
     $process = Start-Process -FilePath $stageExe -ArgumentList @('--stop-wait','20','--data-dir',('"' + $DataDir + '"')) -WindowStyle Hidden -Wait -PassThru
@@ -75,7 +136,15 @@ try {
         $item = Join-Path $DataDir $name
         if (Test-Path -LiteralPath $item) { Copy-Item -LiteralPath $item -Destination $backup }
     }
-    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    if ($fresh) {
+        # Claim only a new folder. Move the initial receipt into place with
+        # the folder so that a failed file copy can safely be retried.
+        $newFolder = $InstallDir + '-' + [guid]::NewGuid().ToString('N')
+        New-Item -ItemType Directory -Path $newFolder | Out-Null
+        Write-InstallRecord $newFolder @{Marker='GameTimeMonitor.bundle.v1';Pending=$true;InstallDir=$InstallDir;DataDir=$DataDir;Files=@()}
+        [IO.Directory]::Move($newFolder,$InstallDir)
+        $newFolder = $null
+    }
     # Retire only unchanged obsolete files recorded by the previous installer.
     # This also removes old runtime DLLs that would shadow a new runtime.
     $newPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -127,7 +196,7 @@ try {
     $report = Join-Path $taskStage 'configured.json'
     $arguments = @('--configure','--data-dir',('"' + $DataDir + '"'))
     if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'usage.sqlite3'))) {
-        if (-not $GamesRoot) { $GamesRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Gaming Hub' }
+        if (-not $GamesRoot) { $GamesRoot = Join-Path $documents 'Gaming Hub' }
         $arguments += @('--enable-hub','--games-root',('"' + $GamesRoot + '"'))
     }
     $process = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -147,15 +216,18 @@ try {
     # One Windows startup registration is sufficient. Older versions also
     # created a Startup-folder shortcut, launching the resident twice at login.
     # Retire only our own shortcut; preserve unrelated links and a backup.
-    $legacyStartup = Join-Path ([Environment]::GetFolderPath('Startup')) ($StartupName + '.lnk')
-    if (Test-Path -LiteralPath $legacyStartup) {
+    $startupFolder = [Environment]::GetFolderPath('Startup','DoNotVerify')
+    if ($startupFolder) { $legacyStartup = Join-Path $startupFolder ($StartupName + '.lnk') }
+    if ($startupFolder -and (Test-Path -LiteralPath $legacyStartup)) {
         $priorStartup = $shell.CreateShortcut($legacyStartup)
         if ($priorStartup.TargetPath -eq $exe -and $priorStartup.Description -eq 'Game Time Monitor - GameTimeMonitor.bundle.v1') {
             Copy-Item -LiteralPath $legacyStartup -Destination (Join-Path $backup 'previous-startup.lnk')
             Remove-Item -LiteralPath $legacyStartup
         }
     }
-    foreach ($directory in @([Environment]::GetFolderPath('Programs'))) {
+    try {
+        $directory = [Environment]::GetFolderPath('Programs','DoNotVerify')
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
         $shortcutName = 'Keep Improving'
         $linkPath = Join-Path $directory ($shortcutName + '.lnk')
         $oldProgramLink = Join-Path $directory ($StartupName + '.lnk')
@@ -184,12 +256,12 @@ try {
         $link.IconLocation = $exe + ',0'
         $link.Save()
         $links += $linkPath
-    }
+    } catch { $warnings += "Start menu shortcut: $($_.Exception.Message)" }
     $hubAssets = Join-Path $DataDir 'assets'
     New-Item -ItemType Directory -Path $hubAssets -Force | Out-Null
     $hubIcon = Join-Path $hubAssets 'keep-improving.ico'
     Copy-Item -LiteralPath (Join-Path $InstallDir '_internal\gametime\app.ico') -Destination $hubIcon -Force
-    if (-not $NoDesktopShortcut) {
+    if (-not $NoDesktopShortcut) { try {
         $DesktopDir = [IO.Path]::GetFullPath($DesktopDir)
         New-Item -ItemType Directory -Path $DesktopDir -Force | Out-Null
         $legacyDesktop = Join-Path $DesktopDir ($StartupName + '.lnk')
@@ -235,28 +307,31 @@ try {
             $hubLink.Save()
             $links += $hubPath
         }
-    }
+    } catch { $warnings += "Desktop shortcut: $($_.Exception.Message)" } }
     $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $StartupName
     $uninstall = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $InstallDir 'uninstall-bundled.ps1') + '"'
     $manifest = [ordered]@{ Marker='GameTimeMonitor.bundle.v1'; Version=$payload.Version; InstallDir=$InstallDir; DataDir=$DataDir;
         StartupName=$StartupName; Startup=$startup; UninstallKey=$uninstallKey; Links=$links; Files=$payload.Files }
-    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $InstallDir 'bundle-install.json') -Encoding UTF8
+    Write-InstallRecord $InstallDir $manifest
     New-Item -Path $uninstallKey -Force | Out-Null
     foreach ($pair in @{DisplayName='Keep Improving';DisplayVersion=$payload.Version;Publisher='Keep Improving contributors';InstallLocation=$InstallDir;
                         DisplayIcon=$exe;UninstallString=$uninstall;NoModify=1;NoRepair=1}.GetEnumerator()) {
         Set-ItemProperty -LiteralPath $uninstallKey -Name $pair.Key -Value $pair.Value
     }
     "Installed $($payload.Version) to $InstallDir. Data: $DataDir" | Set-Content -LiteralPath $taskLog -Encoding UTF8
+    if ($warnings) { $warnings | Add-Content -LiteralPath $taskLog -Encoding UTF8 }
     if (-not $NoStart) {
         # An upgrade resumes monitoring and startup reminders in the tray. It
         # must not leave a Hub behind the reminder that appears when dismissed.
         $taskStartArguments = @('--data-dir',('"' + $DataDir + '"'))
-        if ($old) { $taskStartArguments = @('--background') + $taskStartArguments }
+        if ($old -and -not $old.Pending) { $taskStartArguments = @('--background') + $taskStartArguments }
         Start-Process -FilePath $exe -ArgumentList $taskStartArguments -WindowStyle Hidden -WorkingDirectory $InstallDir
     }
     if (-not $Quiet) {
         Add-Type -AssemblyName PresentationFramework
-        [System.Windows.MessageBox]::Show("Keep Improving is installed and starts with Windows.`n`nYour history and settings stay on this computer.`nUse the tray icon to open Settings or exit.",'Setup complete','OK','Information') | Out-Null
+        $message = "Keep Improving is installed and starts with Windows.`n`nYour history and settings stay on this computer.`nUse the tray icon to open Settings or exit."
+        if ($warnings) { $message += "`n`nSome shortcuts could not be created. Open the app here:`n$exe`nDetails: $taskLog" }
+        [System.Windows.MessageBox]::Show($message,'Setup complete','OK','Information') | Out-Null
     }
 } catch {
     $_ | Out-String | Set-Content -LiteralPath $taskLog -Encoding UTF8
@@ -266,6 +341,10 @@ try {
     }
     exit 1
 } finally {
+    if ($newFolder -and [IO.Directory]::Exists($newFolder)) {
+        [IO.File]::Delete((Join-Path $newFolder 'bundle-install.json'))
+        [IO.Directory]::Delete($newFolder)
+    }
     if ((Test-Path -LiteralPath $taskStage) -and [IO.Path]::GetFullPath($taskStage).StartsWith([IO.Path]::GetFullPath($env:TEMP) + '\', [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $taskStage -Recurse -Force
     }

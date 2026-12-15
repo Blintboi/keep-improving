@@ -37,8 +37,26 @@ $startupRegistry.Dispose()
 New-Item -ItemType Directory -Path $taskRoot -Force | Out-Null
 try {
     $setup = Join-Path ([IO.Path]::GetFullPath($PackageDir)) 'setup.ps1'
+    $foreignDirectory = Join-Path $taskRoot 'Unrelated folder'
+    New-Item -ItemType Directory -Path $foreignDirectory | Out-Null
+    'keep' | Set-Content -LiteralPath (Join-Path $foreignDirectory 'foreign.txt')
+    & powershell.exe -NoProfile -File $setup -InstallDir $foreignDirectory -DataDir $data -DesktopDir $desktop -StartupName $name -Quiet -NoStart
+    if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath (Join-Path $foreignDirectory 'bundle-install.json')) -or
+        (Get-Content -LiteralPath (Join-Path $foreignDirectory 'foreign.txt')) -ne 'keep') { throw 'Foreign folder was claimed.' }
+    $report.unowned_install_folder_preserved = $true
+    # A missing/redirected desktop cannot prevent a usable installation. Then
+    # retry with a working folder, retaining the original profile and receipt.
+    'unrelated' | Set-Content -LiteralPath $desktop
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -InstallDir $app -DataDir $data -GamesRoot $games -DesktopDir $desktop -StartupName $name -Quiet -NoStart
     if ($LASTEXITCODE -ne 0) { throw 'Fresh install failed.' }
+    $receipt = Get-Content -LiteralPath (Join-Path $app 'bundle-install.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($receipt.Pending -or !$receipt.Version -or $receipt.DataDir -ne $data -or (Get-Content -LiteralPath $desktop) -ne 'unrelated') {
+        throw 'Missing installation receipt or modified unrelated desktop path.'
+    }
+    $report.unwritable_desktop_preserves_installation = $true
+    Remove-Item -LiteralPath $desktop
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -InstallDir $app -GamesRoot $games -DesktopDir $desktop -StartupName $name -Quiet -NoStart
+    if ($LASTEXITCODE -ne 0) { throw 'Retry after unavailable desktop failed.' }
     $exe = Join-Path $app 'GameTimeMonitor.exe'
     $report.bundled_runtime_installed = Test-Path -LiteralPath $exe
     & (Join-Path $app '_internal\gametime\rtss_bridge.exe') --self-test

@@ -14,8 +14,9 @@ import ntpath
 import os
 import re
 
-from .focus import app_key, domain, matches, BROWSERS, SHELLS, BROWSER_IDLE
-from .activity_identity import app_identity,site_identity,is_idle_app
+from .focus import app_key, domain, BROWSERS, SHELLS, BROWSER_IDLE
+from .activity_identity import app_identity,is_idle_app
+from .website_identity import budget_site_matches
 from .tracker import day_slices
 from .quota import current_day,period_day
 from . import budget_access
@@ -70,10 +71,10 @@ def validate_rules(rules):
     return rules
 
 
-def applies(members,atom,*,budget=''):
+def applies(members,atom,*,budget='',boundaries=()):
     if atom is None: return False
     if isinstance(atom,dict):
-        return not applies(members,atom.get('foreground'),budget=budget) and any(applies(members,item,budget=budget) for item in atom.get('media',()))
+        return not applies(members,atom.get('foreground'),budget=budget,boundaries=boundaries) and any(applies(members,item,budget=budget,boundaries=boundaries) for item in atom.get('media',()))
     game,app,site=atom
     if '\0' in site:
         site,*excluded=site.split('\0')
@@ -82,7 +83,7 @@ def applies(members,atom,*,budget=''):
         kind,value=member['kind'],member['value']
         if kind=='game' and game==value: return True
         if kind=='app' and app and app_identity(app)==app_identity(value): return True
-        if kind=='site' and site and matches(site_identity(site),site_identity(value)): return True
+        if kind=='site' and site and budget_site_matches(site,value,boundaries): return True
         if kind=='category' and ((value=='games' and game) or (value=='apps' and app and not game) or (value=='sites' and site)):
             return True
     return False
@@ -198,7 +199,7 @@ class Wellbeing:
                 def seed(): return self.ledger_items()
                 values=self.periods.totals(key,minute,wall,seed,marker_key=key,
                                            previous_day=current_day(self.catalog.settings,wall).isoformat())
-                self.totals[key]=sum(seconds for item,seconds in values.items() if applies(rule['members'],json.loads(item),budget=key))
+                self.totals[key]=sum(seconds for item,seconds in values.items() if applies(rule['members'],json.loads(item),budget=key,boundaries=self.catalog.settings.budget_site_boundaries))
                 self.custom_markers[key]=marker
                 self.revision+=1
 
@@ -206,7 +207,7 @@ class Wellbeing:
         return {**{json.dumps(atom,ensure_ascii=False):seconds for atom,seconds in self.atoms.items()},**self.media_atoms}
 
     def local_total(self,rule):
-        return sum(seconds for item,seconds in self.ledger_items().items() if applies(rule['members'],json.loads(item),budget=rule['id']))
+        return sum(seconds for item,seconds in self.ledger_items().items() if applies(rule['members'],json.loads(item),budget=rule['id'],boundaries=self.catalog.settings.budget_site_boundaries))
 
     def credit_media(self,start,end,seconds,foreground,media):
         self.configure(start)
@@ -217,14 +218,14 @@ class Wellbeing:
             if key not in overrides:continue
             minute=overrides[key];marker=self.custom_markers[key]
             self.periods.credit(key,minute,item,start,end,seconds,self.ledger_items)
-            if applies(rule['members'],atom,budget=key):
+            if applies(rule['members'],atom,budget=key,boundaries=self.catalog.settings.budget_site_boundaries):
                 for day,amount in day_slices(start,end,seconds,minute):
                     if day==marker[1]:self.totals[key]+=amount
         for day,amount in day_slices(start,end,seconds,self.day_start_minute):
             self.configure(start if day==current_day(self.catalog.settings,start).isoformat() else end)
             self.media_atoms[item]=self.media_atoms.get(item,0)+amount;self.media_pending[day,item]+=amount
             for rule in self.rules:
-                if rule['id'] not in overrides and applies(rule['members'],atom,budget=rule['id']):self.totals[rule['id']]+=amount
+                if rule['id'] not in overrides and applies(rule['members'],atom,budget=rule['id'],boundaries=self.catalog.settings.budget_site_boundaries):self.totals[rule['id']]+=amount
             self.revision+=1
         self.configure(end)
 
@@ -258,7 +259,7 @@ class Wellbeing:
                     minute=overrides[key]; marker=self.custom_markers[key]
                     seed=lambda: self.ledger_items()
                     self.periods.credit(key,minute,item,prev.wall,sample.wall,delta,seed)
-                    if applies(rule['members'],old,budget=key):
+                    if applies(rule['members'],old,budget=key,boundaries=self.catalog.settings.budget_site_boundaries):
                         for day,seconds in day_slices(prev.wall,sample.wall,delta,minute):
                             if day==marker[1]: self.totals[key]+=seconds
                 for day,seconds in day_slices(prev.wall,sample.wall,delta,self.day_start_minute):
@@ -267,7 +268,7 @@ class Wellbeing:
                     self.atoms[old]=self.atoms.get(old,0)+seconds
                     self.pending[(day,*old)]+=seconds
                     for rule in self.rules:
-                        if rule['id'] not in overrides and applies(rule['members'],old,budget=rule['id']): self.totals[rule['id']]+=seconds
+                        if rule['id'] not in overrides and applies(rule['members'],old,budget=rule['id'],boundaries=self.catalog.settings.budget_site_boundaries): self.totals[rule['id']]+=seconds
                     self.revision+=1
         self.configure(sample.wall)
         if self.last_flush is None: self.last_flush=sample.awake
@@ -278,7 +279,7 @@ class Wellbeing:
         from .device_sharing import remote_seconds
         return [BudgetState(rule,self.totals.get(rule['id'],0)+remote_seconds(self.store,self.catalog.settings,rule['id'],wall),budget_access.usage_enabled(self.catalog.settings,rule['id']),
                             budget_access.clock_remaining(self.catalog.settings,rule['id'],wall)) for rule in self.rules
-                if rule['id']!=exclude and budget_access.active(self.catalog.settings,rule['id'],wall) and (atom is None or applies(rule['members'],atom))]
+                if rule['id']!=exclude and budget_access.active(self.catalog.settings,rule['id'],wall) and (atom is None or applies(rule['members'],atom,boundaries=self.catalog.settings.budget_site_boundaries))]
 
     def active(self):
         if not self.current or not self.current[1]: return []
@@ -308,6 +309,10 @@ class Wellbeing:
             for member in state.rule['members']:
                 if member['kind']=='site': blocked.append(member['value'])
                 if member=={'kind':'category','value':'sites'}: all_sites=True
+        if self.catalog.settings.budget_site_boundaries:
+            policy['site_boundaries']=sorted(self.catalog.settings.budget_site_boundaries)
+        if 'wide_block' in base or self.catalog.settings.budget_site_boundaries:
+            policy['wide_block']=list(base.get('wide_block',base['block'])) if base['active'] else []
         if blocked or all_sites:
             policy.update(active=True,block=list(dict.fromkeys(blocked)),mode='allowlist' if all_sites else 'blocklist',
                           allow=[],remaining=max(base['remaining'],30))

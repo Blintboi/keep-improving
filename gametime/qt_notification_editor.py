@@ -1,10 +1,12 @@
 """One inline editor for every reminder, with recoverable unapplied changes."""
-from PySide6.QtCore import Qt,QTime
+import uuid
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QFileDialog
 from .qt_translation import QLineEdit,QPlainTextEdit,QCheckBox
-from .qt_widgets import label,button,panel,NoWheelComboBox,NoWheelTimeEdit,NoWheelDoubleSpinBox
+from .qt_widgets import label,button,panel,NoWheelComboBox,NoWheelDoubleSpinBox
 from .notification_drafts import original
-from .notification_rules import normalized,TRIGGERS,title,message,validate_item,validate_files
+from .notification_rules import normalized,TRIGGERS,title,message,validate_item,validate_files,reminder_times
+from .qt_reminder_times import ReminderTimes
 from .qt_notification_options import IconPicker,PomodoroFields
 from .notification_text import default_notification_template
 from .budget import quota_plan
@@ -33,8 +35,7 @@ class NotificationEditor(QWidget):
         form.addWidget(label(t('Show notification'))); self.trigger=NoWheelComboBox(); self.trigger.setAccessibleName(t('Show notification'))
         for key,name in TRIGGERS.items(): self.trigger.addItem(t(name),key)
         form.addWidget(self.trigger)
-        self.schedule=QWidget(); row=QHBoxLayout(self.schedule); row.setContentsMargins(0,0,0,0)
-        row.addWidget(label(t('Time'))); self.time=NoWheelTimeEdit(); self.time.setDisplayFormat('HH:mm'); self.time.setAccessibleName(t('Time')); row.addWidget(self.time); row.addStretch(); form.addWidget(self.schedule)
+        self.schedule=ReminderTimes(t); form.addWidget(self.schedule)
         self.count_box=QWidget(); row=QHBoxLayout(self.count_box); row.setContentsMargins(0,0,0,0)
         row.addWidget(label(t('Completed focus rounds today'))); self.count=NoWheelDoubleSpinBox(); self.count.setDecimals(0); self.count.setRange(1,1000); self.count.setAccessibleName(t('Completed focus rounds today')); row.addWidget(self.count); row.addStretch(); form.addWidget(self.count_box)
         self.note=label('','muted'); self.note.setWordWrap(True); form.addWidget(self.note)
@@ -54,17 +55,18 @@ class NotificationEditor(QWidget):
         self.hint=label(t('Optional placeholders: {remaining} = game minutes left, {minutes} = daily limit, {time} = reminder time, {bedtime} = bedtime. Other text stays as written.'),'muted'); self.hint.setWordWrap(True); form.addWidget(self.hint)
         actions=QHBoxLayout(); actions.addWidget(button(t('Preview message'),self.preview)); self.reset=button(t('Use default message'),self.reset_message)
         actions.addWidget(self.reset); actions.addStretch(); actions.addWidget(button(t('Cancel'),page.cancel_edit)); form.addLayout(actions)
-        for signal in (self.title.textChanged,self.message.textChanged,self.trigger.currentIndexChanged,self.time.timeChanged,self.count.valueChanged,self.enabled.toggled,
+        for signal in (self.title.textChanged,self.message.textChanged,self.trigger.currentIndexChanged,self.schedule.changed,self.count.valueChanged,self.enabled.toggled,
                        self.icons.changed,self.action.currentIndexChanged,self.application_path.textChanged,self.pomodoro.changed,self.auto_close.toggled,self.duration.valueChanged): signal.connect(self.changed)
 
     def open(self,key,new=False):
         self.loading=True; self.key=key; self.new=new
         settings=self.page.draft_settings()
         item=normalized(original(settings,key) or dict(id=key.split(':',1)[1],title='',text='',minute=720,enabled=True,icon='preset:bell',timeout=20))
+        self.time_batch_id=item.get('time_batch_id') or uuid.uuid4().hex
         self.template=item['template']; self.default_title=title(dict(item,title=''),self.app.t)
         self.default=default_notification_template(quota_plan(settings),self.template) if self.template else ''
         self.title.setText(item['title'] or (self.default_title if self.template else '')); self.message.setPlainText(item['text'] or self.default)
-        self.trigger.setCurrentIndex(self.trigger.findData(item['trigger'])); self.time.setTime(QTime(item['minute']//60,item['minute']%60)); self.count.setValue(item['count'])
+        self.trigger.setCurrentIndex(self.trigger.findData(item['trigger'])); self.schedule.set_times(reminder_times(item)); self.count.setValue(item['count'])
         self.enabled.setChecked(item['enabled']); self.icons.set_value(item['icon'])
         self.devices.set_value(item.get('devices'))
         for day,check in enumerate(self.days):check.setChecked(day in item['days'])
@@ -74,6 +76,7 @@ class NotificationEditor(QWidget):
         if new: self.changed()
 
     def value(self):
+        times=self.schedule.times()
         text=self.message.toPlainText(); heading=self.title.text(); kind=self.action.currentData()
         action={'kind':kind}
         if kind=='app': action['path']=self.application_path.text()
@@ -81,17 +84,18 @@ class NotificationEditor(QWidget):
         from .notification_rules import BUILTIN_IDS
         ident=BUILTIN_IDS[self.key.split(':',1)[1]] if self.key.startswith('builtin:') else self.key.split(':',1)[1]
         return dict(id=ident,title='' if self.template and heading==self.default_title else heading,text='' if self.template and text==self.default else text,
-                    icon=self.icons.value(),minute=self.time.time().hour()*60+self.time.time().minute(),enabled=self.enabled.isChecked(),trigger=self.trigger.currentData(),
+                    icon=self.icons.value(),minute=times[0],**({'additional_minutes':times[1:],'time_batch_id':self.time_batch_id} if len(times)>1 and self.trigger.currentData()=='time' else {}),enabled=self.enabled.isChecked(),trigger=self.trigger.currentData(),
                     count=int(self.count.value()),action=action,timeout=int(self.duration.value()) if self.auto_close.isChecked() else 0,template=self.template,days=[day for day,item in enumerate(self.days) if item.isChecked()],**({'devices':self.devices.value()} if self.devices.value() else {}))
 
     def update_controls(self):
         trigger=self.trigger.currentData(); action=self.action.currentData(); t=self.app.t
         self.schedule.setVisible(trigger=='time'); self.count_box.setVisible(trigger=='pomodoros')
-        notes={'time':'Appears once a day at the selected time while Keep Improving is running.',
+        notes={'time':'Appears at each selected time while Keep Improving is running.',
                'startup':'Appears once each time Keep Improving starts. Saving a notification does not trigger it.',
                'pomodoros':'Counts completed focus rounds, not breaks. Uses the global day start and appears once per day.',
                'bedtime':'Follows the bedtime reminder time in your budget.'}
-        self.note.setText(t(notes.get(trigger,'Follows the shared game budget.')))
+        multiple=trigger=='time' and len(self.schedule.rows)>1
+        self.note.setText(t('Each time creates a separate notification.' if multiple else notes.get(trigger,'Follows the shared game budget.')))
         self.application.setVisible(action=='app'); self.pomodoro.setVisible(action=='pomodoro'); self.action_note.setVisible(action=='pomodoro')
         self.duration_box.setVisible(self.auto_close.isChecked()); self.duration_note.setVisible(not self.auto_close.isChecked())
         self.hint.setVisible(bool(self.template)); self.reset.setVisible(bool(self.template))
@@ -111,7 +115,7 @@ class NotificationEditor(QWidget):
 
     def preview(self):
         try:
-            item=self.value(); validate_item(item); validate_files(item)
+            item=self.value(); validate_item(item,draft=True); validate_files(item)
             alert=Alert(current_day(self.app.settings).isoformat(),(),'scheduled',message(item,quota_plan(self.app.settings)),'',
                         title=title(item,self.app.t),icon=item['icon'],action=item['action'],timeout=item['timeout'])
             if not self.app.popup(alert): raise ValueError('Close the current alert before previewing another.')

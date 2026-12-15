@@ -275,7 +275,7 @@ class BrowserContinuity:
                 rows=list(self.db.execute("SELECT kind,key,start,finish FROM activity_sessions WHERE finish>=? AND kind IN ('app','site')",(now.timestamp()-3,)))
                 rows+=list(f.sessions.pending)
                 app_member=applies(members,('',path,''))
-                candidates=[r for r in rows if (r[0]=='app' and r[1]==path if app_member else r[0]=='site' and applies(members,('','',r[1])))]
+                candidates=[r for r in rows if (r[0]=='app' and r[1]==path if app_member else r[0]=='site' and applies(members,('','',r[1]),boundaries=app.settings.budget_site_boundaries))]
                 if candidates:
                     last=max(candidates,key=lambda r:r[3]);finish=last[3]
                     if f.previous and app_key(f.previous[0].path)==path and (app_member or f.previous[1]==last[1]) and f.previous[0].interactive:
@@ -293,6 +293,7 @@ class BrowserContinuity:
         port=getattr(getattr(app,'browser_bridge',None),'port',47853)
         return dict(version=1,app_version=__version__,at=now.timestamp(),language=app.settings.language,
             local_sites=configured_local_sites(app.settings,f.settings,port) if local_version else [],bridge_port=port,
+            site_boundaries=sorted(app.settings.budget_site_boundaries),
             browser=browser,path=path,tracking=f.settings.tracking and bool(path) and not f.settings.app_excluded(path),
             idle_timeout_seconds=app.settings.idle_timeout_seconds if app.settings.pause_when_idle else 0,
             media_prevents_idle=app.settings.media_prevents_idle,

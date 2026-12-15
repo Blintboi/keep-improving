@@ -41,19 +41,40 @@ public class PhoneNavigationTest {
             callback.onBackInvoked();assertEquals(0,(int)ReflectionHelpers.getField(a,"page"));assertFalse(a.isFinishing());assertNull(ReflectionHelpers.getField(a,"pageBack"));
         }
     }
+    @Test public void screenClockOnlyRunsForVisibleTimersOrTaskRollover()throws Exception{
+        try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=controller.get();settle();
+            android.os.Handler handler=ReflectionHelpers.getField(a,"handler");
+            Runnable clock=ReflectionHelpers.getField(a,"tick");
+            a.showPage(5);assertFalse(handler.hasCallbacks(clock));
+            a.showPage(4);assertFalse(handler.hasCallbacks(clock));
+            PhoneFocus.command(a.state.focus(),a.state.config(),"start",PhoneRuntime.now(a));
+            a.render();assertTrue(handler.hasCallbacks(clock));
+            var before=a.countdown.getText().toString();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+            assertNotEquals(before,a.countdown.getText().toString());
+            a.showPage(7);assertTrue(a.todoResetAt>System.currentTimeMillis());assertTrue(handler.hasCallbacks(clock));
+            a.showPage(1);assertFalse(handler.hasCallbacks(clock));
+            a.showPage(0);assertTrue(handler.hasCallbacks(clock));
+            controller.pause();assertFalse(handler.hasCallbacks(clock));
+        }
+    }
     @Test public void upgradeRechecksOldDailyRefusalOnceAndPreservesData(){
         Context c=RuntimeEnvironment.getApplication();long now=System.currentTimeMillis();
+        String device;
         try(PhoneStore store=new PhoneStore(c)){
-            store.put("sync_after",Long.toString(now+4*3600000));store.put("last_sync",Long.toString(now-3600000));store.put("enabled","true");String device=store.device();
+            store.put("sync_after",Long.toString(now+4*3600000));store.put("last_sync",Long.toString(now-3600000));store.put("enabled","true");device=store.device();
             store.add(new UsageLedger.Slice("2026-11-04","example.app",9000),"Example",false);
             store.getWritableDatabase().setVersion(4);
-            try(PhoneStore upgraded=new PhoneStore(c)){
-                assertTrue(upgraded.number("sync_after",0)<=System.currentTimeMillis());assertEquals(device,upgraded.device());assertEquals("true",upgraded.get("enabled",""));
-                assertEquals(1,upgraded.getReadableDatabase().compileStatement("SELECT COUNT(*) FROM usage").simpleQueryForLong());
-                upgraded.put("sync_after",Long.toString(now+7200000));
-            }
-            try(PhoneStore reopened=new PhoneStore(c)){assertEquals(now+7200000,reopened.number("sync_after",0));}
         }
+        // An APK upgrade closes the old process and its shared connection pool.
+        try(PhoneStore upgraded=new PhoneStore(c)){
+            assertEquals(11,upgraded.getReadableDatabase().getVersion());
+            assertTrue(upgraded.number("sync_after",0)<=System.currentTimeMillis());assertEquals(device,upgraded.device());assertEquals("true",upgraded.get("enabled",""));
+            assertEquals(1,upgraded.getReadableDatabase().compileStatement("SELECT COUNT(*) FROM usage").simpleQueryForLong());
+            upgraded.put("sync_after",Long.toString(now+7200000));
+        }
+        try(PhoneStore reopened=new PhoneStore(c)){assertEquals(now+7200000,reopened.number("sync_after",0));}
     }
     @Test public void upgradeKeepsRecentCooldown(){
         Context c=RuntimeEnvironment.getApplication();long now=System.currentTimeMillis();

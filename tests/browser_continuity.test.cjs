@@ -16,6 +16,7 @@ test('idle browser samples pause usage but preserve focus clocks and resume with
   const vm=require('node:vm'),fs=require('node:fs'),crypto=require('node:crypto');let now=stamp,state='active';const queried=[];
   const context=vm.createContext({module:{exports:{}},crypto,JSON,Date:{now:()=>now*1000},
     chrome:{idle:{queryState:async seconds=>{queried.push(seconds);return state;}}},braveNewTab:()=>false});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/continuity.js','utf8'),context);
   const worker=new context.module.exports.BrowserContinuityWorker();worker.model=model(snapshot({idle_timeout_seconds:120}));
   worker.session='one';worker.browser='brave';worker.save=async()=>{};
@@ -156,6 +157,7 @@ test('chunk persistence, failed writes, acknowledgements and pairing changes pre
     async set(value){if(failWrite){failWrite=false;throw Error('quota fixture');}writes.push(Object.keys(value));Object.assign(data,copy(value));},
     async remove(keys){if(failRemove){failRemove=false;throw Error('delete fixture');}for(const key of keys)delete data[key];}});
   const context=vm.createContext({module:{exports:{}},crypto,chrome:{storage:{local:area(local),session:area(session)}},console,Date,JSON});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/continuity.js','utf8'),context);
   const Worker=context.module.exports.BrowserContinuityWorker,pairing={port:12345,token:'a'.repeat(64)};
   let worker=new Worker();await worker.load(pairing,'brave');
@@ -179,6 +181,7 @@ test('failed durable writes roll back offline commands and one-time allowances',
   const vm=require('node:vm'),fs=require('node:fs'),crypto=require('node:crypto');let actions=0;
   const context=vm.createContext({module:{exports:{}},crypto,Date,JSON,siteDecision,
     activeTab:async()=>null,publicHost:()=>'',setPolicy:async()=>actions++,applyPolicyTabs:async()=>actions++});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/continuity.js','utf8'),context);
   const worker=new context.module.exports.BrowserContinuityWorker();worker.model=model();worker.sample=async()=>{};
   worker.save=async()=>{throw Error('quota fixture');};
@@ -200,6 +203,7 @@ test('a full journal rolls back a sample and can still drain in bounded batches'
   const context=vm.createContext({module:{exports:{}},crypto,Date,JSON,AbortSignal,chrome:{},braveNewTab:()=>false,
     fetch:async(url,options)=>{const data=JSON.parse(options.body);assert.ok(data.records.length<=128);sent+=data.records.length;
       return {ok:true,status:200,json:async()=>({ok:true,result:{ack:data.records.at(-1).seq,snapshot:snapshot(),policy:{active:false}}})};}});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/continuity.js','utf8'),context);
   const worker=new context.module.exports.BrowserContinuityWorker();worker.model=model();worker.session='one';worker.browser='brave';
   worker.model.value.checkpoint={...tab,at:Date.now()/1000-1,session:'one'};
@@ -242,6 +246,7 @@ test('audible media optionally prevents idle and stopping starts the timeout, in
   const vm=require('node:vm'),fs=require('node:fs'),crypto=require('node:crypto');let now=stamp,state='idle',audible=[],queries=0;
   const context=vm.createContext({module:{exports:{}},crypto,JSON,Date:{now:()=>now*1000},
     chrome:{idle:{queryState:async()=>state},tabs:{query:async()=>{queries++;return audible;}}},braveNewTab:()=>false});
+  vm.runInContext(fs.readFileSync('gametime/browser_extension/sites.js','utf8'),context);
   vm.runInContext(fs.readFileSync('gametime/browser_extension/continuity.js','utf8'),context);
   const Worker=context.module.exports.BrowserContinuityWorker;let worker=new Worker();
   worker.model=model(snapshot({idle_timeout_seconds:60,media_prevents_idle:true}));worker.session='one';worker.save=async()=>{};
@@ -281,4 +286,17 @@ test('offline budget renewal does not move on the spring transition or backtrack
     assert.equal(m.value.snapshot.budgets[0].used,10);
   `],{env:{...process.env,TZ:'Europe/Budapest'},encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
+});
+
+test('offline site visits remain with the most specific configured domain after worker restart',()=>{
+  const s=snapshot({site_boundaries:['studio.youtube.com']});
+  const template=s.budgets[0],member=value=>({kind:'site',value});
+  s.budgets=[['youtube',['youtube.com']],['stats',['studio.youtube.com']],['both',['youtube.com','studio.youtube.com']]]
+    .map(([id,sites])=>({...copy(template),id,members:sites.map(member)}));
+  let journal=model(s);
+  for(const [index,host] of ['m.youtube.com','studio.youtube.com','beta.studio.youtube.com','elsewhere.com'].entries()){
+    journal.observe({...tab,host},stamp+index*4,'session');
+    if(index===1)journal=new BrowserJournal(copy(journal.value),uuid);
+  }
+  assert.deepEqual(journal.value.snapshot.budgets.map(b=>[b.used,b.sessions]),[[4,1],[8,2],[12,3]]);
 });

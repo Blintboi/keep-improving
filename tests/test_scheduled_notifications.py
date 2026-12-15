@@ -35,6 +35,54 @@ class ScheduledTests(unittest.TestCase):
         tick(self.app,self.sample(interactive=False)); self.app.popup.assert_not_called()
         self.app.notification_mode.return_value='audio'; tick(self.app,self.sample(self.now+timedelta(minutes=1))); self.app.popup.assert_not_called()
         self.app.notification_mode.return_value='passive'; tick(self.app,self.sample(self.now+timedelta(minutes=2))); self.app.popup.assert_called_once()
+
+    def test_two_evening_times_queue_independently_and_survive_restart(self):
+        evening=self.now.replace(hour=22,minute=50)
+        rule=item(minute=1370)|{'additional_minutes':[1380],'days':[evening.weekday()]}
+        from gametime.notification_drafts import apply
+        self.app.settings=apply(Settings(),{'scheduled:'+rule['id']:rule})
+        self.store.save_settings(self.app.settings)
+        for offset in (0,0,9,10,10):
+            tick(self.app,self.sample(evening+timedelta(minutes=offset),interactive=False))
+        self.assertEqual(len(self.app._scheduled_pending),2)
+        for _ in range(3):tick(self.app,self.sample(evening+timedelta(minutes=10)))
+        self.assertEqual(self.app.popup.call_count,2)
+        self.assertEqual(len(self.store.alert_keys(evening.date())),2)
+        fresh=SimpleNamespace(settings=self.store.settings(),store=self.store,popup_window=None,
+                              notification_mode=lambda:'normal',popup=Mock(return_value=True))
+        tick(fresh,self.sample(evening+timedelta(minutes=10)))
+        tick(fresh,self.sample(evening+timedelta(days=1)))
+        fresh.popup.assert_not_called()
+        tick(fresh,self.sample(evening+timedelta(days=7)))
+        fresh.popup.assert_called_once()
+
+    def test_batch_is_atomic_and_retry_does_not_duplicate_a_reminder(self):
+        from gametime.notification_drafts import apply
+        rule=dict(item(),additional_minutes=[730]);change={'scheduled:'+rule['id']:rule}
+        first=apply(Settings(),change).validate()
+        self.assertEqual(first,apply(first,change).validate())
+        for extra in ([720],[1370,1370],[1440],[-1],[True],['23:00'],None,{}):
+            with self.subTest(extra=extra),self.assertRaises(ValueError):
+                apply(first,{'scheduled:'+rule['id']:dict(rule,additional_minutes=extra)}).validate()
+        self.assertEqual(len(first.scheduled_notifications),2)
+
+    def test_existing_timed_preset_and_independently_moved_time(self):
+        from gametime.notification_drafts import original,apply
+        key='builtin:bedtime'
+        old=dict(original(Settings(),key),trigger='time',minute=1370,days=[1,3],enabled=False)
+        settings=apply(Settings(),{key:old}).validate()
+        edit=dict(old,additional_minutes=[1380],time_batch_id='b'*32)
+        first=apply(settings,{key:edit}).validate()
+        child,=first.scheduled_notifications
+        self.assertEqual(first.notification_overrides['bedtime'],old)
+        self.assertEqual(child,dict(old,id=child['id'],minute=1380))
+        moved=dict(child,title='Independent',minute=1390)
+        first=apply(first,{'scheduled:'+child['id']:moved})
+        self.assertEqual(apply(first,{key:edit}),first)
+        again=apply(first,{key:dict(edit,time_batch_id='c'*32)}).validate()
+        self.assertEqual(again.scheduled_notifications[0],moved)
+        self.assertEqual(again.scheduled_notifications[1]['minute'],1380)
+
     def test_validation_rejects_bad_data(self):
         for change in ({'minute':1440},{'title':' '},{'text':''},{'icon':'relative.png'},{'enabled':1}):
             with self.subTest(change=change),self.assertRaises(ValueError): replace(Settings(),scheduled_notifications=[item()|change]).validate()

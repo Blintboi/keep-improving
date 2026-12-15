@@ -25,6 +25,41 @@ public class TodoWidgetTest {
     TodoWidgetService.Factory factory(){var f=new TodoWidgetService.Factory(context,41);f.onCreate();return f;}
     static void settle()throws Exception{CollectionJob.WORK.submit(()->{}).get(25,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
 
+    @Test public void replayOfParentCheckboxPreservesReopenedChild() {
+        String root=model.add("Plan",""),child=model.add("Call",root);
+        Intent tap=command(root,"check").putExtra("done",true);
+        TodoWidgetActions.apply(context,model,tap);
+        model.check(child,false,model.today());
+        long revision=store.number("todo_revision",0);
+        TodoWidgetActions.apply(context,model,tap);
+        assertFalse(model.require(child).optBoolean("done"));
+        assertEquals(revision,store.number("todo_revision",0));
+    }
+
+    @Test public void yesterdayWidgetCannotReopenTodaysCompletedRecurringTask() {
+        String id=model.add("Daily task","");
+        model.setDaily(id,true);
+        String today=model.today(),yesterday=java.time.LocalDate.parse(today).minusDays(1).toString();
+        model.check(id,true,yesterday);
+        model.check(id,true,today);
+        TodoWidgetActions.apply(context,model,command(id,"check").putExtra("done",false).putExtra("day",yesterday));
+        assertTrue(model.require(id).optBoolean("done"));
+        assertEquals(2,model.history(yesterday,today).size());
+        assertTrue(TodoWidgetActions.apply(context,model,command(id,"check").putExtra("done",false).putExtra("day",today)));
+        assertFalse(model.require(id).optBoolean("done"));
+        assertEquals(1,model.history(yesterday,today).size());
+    }
+
+    @Test public void delayedParentTapCannotCompleteDailyChildrenButOrdinaryTasksStillWork() {
+        String root=model.add("Plan",""),daily=model.add("Daily step",root),once=model.add("Shopping","");
+        model.setDaily(daily,true);
+        String yesterday=java.time.LocalDate.parse(model.today()).minusDays(1).toString();
+        assertFalse(TodoWidgetActions.apply(context,model,command(root,"check").putExtra("done",true).putExtra("day",yesterday)));
+        assertFalse(model.require(daily).optBoolean("done"));
+        assertTrue(TodoWidgetActions.apply(context,model,command(once,"check").putExtra("done",true).putExtra("day",yesterday)));
+        assertTrue(model.require(once).optBoolean("done"));
+    }
+
     @Test public void childCheckDoesNotCompleteSiblingsAndParentCheckRecordsEveryone(){
         String root=model.add("Plan",""),a=model.add("First",root),b=model.add("Second",root);
         apply(a,"check");assertFalse(model.require(root).optBoolean("done"));assertFalse(model.require(b).optBoolean("done"));assertEquals(1,model.history(model.today(),model.today()).size());

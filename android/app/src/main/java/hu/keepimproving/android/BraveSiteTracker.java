@@ -69,23 +69,38 @@ final class BraveSiteTracker {
         return best;
     }
 
-    static boolean matches(JSONObject rule, String host) {
-        return !mostSpecific(rule,host).isEmpty();
+    /** Runtime observations have already been resolved to one configured domain. */
+    static boolean matches(JSONObject rule, String selectedHost) {
+        return !selectedHost.isEmpty() && PhoneRules.contains(rule.optJSONArray("_braveSites"),selectedHost);
     }
 
-    /** Match subdomains like Windows does, but only retain an explicitly configured domain. */
-    static String selectedDomain(PhoneStore store, String host) {
-        String best = "";
-        if (host.isEmpty()) return best;
+    /** Resolve raw addresses and historical hosts against the current membership of every budget. */
+    static String matchingSite(PhoneStore store, JSONObject rule, String host) {
+        String candidate = mostSpecific(rule,host);
+        if (candidate.isEmpty() || candidate.equals(host)) return candidate;
         JSONArray rules = store.rules("budget");
-        for (int i = 0; i < rules.length(); i++) {
-            JSONObject rule = rules.optJSONObject(i);
-            if (rule == null || !rule.optBoolean("enabled",true)
-                    || !PhoneShared.applies(store,rule.optJSONObject("devices"))) continue;
-            String candidate = mostSpecific(rule,host);
-            if (candidate.length() > best.length()) best = candidate;
+        for (int i=0; i<rules.length(); i++) {
+            if (mostSpecific(rules.optJSONObject(i),host).length() > candidate.length()) return "";
         }
-        return best;
+        return candidate;
+    }
+
+    static String selectedDomain(PhoneStore store, String host) {
+        if (host.isEmpty()) return "";
+        String best = "";
+        boolean enabled = false;
+        JSONArray rules = store.rules("budget");
+        for (int i=0; i<rules.length(); i++) {
+            JSONObject rule = rules.optJSONObject(i);
+            String candidate = mostSpecific(rule,host);
+            if (candidate.isEmpty() || candidate.length() < best.length()) continue;
+            if (candidate.length() > best.length()) {
+                best = candidate;
+                enabled = false;
+            }
+            enabled |= rule.optBoolean("enabled",true) && PhoneShared.applies(store,rule.optJSONObject("devices"));
+        }
+        return enabled ? best : "";
     }
 
     static boolean active(Context context, PhoneStore store) {
@@ -95,7 +110,7 @@ final class BraveSiteTracker {
     }
 
     static String current(PhoneStore store, long now) {
-        return now >= lastAt && now - lastAt <= MAX_GAP && !selectedDomain(store,lastHost).isEmpty() ? lastHost : "";
+        return now >= lastAt && now - lastAt <= MAX_GAP ? selectedDomain(store,lastHost) : "";
     }
 
     static void observe(Context context, String input, long now) {
@@ -110,6 +125,7 @@ final class BraveSiteTracker {
                 notify = true;
             }
             if(!host.equals(lastHost)){notify=true;ShieldService.siteChanged(host);}
+            else if(!host.isEmpty()&&(now<lastAt||now-lastAt>MAX_GAP))notify=true;
             lastHost = host;
             lastAt = now;
         }
@@ -161,7 +177,8 @@ final class BraveSiteTracker {
         long from=PhoneRules.clock(day,renewal,renewal,zone), to=PhoneRules.nextDay(from,renewal,zone), total=0;
         try(Cursor c=store.getReadableDatabase().rawQuery("SELECT host,start,finish FROM brave_sites WHERE start<? AND finish>?",
                 new String[]{Long.toString(to),Long.toString(from)})) {
-            while(c.moveToNext()) if(matches(rule,c.getString(0))){
+            var membership = new java.util.HashMap<String,Boolean>();
+            while(c.moveToNext()) if(membership.computeIfAbsent(c.getString(0), h -> !matchingSite(store,rule,h).isEmpty())){
                 long begin=Math.max(from,c.getLong(1)),end=Math.min(to,c.getLong(2));
                 total+=Math.max(0,end-begin-PhoneOpeningChoice.siteFreeMillis(store,rule.optString("id"),c.getString(0),begin,end));
             }
@@ -175,7 +192,7 @@ final class BraveSiteTracker {
         long from=PhoneRules.clock(day,renewal,renewal,zone),to=PhoneRules.nextDay(from,renewal,zone),total=0;
         try(Cursor c=store.getReadableDatabase().rawQuery("SELECT s.host,COUNT(*) FROM brave_sites s WHERE s.start>=? AND s.start<? AND NOT EXISTS(SELECT 1 FROM brave_sites p WHERE p.finish=s.start AND p.host=s.host) GROUP BY s.host",
                 new String[]{Long.toString(from),Long.toString(to)})) {
-            while(c.moveToNext()) if(matches(rule,c.getString(0))) total+=c.getLong(1);
+            while(c.moveToNext()) if(!matchingSite(store,rule,c.getString(0)).isEmpty()) total+=c.getLong(1);
         }
         return total;
     }

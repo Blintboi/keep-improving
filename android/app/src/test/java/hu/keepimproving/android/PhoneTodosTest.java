@@ -66,6 +66,70 @@ public class PhoneTodosTest {
             assertFalse(model.items().containsKey(id));assertEquals(1,model.history(model.today(),model.today()).size());
         }
     }
+    @Test public void listRefreshWidgetAndCheckRespectDismissedKeyboard()throws Exception{
+        String id=model.add("A task","");
+        try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=controller.get();
+            settle();
+            a.showPage(7);
+            var ime=a.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            var keyboard=Shadows.shadowOf(ime);
+            assertFalse(keyboard.isSoftInputVisible());
+            find(a.root,"A task").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(keyboard.isSoftInputVisible());
+            EditText edit=a.root.findViewWithTag("rename:"+id);
+            edit.setText("Unfinished");
+            edit.setSelection(4);
+            ime.hideSoftInputFromWindow(edit.getWindowToken(),0);
+            a.render();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            edit=a.root.findViewWithTag("rename:"+id);
+            assertEquals(4,edit.getSelectionStart());
+            assertEquals("Unfinished",edit.getText().toString());
+            assertFalse(keyboard.isSoftInputVisible());
+            a.onNewIntent(TodoWidget.tasks(a,42));
+            settle();
+            assertFalse(a.root.findFocus() instanceof EditText);
+            assertFalse(keyboard.isSoftInputVisible());
+            description(a.root,a.t("Complete: ","Elvégezve: ")+"A task").performClick();
+            settle();settle();
+            assertTrue(model.items().get(id).optBoolean("done"));
+            assertFalse(keyboard.isSoftInputVisible());
+            description(a.root,a.t("Add subtask","Részelem hozzáadása")).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(keyboard.isSoftInputVisible());
+            EditText subtask=a.root.findViewWithTag("add:"+id);
+            subtask.setText("Child");
+            subtask.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            settle();settle();
+            assertEquals(2,model.items().size());
+            assertFalse(keyboard.isSoftInputVisible());
+            a.showPage(0);a.showPage(7);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(keyboard.isSoftInputVisible());
+        }
+    }
+
+    @Test public void navigatingAwayDuringRenameDoesNotReopenKeyboardOnReturn()throws Exception{
+        String first=model.add("First","");model.add("Second","");
+        try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=controller.get();
+            settle();a.showPage(7);
+            find(a.root,"First").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            EditText field=a.root.findViewWithTag("rename:"+first);
+            field.setText("Edited first");
+            find(a.root,"Second").performClick();
+            a.showPage(0);
+            settle();settle();
+            a.showPage(7);Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("Edited first",model.items().get(first).optString("title"));
+            assertFalse(Shadows.shadowOf(a.getSystemService(android.view.inputmethod.InputMethodManager.class)).isSoftInputVisible());
+            assertFalse(a.root.findFocus() instanceof EditText);
+        }
+    }
+
     @Test public void directInlineEditingAndAddingSurviveRefresh()throws Exception{
         try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
             MainActivity a=controller.get();settle();a.showPage(7);EditText input=a.root.findViewWithTag("add:");input.setText("Inline root");input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);settle();settle();

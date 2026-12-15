@@ -94,7 +94,7 @@ class WellbeingActions:
             if not self.overlay: return
             if self._rtss_publishing or self.rtss.identity: self.rtss.hide(); self._rtss_publishing=False
             if not self.rtss.desktop_ready: self.overlay.hide(); return
-            appearance=countdown_rule(member,(value.rule for value in states))
+            appearance=countdown_rule(member,(value.rule for value in states),boundaries=self.settings.budget_site_boundaries)
             settings=activity_settings(self.settings,member,appearance)
             self.overlay.present(remaining,state.used,settings,choose_screen(settings.overlay_screen,foreground_screen_name()),
                                  warning=state.warning,timer=timer_view)

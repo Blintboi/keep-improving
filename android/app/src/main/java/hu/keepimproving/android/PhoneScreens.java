@@ -21,7 +21,7 @@ final class PhoneScreens {
         box.addView(a.todayTotal());
         box.addView(a.button(R.string.statistics,()->a.showPage(MainActivity.STATISTICS_PAGE)));
         if(a.state.rounds()>0)box.addView(a.text(a.state.rounds()+a.t(" completed focus rounds"," befejezett fókuszkör"),14,MainActivity.MUTED));
-        if(a.state.focus().optBoolean("running")){box.addView(a.text(phase(a)+" · "+PhoneLocale.timer(PhoneFocus.remaining(a.state.focus(),PhoneRuntime.now(a))),20,MainActivity.TEXT));box.addView(a.button(R.string.focus,()->a.showPage(4)));}
+        if(a.state.focus().optBoolean("running")){a.countdown=a.text(phase(a)+" · "+PhoneLocale.timer(PhoneFocus.remaining(a.state.focus(),PhoneRuntime.now(a))),20,MainActivity.TEXT);box.addView(a.countdown);box.addView(a.button(R.string.focus,()->a.showPage(4)));}
         else box.addView(a.button(a.t("Start a focus session","Fókuszidő indítása"),()->a.showPage(4)));
     }
     static String phase(MainActivity a){return switch(a.state.focus().optString("phase")){case "short"->a.t("Short break","Rövid szünet");case "long"->a.t("Long break","Hosszú szünet");default->a.t("Focus","Fókusz");};}
@@ -143,7 +143,10 @@ final class PhoneScreens {
 
     static void brave(MainActivity a){
         LinearLayout brave=a.card();brave.setTag("brave-measurement");a.heading(brave,a.getString(R.string.brave_site_label));
-        brave.addView(a.button(BraveSiteService.enabled(a)?a.t("Brave measurement is on","Brave-mérés bekapcsolva"):a.t("Set up Brave measurement","Brave-mérés beállítása"),()->new AlertDialog.Builder(a).setTitle(R.string.brave_site_label).setMessage(R.string.brave_site_description).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Open settings","Beállítások megnyitása"),(d,w)->open(a,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show()));
+        String status=BraveSiteService.connected()?a.t("Brave measurement is on","Brave-mérés bekapcsolva")
+                :BraveSiteService.enabled(a)?a.t("Reconnect Brave measurement","Brave-mérés újracsatlakoztatása")
+                :a.t("Set up Brave measurement","Brave-mérés beállítása");
+        brave.addView(a.button(status,()->new AlertDialog.Builder(a).setTitle(R.string.brave_site_label).setMessage(R.string.brave_site_description).setNegativeButton(R.string.cancel,null).setPositiveButton(a.t("Open settings","Beállítások megnyitása"),(d,w)->open(a,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show()));
         final String code=readLinkedCode(a);
         Switch share=new Switch(a);
         share.setText(a.t("Sync website totals","Webhelyidő szinkronizálása"));

@@ -3,7 +3,6 @@ package hu.keepimproving.android;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -11,12 +10,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.net.IDN;
-import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -34,13 +31,14 @@ public final class BraveSiteService extends AccessibilityService {
     enum Window { OTHER, BRAVE, SYSTEM_PANEL }
     private static volatile Window window=Window.OTHER;
     private boolean sawAddress, panelFromBrave;
-    private static java.lang.ref.WeakReference<BraveSiteService> current=new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<BraveSiteService> current=new java.lang.ref.WeakReference<>(null);
+    static boolean connected(){return current.get()!=null;}
     static boolean checkWindowSoon(){var s=current.get();if(s==null)return false;s.schedule();return true;}
 
     // Package identity only; never inspect notification shade contents.
     static Window window() {return window;}
     private boolean registered, probePending;
-    private long lastProbeUptime,braveTransitionUntil;
+    private long lastProbeUptime,probeAt,braveTransitionUntil;
     private final BroadcastReceiver screen=new BroadcastReceiver() {
         @Override public void onReceive(Context context,Intent intent) {
             if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) stopObservation();
@@ -49,15 +47,12 @@ public final class BraveSiteService extends AccessibilityService {
     };
 
     static boolean enabled(Context context) {
-        ComponentName target=new ComponentName(context,BraveSiteService.class);
-        String enabled=Settings.Secure.getString(context.getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if(enabled==null)return false;
-        for(String name:enabled.split(":"))if(target.equals(ComponentName.unflattenFromString(name)))return true;
-        return false;
+        return ProtectionHealth.enabled(context,BraveSiteService.class);
     }
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();current=new java.lang.ref.WeakReference<>(this);
+        ShieldService.refreshSoon();
         if(!registered) {
             IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);filter.addAction(Intent.ACTION_USER_PRESENT);
@@ -72,9 +67,12 @@ public final class BraveSiteService extends AccessibilityService {
         int kind=event.getEventType();
         if(BRAVE.contentEquals(packageOf(event))&&(kind==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||kind==AccessibilityEvent.TYPE_VIEW_FOCUSED)){
             braveTransitionUntil=android.os.SystemClock.uptimeMillis()+1200;
-            handler.removeCallbacks(probe);probePending=true;handler.post(probe);
+            schedule(0);
         }else if(kind==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||kind==AccessibilityEvent.TYPE_WINDOWS_CHANGED)schedule();
-        else if(BRAVE.contentEquals(packageOf(event))&&android.os.SystemClock.uptimeMillis()-lastProbeUptime>=500)schedule();
+        else if(BRAVE.contentEquals(packageOf(event))) {
+            long sinceProbe=android.os.SystemClock.uptimeMillis()-lastProbeUptime;
+            schedule(Math.max(150,500-sinceProbe));
+        }
     }
 
     private static CharSequence packageOf(AccessibilityEvent event) {
@@ -82,8 +80,14 @@ public final class BraveSiteService extends AccessibilityService {
     }
 
     private void schedule() {
-        if(probePending)return;
-        probePending=true;handler.postDelayed(probe,150);
+        schedule(150);
+    }
+
+    private void schedule(long delay) {
+        long due=android.os.SystemClock.uptimeMillis()+delay;
+        if(probePending&&probeAt<=due)return;
+        handler.removeCallbacks(probe);
+        probeAt=due;probePending=true;handler.postAtTime(probe,due);
     }
 
     private boolean interactive() {
@@ -104,19 +108,24 @@ public final class BraveSiteService extends AccessibilityService {
             root=getRootInActiveWindow();
             CharSequence pkg=root==null?null:root.getPackageName();
             boolean shieldUp=!ShieldService.coveredPackage().isEmpty();
-            boolean application=false;
+            int type=-1;
+            if(root!=null){
+                var owner=root.getWindow();
+                if(owner!=null){try{type=owner.getType();}finally{owner.recycle();}}
+            }
+            boolean application=type==AccessibilityWindowInfo.TYPE_APPLICATION;
+            boolean keyboard=type==AccessibilityWindowInfo.TYPE_INPUT_METHOD;
             boolean switching=braveTransitionUntil>lastProbeUptime;
-            if((shieldUp||switching)&&(pkg==null||!"com.android.systemui".contentEquals(pkg)&&!BRAVE.contentEquals(pkg))){
-                // The focusable shield can remain the active window after Home or an app
-                // switch. Android still exposes the application underneath it separately.
+            if(keyboard||(shieldUp||switching)&&(pkg==null||!"com.android.systemui".contentEquals(pkg)&&!BRAVE.contentEquals(pkg))){
+                // The keyboard or our shield can own the active window. Only the
+                // underlying application can identify the website or an app switch.
                 var underneath=applicationRoot();
                 if(underneath!=null){
                     if(root!=null)root.recycle();
                     root=underneath;pkg=root.getPackageName();application=true;
+                }else if(keyboard){
+                    root.recycle();root=null;pkg=null;
                 }
-            }else if(root!=null){
-                var owner=root.getWindow();
-                if(owner!=null){try{application=owner.getType()==AccessibilityWindowInfo.TYPE_APPLICATION;}finally{owner.recycle();}}
             }
             if(pkg!=null) {
                 Window previous=window;
@@ -260,29 +269,35 @@ public final class BraveSiteService extends AccessibilityService {
     }
 
     @Override public void onInterrupt(){stopObservation();}
-    @Override public boolean onUnbind(Intent intent){stopObservation();return super.onUnbind(intent);}
-    @Override public void onDestroy(){
+    private void disconnect(){
         if(current.get()==this)current.clear();
         stopObservation();
         if(registered){unregisterReceiver(screen);registered=false;}
+    }
+    @Override public boolean onUnbind(Intent intent){disconnect();return super.onUnbind(intent);}
+    @Override public void onDestroy(){
+        disconnect();
         super.onDestroy();
     }
 
     /** Return a canonical domain (or explicitly configured local endpoint), never a full URL. */
     static String host(CharSequence text) {
-        if(text==null||text.length()>2048)return "";
+        if(text==null)return "";
         String raw=text.toString().trim();
-        if(raw.isEmpty()||raw.startsWith("/")||raw.indexOf('\\')>=0)return "";
-        boolean explicit=raw.contains("://");
+        boolean https=raw.regionMatches(true,0,"https://",0,8);
+        int start=https?8:raw.regionMatches(true,0,"http://",0,7)?7:0;
+        // The displayed path may contain spaces or another URL. Only the authority
+        // identifies the site, even when Brave omits the scheme.
+        int end=start;
+        while(end<raw.length() && "/?#".indexOf(raw.charAt(end))<0) {
+            if(end-start>=254+6)return "";
+            end++;
+        }
+        String authority=raw.substring(start,end);
         try {
-            URI uri=new URI(explicit?raw:"https://"+raw);
-            String scheme=uri.getScheme().toLowerCase(Locale.ROOT);
-            if(!scheme.equals("https")&&!scheme.equals("http"))return "";
-            String authority=uri.getRawAuthority();
-            if(authority==null)return "";
             var parts=AUTHORITY.matcher(authority);
             if(!parts.matches())return "";
-            int port=parts.group(2)==null?(explicit&&scheme.equals("https")?443:80):Integer.parseInt(parts.group(2));
+            int port=parts.group(2)==null?(https?443:80):Integer.parseInt(parts.group(2));
             if(port<1||port>65535)return "";
             String domain=parts.group(1).toLowerCase(Locale.ROOT);
             if(domain.endsWith("."))domain=domain.substring(0,domain.length()-1);

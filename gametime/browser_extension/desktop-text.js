@@ -322,4 +322,7 @@ export const nativeHu = {
   "Sound file path": "Hangfájl elérési útja",
   "Check for updates automatically": "Frissítések automatikus keresése",
   "Computer-use period": "Géphasználati időszak",
+  "Add time": "Időpont hozzáadása",
+  "Each time creates a separate notification.": "Minden időpont külön értesítésként kerül a listába.",
+  "Remove time": "Időpont törlése",
 };

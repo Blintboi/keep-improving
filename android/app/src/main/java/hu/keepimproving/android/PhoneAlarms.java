@@ -6,11 +6,11 @@ import android.os.Build;
 final class PhoneAlarms {
     static boolean exact(Context context){return Build.VERSION.SDK_INT<31||context.getSystemService(AlarmManager.class).canScheduleExactAlarms();}
     static void schedule(Context context,long deadline) {
-        AlarmManager manager=context.getSystemService(AlarmManager.class);
-        PendingIntent intent=PendingIntent.getBroadcast(context,102,new Intent(context,ReminderReceiver.class).setAction("tick"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         var prefs=context.getSharedPreferences("alarms",0);
         boolean precise=exact(context);String key=deadline+":"+precise;
         if(key.equals(prefs.getString("scheduled","")))return;
+        AlarmManager manager=context.getSystemService(AlarmManager.class);
+        PendingIntent intent=PendingIntent.getBroadcast(context,102,new Intent(context,ReminderReceiver.class).setAction("tick"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         manager.cancel(intent);
         if(deadline<Long.MAX_VALUE) {
             long when=Math.max(System.currentTimeMillis()+500,deadline);

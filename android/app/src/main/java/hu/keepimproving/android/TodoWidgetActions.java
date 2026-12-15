@@ -22,9 +22,10 @@ final class TodoWidgetActions {
         String op=intent.getStringExtra("operation"),id=intent.getStringExtra("todo");
         TodoWidgetState state=TodoWidgetState.read(c,intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,0),m.scope);
         if("filter".equals(op)){state.completed=!state.completed;state.selected="";state.confirming="";state.save(c);return false;}
+        if("check".equals(op)||op==null)
+            return check(m,id,intent.getBooleanExtra("done",true),intent.getStringExtra("day"));
         m.require(id);
-        switch(op==null?"check":op){
-            case "check":m.check(id,intent.getBooleanExtra("done",true),m.today());break;
+        switch(op){
             case "promise":m.promise(id,intent.getBooleanExtra("promised",true),m.today());break;
             case "up":move(m,id,-1,state.completed);break;
             case "down":move(m,id,1,state.completed);break;
@@ -37,6 +38,23 @@ final class TodoWidgetActions {
             default:throw new IllegalArgumentException("Unknown widget action");
         }
         return true;
+    }
+    private static boolean check(PhoneTodos m,String id,boolean done,String shownDay){
+        var db=m.store.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            String today=m.today();
+            var items=m.items(today);
+            JSONObject item=items.get(id);
+            if(item==null||item.optBoolean("done")==done)return false;
+            if(shownDay!=null&&!today.equals(shownDay)){
+                if(item.optBoolean("daily")||done&&items.values().stream().anyMatch(
+                    child->id.equals(child.optString("parent"))&&child.optBoolean("daily")))return false;
+            }
+            m.check(id,done,today,items);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {db.endTransaction();}
     }
     static Set<String> visible(List<JSONObject> ordered,boolean completed){
         Set<String> result=new HashSet<>();for(JSONObject item:ordered)if(completed||!item.optBoolean("done")){result.add(item.optString("id"));result.add(item.optString("parent"));}return result;

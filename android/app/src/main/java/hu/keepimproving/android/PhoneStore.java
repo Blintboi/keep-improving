@@ -11,22 +11,55 @@ import org.json.JSONObject;
 import java.time.LocalDate;
 import java.util.UUID;
 
-final class PhoneStore extends SQLiteOpenHelper {
+final class PhoneStore implements AutoCloseable {
     private final Context context;
-    PhoneStore(Context context) { super(context,"usage.sqlite3",null,11); this.context=context.getApplicationContext(); }
-    @Override public void onCreate(SQLiteDatabase db) {
+    // SQLite serializes writers within one pool. Independent helpers for the
+    // service, synchronization and widget otherwise contend for the WAL lock.
+    private static Database shared;
+    private final Database database;
+    private boolean closed;
+    PhoneStore(Context context) {
+        this.context=context.getApplicationContext();
+        synchronized(PhoneStore.class){
+            if(shared==null)shared=new Database(this.context);
+            database=shared;
+            database.clients++;
+        }
+    }
+    SQLiteDatabase getReadableDatabase(){return database.getReadableDatabase();}
+    SQLiteDatabase getWritableDatabase(){return database.getWritableDatabase();}
+    @Override public void close(){
+        synchronized(PhoneStore.class){
+            if(closed)return;
+            closed=true;
+            if(--database.clients==0){
+                shared=null;
+                database.close();
+            }
+        }
+    }
+    private static final class Database extends SQLiteOpenHelper {
+        int clients;
+        Database(Context context){
+            super(context,"usage.sqlite3",null,11);
+            setWriteAheadLoggingEnabled(true);
+        }
+        @Override public void onCreate(SQLiteDatabase db){create(db);}
+        @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){upgrade(db,oldVersion);}
+    }
+    private static void create(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         db.execSQL("CREATE TABLE usage (day TEXT NOT NULL, package TEXT NOT NULL, name TEXT NOT NULL, game INTEGER NOT NULL, millis INTEGER NOT NULL, PRIMARY KEY(day,package))");
         db.execSQL("CREATE TABLE remote (device TEXT PRIMARY KEY, revision TEXT NOT NULL, payload TEXT NOT NULL)");
         features(db); PhoneCompanion.schema(db);PhoneShared.schema(db);SessionCounts.schema(db);PhoneTodos.schema(db);BraveSiteTracker.schema(db);PhoneOpeningChoice.schema(db);SharedOpeningCounts.schema(db);
     }
-    private void features(SQLiteDatabase db) {
+    private static void features(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS rules (kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id))");
         db.execSQL("CREATE TABLE IF NOT EXISTS focus_rounds (day TEXT NOT NULL,token TEXT NOT NULL,round INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(token,round))");
         db.execSQL("CREATE TABLE IF NOT EXISTS notices (id TEXT PRIMARY KEY,value TEXT NOT NULL,at INTEGER NOT NULL,delivered INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE IF NOT EXISTS coverage (id TEXT PRIMARY KEY,package TEXT NOT NULL,start INTEGER NOT NULL,finish INTEGER NOT NULL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
+    private static void upgrade(SQLiteDatabase db,int oldVersion) {
         if(oldVersion<11){
             db.execSQL("INSERT OR REPLACE INTO meta VALUES ('restore_choice_time','1')");
             db.execSQL("DELETE FROM meta WHERE key='cloud_published_changes'");
@@ -65,13 +98,42 @@ final class PhoneStore extends SQLiteOpenHelper {
     JSONArray rules(String kind) {
         JSONArray rows=new JSONArray();try(Cursor c=getReadableDatabase().rawQuery("SELECT value FROM rules WHERE kind=? ORDER BY rowid",new String[]{kind})) {while(c.moveToNext())rows.put(PhoneRules.object(c.getString(0)));}return rows;
     }
+    void saveReminderBatch(JSONObject draft) {
+        saveRules("reminder",ReminderTimes.separate(draft,"clock"));
+    }
     void saveRule(String kind,JSONObject value) {
-        PhoneRules.validate(value,kind.equals("reminder"));
-        String id=value.optString("_shared");if(!id.isEmpty()){JSONObject r=PhoneShared.records(this).optJSONObject(id);if(r!=null&&(r.optLong("clock")!=value.optLong("_sharedClock")||!r.optString("device").equals(value.optString("_sharedWriter"))))throw new IllegalStateException("conflict");}
-        ContentValues row=new ContentValues();row.put("value",value.toString());SQLiteDatabase db=getWritableDatabase();
-        db.beginTransaction();try{
-        if(db.update("rules",row,"kind=? AND id=?",new String[]{kind,value.optString("id")})==0){row.put("kind",kind);row.put("id",value.optString("id"));db.insertOrThrow("rules",null,row);}
-        PhoneShared.changed(this);db.setTransactionSuccessful();}finally{db.endTransaction();}
+        saveRules(kind,java.util.List.of(value));
+    }
+    private void saveRules(String kind,java.util.List<JSONObject> values) {
+        var db=getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for(int index=0;index<values.size();index++){
+                JSONObject value=values.get(index);
+                PhoneRules.validate(value,kind.equals("reminder"));
+                String shared=value.optString("_shared");
+                if(!shared.isEmpty()){
+                    JSONObject record=PhoneShared.records(this).optJSONObject(shared);
+                    if(record!=null && (record.optLong("clock")!=value.optLong("_sharedClock")
+                            || !record.optString("device").equals(value.optString("_sharedWriter"))))
+                        throw new IllegalStateException("conflict");
+                }
+                ContentValues row=new ContentValues();
+                row.put("value",value.toString());
+                String id=value.optString("id");
+                if(index>0){
+                    // A retry must leave any later independent edit to this reminder intact.
+                    try(Cursor existing=db.rawQuery("SELECT 1 FROM rules WHERE kind=? AND id=?",new String[]{kind,id})){
+                        if(existing.moveToFirst())continue;
+                    }
+                    row.put("kind",kind);row.put("id",id);db.insertOrThrow("rules",null,row);
+                }else if(db.update("rules",row,"kind=? AND id=?",new String[]{kind,id})==0){
+                    row.put("kind",kind);row.put("id",id);db.insertOrThrow("rules",null,row);
+                }
+            }
+            PhoneShared.changed(this);
+            db.setTransactionSuccessful();
+        } finally {db.endTransaction();}
     }
     void deleteRule(String kind,String id) {var db=getWritableDatabase();db.beginTransaction();try{db.delete("rules","kind=? AND id=?",new String[]{kind,id});PhoneShared.changed(this);db.setTransactionSuccessful();}finally{db.endTransaction();}}
     java.util.List<CoverageLedger.Interval> coverage(String pkg,long start,long end){

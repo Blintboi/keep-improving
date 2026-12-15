@@ -37,6 +37,20 @@ final class PhoneCompanion {
     }
     static int rounds(PhoneStore store,String day){int total=store.rounds(day);for(JSONObject d:devices(store)){JSONArray rows=d.optJSONArray("focus_rounds");for(int i=0;i<rows.length();i++){JSONArray row=rows.optJSONArray(i);if(day.equals(row.optString(0)))total+=row.optInt(1);}}return total;}
     static JSONArray commands(PhoneStore store){JSONArray out=new JSONArray();try(Cursor c=store.getReadableDatabase().rawQuery("SELECT value FROM commands WHERE status='pending' ORDER BY rowid LIMIT 100",null)){while(c.moveToNext())out.put(PhoneRules.object(c.getString(0)));}return out;}
+    static void queueReminders(PhoneStore store,JSONObject device,JSONObject draft) throws Exception {
+        var items=ReminderTimes.separate(draft,"minute");
+        if(device.optBoolean("notification_time_batches") && items.size()>1){
+            // The PC checks the original revision and saves all times in one transaction.
+            queue(store,device,"notification",draft.getString("id"),draft);
+            return;
+        }
+        var db=store.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for(JSONObject item:items)queue(store,device,"notification",item.getString("id"),item);
+            db.setTransactionSuccessful();
+        } finally {db.endTransaction();}
+    }
     static void queue(PhoneStore store,JSONObject device,String kind,String key,Object value) throws Exception {
         var db=store.getWritableDatabase();db.beginTransaction();try{
             try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM commands WHERE status='pending' AND (target=? AND kind=? AND resource=?)",new String[]{device.getString("device"),kind,key})){if(c.moveToFirst()&&c.getInt(0)>0)throw new IllegalStateException("pending");}

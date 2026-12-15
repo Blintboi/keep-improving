@@ -47,14 +47,14 @@ def selective(plan, subject):
                for step in plan.get('steps', ()))
 
 
-def allowance_activity(members, atom, scope):
+def allowance_activity(members, atom, scope, *, boundaries=()):
     """One configured member keeps one allowance, including its subdomains."""
     from .activity_identity import app_identity, site_identity
-    from .focus import matches
+    from .website_identity import budget_site_matches
     game, app, site = atom
     if scope == 'site':
         site = site_identity(site)
-        selected = [site_identity(m['value']) for m in members if m['kind']=='site' and matches(site,site_identity(m['value']))]
+        selected = [site_identity(m['value']) for m in members if m['kind']=='site' and budget_site_matches(site,m['value'],boundaries)]
         return 'site:' + (max(selected,key=len) if selected else site)
     if game and any(m['kind']=='game' and m['value']==game or m=={'kind':'category','value':'games'} for m in members):
         return 'game:' + game

@@ -22,8 +22,10 @@ class WellbeingInterfaceTests(unittest.TestCase):
         self.app.settings=self.app.catalog.settings=replace(self.app.settings,wellbeing_rules=[rule])
         return rule
 
-    def exhaust(self,path=r'C:\Apps\editor.exe',website=''):
-        start=datetime.now().astimezone(); sample=Sample(start,100,path,'fixture:1')
+    def exhaust(self,path=r'C:\Apps\editor.exe',website='',*,start=None):
+        if start is None:
+            start=datetime.now().astimezone().replace(hour=12,minute=0,second=0,microsecond=0)
+        sample=Sample(start,100,path,'fixture:1')
         self.app.wellbeing.tick(sample,website)
         sample=replace(sample,wall=start+timedelta(seconds=1),awake=101)
         self.app.wellbeing.tick(sample,website); return sample
@@ -78,6 +80,17 @@ class WellbeingInterfaceTests(unittest.TestCase):
             self.app.wellbeing_tick(replace(sample,wall=sample.wall+timedelta(seconds=10),awake=sample.awake+10))
             minimize.assert_called_once_with(sample.path,sample.identity,consented=True)
             self.app.wellbeing_tick(replace(sample,interactive=False)); self.assertIsNone(self.app._wellbeing_grace)
+
+    def test_daily_reset_during_minimization_delay_clears_the_pending_action(self):
+        self.configure([target('category','apps')],enforce=True)
+        start=datetime.now().astimezone().replace(hour=23,minute=59,second=54,microsecond=0)
+        sample=self.exhaust(start=start)
+        with patch.object(self.app,'popup',return_value=True),patch('gametime.qt_wellbeing_runtime.win32.minimize_game') as minimize:
+            for second in range(11):
+                current=replace(sample,wall=sample.wall+timedelta(seconds=second),awake=sample.awake+second)
+                self.assertEqual(self.app.wellbeing_tick(current),current.wall.date()==start.date())
+            minimize.assert_not_called()
+            self.assertIsNone(self.app._wellbeing_grace)
 
     def test_budget_expiry_does_not_imply_a_notification_or_minimize_browser(self):
         self.configure([target('site','example.com')],enforce=True); sample=self.exhaust(r'C:\Apps\brave.exe','example.com')

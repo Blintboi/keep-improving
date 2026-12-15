@@ -96,7 +96,13 @@ class FocusSettings:
 
     def site_blocked(self, host, rules=()):
         all_sites,sites=self.site_rules(rules)
-        return bool(host) and (all_sites or any(matches(host,item) for item in sites))
+        if not host:return False
+        if all_sites or any(matches(host,item) for item in self.block_sites):return True
+        grouped=[site for site in sites if site not in self.block_sites]
+        if not grouped:return False
+        from .website_identity import budget_site_boundaries,budget_site_matches
+        boundaries=budget_site_boundaries(rules)
+        return any(budget_site_matches(host,item,boundaries) for item in grouped)
 
     def app_excluded(self, path):
         from .activity_identity import automatic_exclusion,valid_app_path
@@ -391,6 +397,7 @@ class Focus:
         all_sites,sites=self.settings.site_rules(rules)
         return {'active': self.restricting, 'tracking': self.settings.tracking, 'mode': 'allowlist' if all_sites else 'blocklist',
                 'allow': [], 'block': sites,
+                **({'wide_block':list(self.settings.block_sites)} if any(x.startswith('budget:') for x in self.settings.block_groups) else {}),
                 'remaining': math.ceil(self.remaining) if self.restricting else 0}
 
     def history(self, start, end, category):

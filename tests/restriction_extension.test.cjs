@@ -88,3 +88,22 @@ test('a carried grant outranks a break only in the granted tab',()=>{
   assert.equal(rules.filter(rule=>rule.action.type==='redirect').length,1);
   assert.deepEqual(rules.find(rule=>rule.action.type==='allow').condition.tabIds,[7]);
 });
+
+test('parent restrictions and choice covers omit separately configured descendants in navigation and open tabs',()=>{
+  const {choiceCoverKeys}=require('../gametime/browser_extension/policy.js');
+  const root='youtube.com',child='studio.youtube.com',leaf='live.studio.youtube.com';
+  const p={...base,site_boundaries:[child,leaf],restrictions:[{...entry,domains:[root],choice_cover:true}]};
+  assert.equal(siteDecision('m.youtube.com',p).kind,'cover');
+  for(const host of [child,'beta.'+child,leaf,'notyoutube.com']){
+    assert.equal(siteDecision(host,p).kind,'');assert.deepEqual(choiceCoverKeys(host,p),[]);
+  }
+  assert.deepEqual(focusRules(p)[0].condition.excludedRequestDomains,[child,leaf]);
+  p.restrictions[0].domains.push(child);
+  assert.equal(siteDecision('beta.'+child,p).kind,'cover');
+  assert.equal(siteDecision(leaf,p).kind,'');
+  assert.deepEqual(focusRules(p)[1].condition.excludedRequestDomains,[leaf]);
+  Object.assign(p,{active:true,block:[root],wide_block:[root]});
+  assert.equal(siteDecision(leaf,p).kind,'cover');
+  assert.deepEqual(focusRules(p)[0].condition.requestDomains,[root]);
+  assert.equal(focusRules(p)[0].condition.excludedRequestDomains,undefined);
+});

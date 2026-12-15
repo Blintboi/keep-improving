@@ -3,8 +3,9 @@ import android.content.Context;
 import android.content.res.Configuration;
 import java.util.Locale;
 final class PhoneLocale {
+    static String language(Context base){return base.getSharedPreferences("ui",0).getString("language",Locale.getDefault().getLanguage().equals("hu")?"hu":"en");}
     static Context context(Context base) {
-        String language=base.getSharedPreferences("ui",0).getString("language",Locale.getDefault().getLanguage().equals("hu")?"hu":"en");
+        String language=language(base);
         Configuration config=new Configuration(base.getResources().getConfiguration());config.setLocale(Locale.forLanguageTag(language));return base.createConfigurationContext(config);
     }
     static String text(Context context,String en,String hu){return context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("hu")?hu:en;}

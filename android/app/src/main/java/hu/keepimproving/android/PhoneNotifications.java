@@ -7,17 +7,18 @@ import android.os.Build;
 import org.json.*;
 
 final class PhoneNotifications {
-    private static String timerSignature="";
-    private static String budgetSignature="";
-    private static String lastActiveBudget="";
+    // null means that a notification from a previous process may still exist.
+    private static String timerSignature,budgetSignature;
+    private static String lastActiveBudget="",lastPackage="",lastSite="";
+    private static boolean lastGame;
+    private static boolean budgetInPanel;
+    private static long budgetCheckedAt;
+    private static String labelPackage="",labelLanguage="",label="";
+    private static long lastCleanup=-1;
     static boolean allowed(Context context) {return context.getSystemService(NotificationManager.class).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED);}
     static String t(Context c,String en,String hu){return PhoneLocale.text(c,en,hu);}
     static void channels(Context base) {
-        Context c=PhoneLocale.context(base);NotificationManager manager=c.getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel("reminders",t(c,"Reminders and limits","Emlékeztetők és korlátok"),NotificationManager.IMPORTANCE_HIGH));
-        NotificationChannel silent=new NotificationChannel("quiet",t(c,"Quiet reminders","Csendes emlékeztetők"),NotificationManager.IMPORTANCE_DEFAULT);silent.setSound(null,null);manager.createNotificationChannel(silent);
-        NotificationChannel timer=new NotificationChannel("focus",t(c,"Focus timer","Fókuszidőzítő"),NotificationManager.IMPORTANCE_LOW);timer.setSound(null,null);manager.createNotificationChannel(timer);
-        NotificationChannel budget=new NotificationChannel("budget_counter",t(c,"Budget counter","Keret számlálója"),NotificationManager.IMPORTANCE_LOW);budget.setSound(null,null);budget.enableVibration(false);manager.createNotificationChannel(budget);
+        PhoneNotificationChannels.ensure(PhoneLocale.context(base));
     }
     static int identifier(String id){return 1000+(id.hashCode()&0x3fffffff);}
     static void cancel(Context context,String id){context.getSystemService(NotificationManager.class).cancel(identifier(id));}
@@ -45,9 +46,16 @@ final class PhoneNotifications {
         return false;
     }
     static void deliver(Context base,PhoneStore store) {
-        channels(base);if(!allowed(base))return;Context c=PhoneLocale.context(base);NotificationManager manager=c.getSystemService(NotificationManager.class);
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        if(lastCleanup<0||elapsed-lastCleanup>=86400000L){
+            store.getWritableDatabase().delete("notices","at<? AND delivered=1",new String[]{Long.toString(System.currentTimeMillis()-30*86400000L)});
+            lastCleanup=elapsed;
+        }
         try(Cursor cursor=store.getReadableDatabase().rawQuery("SELECT id,value,at FROM notices WHERE delivered=0 ORDER BY at LIMIT 30",null)) {
-            while(cursor.moveToNext()) {
+            if(!cursor.moveToFirst()||!allowed(base))return;
+            Context c=PhoneLocale.context(base);PhoneNotificationChannels.ensure(c);
+            NotificationManager manager=base.getSystemService(NotificationManager.class);
+            do {
                 String id=cursor.getString(0);JSONObject row=PhoneRules.object(cursor.getString(1)),details=row.optJSONObject("details");if(details==null)details=new JSONObject();
                 // Mark before display. Repeating the same persisted event cannot ring again.
                 store.getWritableDatabase().execSQL("UPDATE notices SET delivered=1 WHERE id=?",new Object[]{id});
@@ -67,44 +75,66 @@ final class PhoneNotifications {
                     case "bedtime"->t(c,"Finish what you are doing and get ready for bed.","Fejezd be, amit csinálsz, és készülj a lefekvésre.");
                     default->t(c,"Your scheduled reminder is due.","Elérkezett a beállított emlékeztetőd ideje.");
                 };
-                Notification.Builder b=new Notification.Builder(c,row.optBoolean("sound",true)?"reminders":"quiet").setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(title).setContentText(text)
+                Notification.Builder b=new Notification.Builder(c,row.optBoolean("sound",true)?PhoneNotificationChannels.REMINDERS:PhoneNotificationChannels.QUIET).setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(title).setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open(c,3,id)).setAutoCancel(true).setOnlyAlertOnce(true).setShowWhen(true).setWhen(cursor.getLong(2));
                 if(details.optInt("timeout")>0)b.setTimeoutAfter(details.optInt("timeout")*1000L);
                 if(row.optString("action").equals("focus"))b.addAction(new Notification.Action.Builder(null,t(c,"Start focus","Fókusz indítása"),action(c,"notice.focus","",id)).build());
                 else if(row.optString("action").equals("app")) {Intent intent=c.getPackageManager().getLaunchIntentForPackage(details.optString("package"));if(intent!=null)b.setContentIntent(PendingIntent.getActivity(c,identifier(id),intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));}
                 try{manager.notify(identifier(id),b.build());}catch(SecurityException ignored){}
-            }
+            }while(cursor.moveToNext());
         }
-        store.getWritableDatabase().delete("notices","at<? AND delivered=1",new String[]{Long.toString(System.currentTimeMillis()-30*86400000L)});
     }
     static void timer(Context base,JSONObject state) {
         NotificationManager manager=base.getSystemService(NotificationManager.class);
-        if(!state.optBoolean("running")){manager.cancel(100);timerSignature="";return;}
-        if(!allowed(base))return;channels(base);Context c=PhoneLocale.context(base);
-        long end=state.optLong("wall")+state.optLong("remaining");String token=state.optString("token"),signature=token+":"+state.optString("phase")+":"+(end/1000);
-        if(signature.equals(timerSignature))return;timerSignature=signature;
+        if(!state.optBoolean("running")){if(!"".equals(timerSignature))manager.cancel(100);timerSignature="";return;}
+        String token=state.optString("token"),phaseKey=token+":"+state.optString("phase");
+        if(phaseKey.equals(base.getSharedPreferences("notification_cards",0).getString("dismissed_focus","")))return;
+        long end=state.optLong("wall")+state.optLong("remaining");
+        String language=PhoneLocale.language(base),signature=phaseKey+":"+(end/1000)+":"+language;
+        if(signature.equals(timerSignature)||!allowed(base))return;
+        Context c=PhoneLocale.context(base);PhoneNotificationChannels.ensure(c);
         String title=state.optString("phase").equals("work")?t(c,"Focus in progress","Fókusz folyamatban"):t(c,"Break in progress","Szünet folyamatban");
-        Notification.Builder b=new Notification.Builder(c,"focus").setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(title).setContentText(t(c,"Tap to open the timer","Koppints az időzítő megnyitásához"))
-            .setOngoing(true).setOnlyAlertOnce(true).setWhen(end).setUsesChronometer(true).setChronometerCountDown(true).setContentIntent(open(c,4,"focus"));
+        Notification.Builder b=new Notification.Builder(c,PhoneNotificationChannels.FOCUS).setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(title).setContentText(t(c,"Tap to open the timer","Koppints az időzítő megnyitásához"))
+            .setDeleteIntent(action(c,"focus.dismiss",phaseKey,"")).setOnlyAlertOnce(true).setWhen(end).setUsesChronometer(true).setChronometerCountDown(true).setContentIntent(open(c,4,"focus"));
         b.addAction(new Notification.Action.Builder(null,t(c,"Pause","Szüneteltetés"),action(c,"pause",token,"")).build());
         b.addAction(new Notification.Action.Builder(null,t(c,"Stop","Leállítás"),action(c,"stop",token,"")).build());
-        try{manager.notify(100,b.build());}catch(SecurityException ignored){}
+        try{manager.notify(100,b.build());timerSignature=signature;}catch(SecurityException ignored){}
     }
     static void budget(Context base,PhoneStore store,PhoneRuntime.State state,String pkg,boolean game,long now){
         budget(base,store,state,pkg,game,"",now,false);
     }
+    static void clearBudget(Context c){
+        if(!"".equals(budgetSignature))c.getSystemService(NotificationManager.class).cancel(101);
+        budgetSignature="";lastActiveBudget="";lastPackage="";lastSite="";
+    }
+    private static String appLabel(Context c,String pkg){
+        String language=c.getResources().getConfiguration().getLocales().get(0).toLanguageTag();
+        if(!pkg.equals(labelPackage)||!language.equals(labelLanguage)){
+            var pm=c.getPackageManager();
+            try{label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString();}
+            catch(android.content.pm.PackageManager.NameNotFoundException e){label=pkg;}
+            labelPackage=pkg;labelLanguage=language;
+        }
+        return label;
+    }
     static void budget(Context base,PhoneStore store,PhoneRuntime.State state,String pkg,boolean game,String braveHost,long now,boolean systemPanel){
-        NotificationManager manager=base.getSystemService(NotificationManager.class);
-        PhoneRuntime.BudgetView selected=null;PhoneRules.Counter counter=null;boolean matches=false,activeSelection=false;
-        if(store.get("budget_counter","true").equals("true")&&store.get("enabled","false").equals("true"))for(var view:state.budgets()){
-            JSONObject rule=view.rule();String day=PhoneRules.day(now,rule.optInt("renewal",(int)store.number("day_start",0)),java.time.ZoneId.systemDefault());
+        if(systemPanel){pkg=lastPackage;braveHost=lastSite;game=lastGame;}
+        if(pkg.isEmpty()||state.budgets().isEmpty()||!store.get("budget_counter","true").equals("true")||
+                !store.get("enabled","false").equals("true")||PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)||
+                state.decision().blocked()||state.question()!=null||pkg.equals(ShieldService.coveredPackage())){
+            clearBudget(base);return;
+        }
+        PhoneRuntime.BudgetView selected=null;PhoneRules.Counter counter=null;
+        int renewal=(int)store.number("day_start",0);
+        for(var view:state.budgets()){
+            JSONObject rule=view.rule();String id=rule.optString("id");
+            if(systemPanel&&!id.equals(lastActiveBudget)||PhoneOpeningChoice.freeFor(id))continue;
+            boolean siteMatch=BraveSiteTracker.PACKAGE.equals(pkg)&&BraveSiteTracker.matches(rule,braveHost);
+            if(!PhoneRules.matches(rule,pkg,game)&&!siteMatch)continue;
+            if(systemPanel&&siteMatch&&!BraveSiteTracker.active(base,store))continue;
+            String day=PhoneRules.day(now,rule.optInt("renewal",renewal),java.time.ZoneId.systemDefault());
             if(!PhoneRules.active(rule,day)||!PhoneShared.applies(store,rule.optJSONObject("devices")))continue;
-            boolean appTarget=PhoneRules.hasAppBudgetTarget(rule),siteMatch=BraveSiteTracker.matches(rule,braveHost);
-            boolean keep=systemPanel&&lastActiveBudget.equals(rule.optString("id"))
-                    &&(appTarget||BraveSiteTracker.hasSites(rule)&&BraveSiteTracker.active(base,store));
-            boolean active=!systemPanel&&(PhoneRules.matches(rule,pkg,game)||siteMatch);
-            if(!active&&!keep&&!appTarget)continue;
-            PhoneRules.Counter value=active||keep?view.result().counter():null;
+            PhoneRules.Counter value=view.result().counter();
             boolean daily=rule.optBoolean("limit")&&PhoneRules.limit(rule)>0;
             if(daily) {
                 long left=Math.max(0,PhoneRules.limit(rule)-view.used());
@@ -113,23 +143,19 @@ final class PhoneNotifications {
                 if(left>0||value==null)
                     value=PhoneRules.Counter.sooner(value,new PhoneRules.Counter(PhoneRules.CounterKind.USAGE,left));
             }
-            if(!active&&!keep&&!daily)continue; // Don't show an unrelated action-based timer.
-            if(keep){selected=view;counter=value;matches=false;break;}
-            boolean priority=active&&!activeSelection;
-            if(selected==null||priority||active==activeSelection&&value!=null
+            if(selected==null||value!=null
                     &&(counter==null||PhoneRules.Counter.sooner(counter,value)==value)){
-                selected=view;counter=value;matches=active;activeSelection=active;
+                selected=view;counter=value;
             }
         }
-        if(!systemPanel&&(!BraveSiteTracker.PACKAGE.equals(pkg)||matches||!braveHost.isEmpty()))
-            lastActiveBudget=matches&&selected!=null?selected.rule().optString("id"):"";
-        if(selected==null){manager.cancel(101);budgetSignature="";return;}
-        if(!allowed(base)){budgetSignature="";return;}channels(base);Context c=PhoneLocale.context(base);
+        if(selected==null||!allowed(base)){clearBudget(base);return;}
+        lastActiveBudget=selected.rule().optString("id");lastPackage=pkg;lastSite=braveHost;lastGame=game;
+        Context c=PhoneLocale.context(base);
         long remaining=counter==null?0:counter.remaining();
         boolean timed=counter!=null&&counter.timed();
         boolean wallClock=timed&&counter.kind()!=PhoneRules.CounterKind.USAGE;
-        boolean usageRunning=timed&&!wallClock&&matches&&ShieldService.connected()&&!state.decision().blocked()&&state.question()==null&&!PhoneOpeningChoice.freeFor(selected.rule().optString("id"))
-                &&!pkg.equals(ShieldService.coveredPackage())&&!PhoneRules.contains(PhoneRules.array(store.get("excluded","[]")),pkg)&&PhoneUsage.allowed(base);
+        boolean observedSite=BraveSiteTracker.PACKAGE.equals(pkg)&&BraveSiteTracker.matches(selected.rule(),braveHost);
+        boolean usageRunning=timed&&!wallClock&&!systemPanel&&(ShieldService.connected()||observedSite)&&PhoneUsage.allowed(base);
         boolean running=remaining>0&&(usageRunning||wallClock);
         String id=selected.rule().optString("id"),name=selected.rule().optString("name");long end=now+remaining;
         String status,subText="",display="";
@@ -144,19 +170,38 @@ final class PhoneNotifications {
                 case BREAK -> t(c,"Until the break ends","A szünet végéig");
                 default -> t(c,"Time remaining","Hátralévő idő");
             };
-            status=wallClock?subText:usageRunning?t(c,"Counting while you use this app","Használat közben visszaszámol"):
-                    ShieldService.connected()?t(c,"Counting paused","A számlálás szünetel"):t(c,"Last measured remaining time","Legutóbb mért hátralévő idő");
+            if(usageRunning){
+                // Some notification layouts omit the live chronometer in the header.
+                // A minute estimate stays readable in those layouts without per-second posts.
+                long minutes=(remaining+30_000)/60_000;
+                status=remaining<60_000?t(c,"Less than 1 min left","Kevesebb mint 1 perc van hátra"):
+                        String.format(java.util.Locale.ROOT,t(c,"About %d min left","Kb. %d perc van hátra"),minutes);
+            }else if(wallClock)status=subText;
+            else status=systemPanel||ShieldService.connected()?t(c,"Counting paused","A számlálás szünetel"):t(c,"Last measured remaining time","Legutóbb mért hátralévő idő");
             if(!running){
                 long seconds=(remaining+999)/1000;
                 display=String.format(java.util.Locale.ROOT,"%d:%02d:%02d · ",seconds/3600,(seconds/60)%60,seconds%60);
             }
         }
         if(selected.rule().has("devices"))status=t(c,"Shared allowance · ","Közös keret · ")+status;
+        String subject=BraveSiteTracker.matches(selected.rule(),braveHost)?braveHost:appLabel(c,pkg);
+        if(!subject.equalsIgnoreCase(name))subText=subText.isEmpty()?subject:subject+" · "+subText;
         String signature=id+":"+name+":"+subText+":"+status+":"+running+":"+(running?end/1000:display)+":"+c.getResources().getConfiguration().getLocales().get(0).getLanguage();
-        if(signature.equals(budgetSignature))return;
-        Notification.Builder b=new Notification.Builder(c,"budget_counter").setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(name)
+        // Android may remove an ongoing card. Check on shade transitions and, while
+        // this budget remains active, occasionally on an existing runtime refresh.
+        var manager=base.getSystemService(NotificationManager.class);
+        long uptime=android.os.SystemClock.elapsedRealtime();
+        boolean panelChanged=budgetInPanel!=systemPanel;
+        budgetInPanel=systemPanel;
+        if(signature.equals(budgetSignature)){
+            if(!panelChanged&&uptime-budgetCheckedAt<10_000)return;
+            budgetCheckedAt=uptime;
+            for(var posted:manager.getActiveNotifications())if(posted.getId()==101&&posted.getTag()==null)return;
+        }
+        PhoneNotificationChannels.ensure(c);
+        Notification.Builder b=new Notification.Builder(c,PhoneNotificationChannels.BUDGET).setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(125,229,191)).setContentTitle(name)
             .setSubText(subText).setContentText(display+status).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS)
             .setContentIntent(openBudget(c,id)).setShowWhen(running).setUsesChronometer(running).setChronometerCountDown(true).setWhen(end);
-        try{manager.notify(101,b.build());budgetSignature=signature;}catch(SecurityException ignored){}
+        try{manager.notify(101,b.build());budgetSignature=signature;budgetCheckedAt=uptime;}catch(SecurityException ignored){}
     }
 }

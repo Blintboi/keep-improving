@@ -12,6 +12,17 @@ function allSiteConditions(policy) {
   return [{regexFilter:'^https?://',excludedRequestDomains:['localhost','127.0.0.1','[::1]']},
     ...siteConditions((policy.local_sites || []).filter(s=>policySites.local(s)),policy)];
 }
+function budgetConditions(domains,policy) {
+  const boundaries=policy.site_boundaries || [];
+  const conditions=[],ordinary=[];
+  for(const raw of domains){
+    const host=raw.replace(/^www\./,'');
+    const excluded=boundaries.filter(child=>child.endsWith('.'+host));
+    if(excluded.length)conditions.push({requestDomains:[host],excludedRequestDomains:excluded});
+    else ordinary.push(host);
+  }
+  return [...conditions,...siteConditions(ordinary,policy)];
+}
 // The URL itself stays inside the extension; only a boolean is sent locally.
 function braveNewTab(tab, browser) {
   if (browser !== 'brave' || !tab || tab.incognito || !tab.url) return false;
@@ -25,7 +36,8 @@ function braveNewTab(tab, browser) {
 function siteBlocked(host, policy) {
   if(!localAllowed(host,policy))return false;
   const matches = rule => host === rule || host.endsWith('.' + rule);
-  return policy.active && (policy.block.some(matches) ||
+  return policy.active && ((policy.wide_block || policy.block).some(matches) ||
+    (policy.wide_block && policy.block.some(rule=>!policy.wide_block.includes(rule) && policySites.budgetMatches(host,rule,policy.site_boundaries))) ||
     (policy.mode === 'allowlist' && !policy.allow.some(matches)));
 }
 
@@ -39,11 +51,15 @@ function focusRules(policy) {
     add(allSiteConditions(policy),1,redirect);
     add(siteConditions(policy.allow,policy),2,{type:'allow'});
   }
-  if (policy.active)add(siteConditions(policy.block,policy),3,redirect);
+  if (policy.active){
+    const wide=policy.wide_block || policy.block;
+    add(siteConditions(wide,policy),3,redirect);
+    if(policy.wide_block)add(budgetConditions(policy.block.filter(h=>!wide.includes(h)),policy),3,redirect);
+  }
   for (const entry of policy.restrictions || []) {
     if (entry.grant_only) continue;
     if (!entry.all && !entry.domains.length) continue;
-    add(entry.all?allSiteConditions(policy):siteConditions(entry.domains,policy),3,redirect);
+    add(entry.all?allSiteConditions(policy):budgetConditions(entry.domains,policy),3,redirect);
   }
   for (const grant of policy.tabGrants || []) {
     if (siteDecision(grant.host, policy, grant.token).kind) continue;
@@ -91,14 +107,14 @@ function choicePolicy(policy,keys) {
 }
 function choiceCoverKeys(host,policy) {
   return (policy.restrictions||[]).filter(entry=>entry.choice_cover &&
-    (entry.all || entry.domains.some(d=>host===d||host.endsWith('.'+d)))).map(entry=>entry.key);
+    (entry.all || entry.domains.some(d=>policySites.budgetMatches(host,d,policy.site_boundaries)))).map(entry=>entry.key);
 }
 
 function siteDecision(host, policy, token = '', now = Date.now() / 1000) {
   if(!localAllowed(host,policy))return {kind:'',minutes:0,names:[]};
   if (siteBlocked(host, policy)) return {kind: 'cover', minutes: 0, names: []};
   const matches = entry => (!entry.grant_only || entry.grant && entry.grant.subject === `site:${host}:${token}` && entry.grant.until > now) &&
-    (entry.all || entry.domains.some(rule => host === rule || host.endsWith('.' + rule)));
+    (entry.all || entry.domains.some(rule => policySites.budgetMatches(host,rule,policy.site_boundaries)));
   const matched = (policy.restrictions || []).filter(matches);
   const prioritized = matched.some(entry => !entry.is_break) ? matched.filter(entry => !entry.is_break) : matched;
   const active = prioritized.filter(entry =>

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 import math
 import ntpath
@@ -122,6 +123,11 @@ class Settings:
     # Legacy/configured profiles retain their game budget; Store supplies the
     # opt-in defaults for a genuinely new profile.
     budget_setup_completed: bool = True
+
+    @cached_property
+    def budget_site_boundaries(self):
+        from .website_identity import budget_site_boundaries
+        return budget_site_boundaries(self.wellbeing_rules)
 
     def validate(self):
         if type(self.media_prevents_idle) is not bool:raise ValueError('Invalid request.')
