@@ -25,7 +25,7 @@ Az alkalmazás közvetlen APK-letöltéssel érhető el, nem alkalmazásboltból
 
 A számláló csendes, folyamatos értesítés. Bekapcsolt védelemnél követi az előtérbeli appváltást; rábökve megnyílnak a Keretek. A Beállításokban kikapcsolható. A kezdőlap, beállítások, engedélykérő és tárcsázó képernyők nem takarhatók ki. A védelem önkéntes, nem megkerülhetetlen.
 
-A kapcsolt számítógépek weboldal-előzményei a telefonon is megjelenhetnek. A Windows megnyitási célválasztója, válaszonkénti kerete és **Szünet most** művelete Androidon még nem érhető el.
+A kapcsolt számítógépek weboldal-előzményei a telefonon is megjelenhetnek. A támogatott közös kereteknél a telefon is megkérdezheti, miért nyitsz meg egy kerethez rendelt alkalmazást vagy egy beállított Brave-webhelyet. Utóbbihoz kapcsold be a mérést a **Beállítások → Brave webhelyidő** alatt. A válaszokhoz tartozó közös keretek szinkronizálás után egyeznek az eszközökön. A **Szünet most** művelet Androidon nem érhető el.
 
 A telefon alapból alkalmazásidőként méri a böngészést. A **Beállítások → Brave webhelyidő** alatt bekapcsolhatod az aktív kereteidben szereplő webhelyek mérését a Brave-ben. Az alkalmazás csak a látható címsorból azonosítja a webhelyet, amikor épp nem szerkeszted a címet. A webhelynevek és a napi idők szinkronizálása a kapcsolt számítógépekkel külön beállítás. A teljes címek és a böngészési előzmények nem kerülnek át. Android 9-től a rendszer visszamenőleg is átadja a kijelző és zárolás eseményeit; Android 8-on a lezárás körüli mérés kevésbé pontos lehet.
 
