@@ -27,7 +27,7 @@ The app is distributed directly as an APK, not through an app store. Updates use
 
 The countdown is a quiet ongoing notification. It follows foreground app changes when protection is enabled; tap it to open Budgets. You can disable it under Settings. Home, settings, permission and dialer screens are exempt from covering. Protection is voluntary, not tamper-resistant.
 
-Website history from linked PCs can also appear on your phone. Windows opening-purpose questions, per-answer allowances and the **Break now** action are not yet available on Android.
+Website history from linked PCs can also appear on your phone. For supported shared budgets, Android can ask why you’re opening a native app assigned to the budget or a configured Brave site. For Brave, enable **Settings → Brave website time**. Shared per-answer allowances converge after sync. The **Break now** action is not available on Android.
 
 ## Sessions and synchronization
 
