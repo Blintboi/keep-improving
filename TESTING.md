@@ -10,6 +10,8 @@ Release probes and logs are under `test-reports/publication-2529-0747/`. On the 
 
 `python packaging/release_manifest.py` generated the update record. Before publication, `python packaging/verify_delivery.py` and `python test-reports/publication-2529-0747/download_links.py` verified both Windows filenames, the Android APK, all three checksums and the four README introductions.
 
+After pushing `8d7d54b` to public `main`, `python packaging/verify_delivery.py --online` verified the live updater record, both README links and both 48,156,672-byte Windows downloads against SHA-256 `cac59f79e45f5cc8379c4ccc5fd7c3ef18d123543d7b083aa248062cee6a273e`. `python test-reports/publication-2529-0747/download_links.py --online` independently verified the four public README introductions, both Windows downloads, the 290,510-byte APK (SHA-256 `f77a49a04c901ba501a3375479da576af0c07cc9185b4bc4b84e369022bdfabd`) and all three checksum files.
+
 ## Local Windows 2.50.29 game selection
 
 Selecting All games collapses individual game rows in the available list and selection summary. Clearing that choice restores the individual checks and respects the current search. Accepting the selection saves the category once and retains unrelated members. This applies to both the budget and its time-based unlock condition. Existing settings are left unchanged on upgrade.
