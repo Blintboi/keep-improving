@@ -12,7 +12,7 @@ def categories(focus,rules):
     return result
 
 
-def rows(focus,rules,catalog,inventory,names,t):
+def rows(focus,rules,catalog,inventory,names,t,game_title=None):
     result={'site':{},'app':{},'group':{}}
     def add(kind,key,name,detail,direct=False,group=None):
         row=result[kind].setdefault(key,dict(key=key,name=str(name),detail=detail,direct=direct,groups=[]))
@@ -37,7 +37,7 @@ def rows(focus,rules,catalog,inventory,names,t):
         if gid in direct_games:
             for path in direct_games[gid]: add('app',path,ntpath.basename(path),path,group=group)
         else:
-            name=game.name if game else gid
+            name=game.name if game else (game_title and game_title(gid)) or str(t('Removed game'))
             detail=game.root if game else str(t('Removed game'))
             if game and not catalog.enabled(game): detail+='\n'+str(t('Excluded from group blocking.'))
             add('app','member:game:'+gid,name,detail,group=group)

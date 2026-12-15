@@ -17,6 +17,7 @@ import {
 } from "./client.js";
 import {
   budgetEditor,
+  effectiveMembers,
   notificationEditor,
   focusEditor,
   appearanceEditor,
@@ -82,7 +83,7 @@ function memberName(ctx, m) {
         ],
       )
     : m.kind === "game"
-      ? ctx.state.games.find((g) => g.id === m.value)?.name || m.value
+      ? ctx.state.games.find((g) => g.id === m.value)?.name || t("Removed game")
       : m.value.split(/[\\/]/).at(-1);
 }
 const help = (title, text) => modal(title, note(text));
@@ -910,7 +911,7 @@ export function budgetsView(ctx) {
     const members =
         b.kind === "computer"
           ? t("Scheduled period")
-          : b.members.map((m) => memberName(ctx, m)).join(", "),
+          : effectiveMembers(b.members).map((m) => memberName(ctx, m)).join(", "),
       amount =
         b.kind === "computer"
           ? timeText(b.values.bedtime_minute) +
@@ -918,7 +919,7 @@ export function budgetsView(ctx) {
             timeText(b.values.bedtime_resume_minute)
           : b.usage
             ? `${b.seconds / 60} ${t("min / day")}`
-            : t("At a time of day");
+            : b.unlock ? t("Unlock conditions") : t("At a time of day");
     list.append(
       el(
         "article",
@@ -927,7 +928,8 @@ export function budgetsView(ctx) {
           "div",
           { class: "grow" },
           el("h3", {}, b.name),
-          el("div", { class: "budget-members muted" }, b.kind === "computer" ? members : b.members.map(m =>
+          b.unlock && b.locked ? el("div", {class:"muted"}, b.locked) : null,
+          el("div", { class: "budget-members muted" }, b.kind === "computer" ? members : effectiveMembers(b.members).map(m =>
             el("span", { class: "activity-caption" }, activityImage(m, memberName(ctx, m), 24), memberName(ctx, m)))),
         ),
         el(

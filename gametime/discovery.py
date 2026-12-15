@@ -4,7 +4,8 @@ import logging
 import os
 from pathlib import Path
 import re
-from .model import Game, helper, norm, within
+from dataclasses import replace
+from .model import Game, epic_title, helper, norm, within
 
 log = logging.getLogger(__name__)
 TOKEN = re.compile(r'\s+|//[^\n]*|"((?:\\.|[^"\\])*)"|([{}])|([^\s{}"]+)')
@@ -58,6 +59,12 @@ def preserve_unreadable(games, previous, errors):
     found = {g.id: g for g in games}
     for game in previous:
         if game.id in found:
+            current=found[game.id]
+            # An index-only rescan can supply a new path but lose the official title.
+            if (current.source == 'Epic' and not current.metadata.lower().endswith('.item')
+                    and current.name == epic_title(current.id[5:],current.root)
+                    and game.name != epic_title(game.id[5:],game.root) and game.name != game.id[5:]):
+                found[game.id]=replace(current,name=game.name)
             continue
         if any(within(game.metadata, error) or (game.source == "Steam" and Path(error).name == "libraryfolders.vdf")
                or (game.source == "Ubisoft" and error.startswith("registry:Ubisoft:"))
@@ -183,7 +190,7 @@ class Discovery:
                     data = self.cache.get(norm(file), {})
                 root, app = data.get("InstallLocation"), data.get("AppName")
                 if isinstance(root, str) and isinstance(app, str) and Path(root).is_absolute() and Path(root).is_dir():
-                    games.append(Game("epic:" + app, str(data.get("DisplayName", app)), "Epic", root, str(file)))
+                    games.append(Game("epic:" + app, epic_title(app,root,data.get("DisplayName")), "Epic", root, str(file)))
         hints = []
         if self.launcher_dat.is_file():
             try:
@@ -199,7 +206,7 @@ class Discovery:
                     continue
                 root, app = item.get("InstallLocation"), item.get("AppName")
                 if isinstance(root, str) and isinstance(app, str) and Path(root).is_absolute() and Path(root).is_dir():
-                    hints.append(Game("epic:" + app, app, "Epic", root, str(self.launcher_dat)))
+                    hints.append(Game("epic:" + app, epic_title(app,root,item.get("DisplayName")), "Epic", root, str(self.launcher_dat)))
         self.hints = hints
         # .item names take precedence over the launcher-wide fallback index.
         found = {g.id: g for g in hints}

@@ -40,10 +40,12 @@ def clock_remaining(settings,key,wall=None,subject=None):
 
 
 def validate(settings):
-    for mapping in (settings.budget_active_days,settings.budget_usage_limits,settings.budget_switches):
+    from .budget_unlock import validate_rule
+    for mapping in (settings.budget_active_days,settings.budget_usage_limits,settings.budget_switches,settings.budget_unlocks):
         if not isinstance(mapping,dict) or len(mapping)>2200 or any(
                 not isinstance(key,str) or not key or len(key)>2053 or '\0' in key for key in mapping):
             raise ValueError('Invalid budget availability settings.')
+    for rule in settings.budget_unlocks.values(): validate_rule(rule)
     for days in settings.budget_active_days.values():
         if not isinstance(days,list) or any(type(day) is not int or not 0<=day<7 for day in days) or len(days)!=len(set(days)):
             raise ValueError('Choose valid active days for the budget.')

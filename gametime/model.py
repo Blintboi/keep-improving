@@ -44,6 +44,24 @@ def helper(path):
     return blocked(path) or bool(HELPERS.search(ntpath.basename(str(path))))
 
 
+_EPIC_CODE = re.compile(r'(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})', re.I)
+
+
+def epic_title(app, root, display=None):
+    """AppName is an identifier. A missing manifest must not turn it into the title."""
+    if isinstance(display,str) and display.strip() and not _EPIC_CODE.fullmatch(display.strip()):
+        return display.strip()
+    folder=ntpath.basename(ntpath.normpath(root))
+    if folder and folder not in ('.','..') and not _EPIC_CODE.fullmatch(folder):
+        # Split phrases such as DownInBermuda without changing brand names like TerraScape.
+        words=re.split(r'(?<=[a-z])(?=[A-Z])',folder)
+        if len(words)>=3 and folder.isalpha():
+            return ' '.join(word.lower() if i and word in {'In','Of','The','And','For','At','On','To'} else word
+                            for i,word in enumerate(words))
+        return folder.replace('_',' ')
+    return app if app and not _EPIC_CODE.fullmatch(app) else 'Epic Games'
+
+
 @dataclass(frozen=True)
 class Game:
     id: str
@@ -113,6 +131,7 @@ class Settings:
     wellbeing_rules: list = field(default_factory=list)
     restriction_plans: dict = field(default_factory=dict)
     budget_active_days: dict = field(default_factory=dict)
+    budget_unlocks: dict = field(default_factory=dict)
     budget_switches: dict = field(default_factory=dict)
     budget_usage_limits: dict = field(default_factory=dict)
     budget_devices: dict = field(default_factory=dict)

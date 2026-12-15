@@ -82,8 +82,9 @@ class RestrictionRuntime:
             used=sum(app.tracker.quota_totals(wall,value.rule['id']).values()) if value.rule['id'].startswith('games-') and value.rule['members']==[{'kind':'category','value':'games'}] else value.used
             result.append(Budget(value.rule['id'], value.rule['name'], budget_access.limit(app.settings,value.rule['id'],value.rule['seconds'],wall), used, tuple(value.rule['members']),
                                  day=budget_day(app.settings,value.rule['id'],wall).isoformat()))
+        from .budget_unlock import locked
         counts=self.session_counts.counts(result,wall)
-        return [replace(budget,sessions=counts.get(budget.key,0),clock_deadlines=budget_access.clock_deadlines(app.settings,budget.key,wall),
+        return [replace(budget,locked=locked(app,budget.key,wall),sessions=counts.get(budget.key,0),clock_deadlines=budget_access.clock_deadlines(app.settings,budget.key,wall),
                         breaks_allowed=budget.breaks_allowed and budget_access.clock_remaining(app.settings,budget.key,wall)>0) for budget in result]
 
     def prepare(self, wall):
@@ -116,6 +117,12 @@ class RestrictionRuntime:
 
     def matching(self, atom):
         return [key for key, budget in self.state.budgets.items() if applies(budget.members,atom,boundaries=self.app.settings.budget_site_boundaries)]
+
+    def prerequisite_cover(self,sample,website):
+        if not self.app.settings.budget_unlocks:return False
+        atom=self.app.wellbeing.atom(sample,website)
+        return bool(atom and any(budget.locked and applies(budget.members,atom,boundaries=self.app.settings.budget_site_boundaries)
+                                 for budget in self.state.budgets.values()))
 
     def legacy_block(self, atom, permitted=()):
         app = self.app
@@ -313,7 +320,11 @@ class RestrictionRuntime:
         screen.heading.setText(app.t('Restriction active'))
         screen.note.setText('\n'.join(self.state.budgets[k].name for k in keys))
         remaining=max((self.state.break_remaining(k,subject) for k in keys if not self.state.has_restriction(k,subject,target.identity)),default=0)
-        if any(self.state.zero_budget(k) for k in keys):
+        pending=[self.state.budgets[k].locked for k in keys if self.state.budgets[k].locked]
+        if pending:
+            screen.heading.setText(app.t('Unlock conditions'))
+            screen.status.setText('\n'.join(pending))
+        elif any(self.state.zero_budget(k) for k in keys):
             screen.status.setText(app.t('Access is blocked because the daily budget is 0.'))
         elif remaining:
             seconds=math.ceil(remaining)
@@ -354,10 +365,11 @@ class RestrictionRuntime:
             domains = [m['value'] for m in budget.members if m['kind'] == 'site']
             all_sites = {'kind': 'category', 'value': 'sites'} in budget.members
             if not domains and not all_sites: continue
-            if self.state.zero_budget(key):
+            if budget.limit==0:
                 zero_domains.extend(domains); zero_all |= all_sites
             row = self.state.rows[key]
             grant=row['grant'] if row['grant'] and row['grant']['subject'].startswith('site:') else None
+            if budget.locked:grant=None
             if (grant and grant.get('carried') and grant['until']>self.state.now
                     and not self.state.has_restriction(key,'site:')):
                 entries.append(dict(key=key,name=budget.name,domains=domains,all=all_sites,kind='cover',
@@ -365,7 +377,7 @@ class RestrictionRuntime:
             action = self.state.action(key, 'site:')
             if not action: continue
             is_break=not self.state.has_restriction(key,'site:')
-            entry=dict(key=key, name=budget.name, domains=domains, all=all_sites, kind='cover' if action=='minimize' else action,
+            entry=dict(key=key, name=budget.name+(" · "+budget.locked if budget.locked else ""), domains=domains, all=all_sites, kind='cover' if action=='minimize' else action,
                        minutes=self.state.allowance([key],'site:'), grant=grant, is_break=is_break)
             if self.state.usage_choice_cover(key,'site:'):entry['choice_cover']=True
             if action=='redirect':

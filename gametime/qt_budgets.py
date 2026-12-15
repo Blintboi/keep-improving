@@ -102,6 +102,8 @@ class TimeBudgets(QWidget):
         optional.addWidget(self.shared_usage_limit)
         from .qt_budget_access import BudgetAccess
         self.access=BudgetAccess(self); edit_layout.insertWidget(1,self.access.widget)
+        from .qt_budget_unlock import UnlockEditor
+        self.unlock=UnlockEditor(self); edit_layout.insertWidget(2,self.unlock.widget)
         self.detail_form=form
         from .qt_budget_periods import PeriodEditor
         self.periods=PeriodEditor(self)
@@ -263,6 +265,8 @@ class TimeBudgets(QWidget):
             from .qt_schedule import DAY_SHORT
             day_summary=t('Every day') if len(days)==7 else ', '.join(str(t(DAY_SHORT[day])) for day in days) if days else t('No active days')
             amount=str(amount)+' · '+str(day_summary)
+            if key in self.access.unlocks:
+                members=str(members)+' · '+str(t('Unlock conditions'))
             adjusted.append((key,name,members,amount,enabled and self.access.switches.get(key,True),overlay))
         return adjusted
 
@@ -337,8 +341,8 @@ class TimeBudgets(QWidget):
             self.selector.setItemText(self.selector.currentIndex(),text.strip() or self.app.t('Shared budget'))
 
     def game_name(self,gid):
-        game=self.app.catalog.games.get(gid) or next((g for g in self.app.store.games() if g.id==gid),None)
-        return game.name if game else gid
+        game=self.app.catalog.games.get(gid)
+        return game.name if game else self.app.store.game_title(gid) or self.app.t('Removed game')
 
     def member_name(self,member):
         kind,value=member['kind'],member['value']
@@ -494,7 +498,9 @@ class TimeBudgets(QWidget):
         self.periods.migrated=settings!=source
 
     def remap(self,aliases):
-        for values,changed in ((self.access.active_days,self.access.changed_days),(self.access.usage_limits,self.access.changed_limits),(self.access.switches,self.access.changed_switches)):
+        from .budget_unlock import remap
+        remap(self.access.unlocks,aliases)
+        for values,changed in ((self.access.unlocks,self.access.changed_unlocks),(self.access.active_days,self.access.changed_days),(self.access.usage_limits,self.access.changed_limits),(self.access.switches,self.access.changed_switches)):
             for old,new in aliases.items():
                 if 'game:'+old in values: values.setdefault('game:'+new,values.pop('game:'+old))
                 if 'game:'+old in changed: changed.discard('game:'+old); changed.add('game:'+new)
@@ -606,6 +612,9 @@ class TimeBudgets(QWidget):
         if (not self.shared_created and not rule['members'] and
                 members==[target('category','games')]):
             self.collect(); identity=rule['id']; minutes=rule['seconds']/60
+            if identity in self.access.unlocks:
+                self.access.unlocks['shared-games']=self.access.unlocks.pop(identity)
+                self.access.changed_unlocks.update((identity,'shared-games'))
             use_daily_limit=self.access.usage_limits.get(identity,True)
             self.access.usage_limits.pop(identity,None); self.access.changed_limits.add(identity)
             if use_daily_limit:
@@ -678,12 +687,13 @@ class TimeBudgets(QWidget):
         else: self.rules=[rule for rule in self.rules if rule['id']!=key]
         self.views.setCurrentIndex(0); self.refresh('shared-games',load_editor=False)
 
-    def pick_members(self,initial,accept,individual=False):
+    def pick_members(self,initial,accept,individual=False,*,unlock=False):
         app=self.app; window=app._dialog(app.t('Choose budget members'),820); window.resize(820,650)
         layout=QVBoxLayout(window); layout.setContentsMargins(24,22,24,22); layout.setSpacing(12)
         layout.addWidget(back_button(app.t,window.reject),0,Qt.AlignLeft)
         prompt=('Choose one game, application or website.' if individual else
                 'Choose activities to share a budget, or choose a scheduled computer-use period.')
+        if unlock:prompt='Select one or more activities. Overlapping time counts only once.'
         note=label(app.t(prompt)); note.setWordWrap(True); layout.addWidget(note)
         columns=QHBoxLayout(); columns.setSpacing(18); layout.addLayout(columns,1)
         available=QVBoxLayout(); available.setSpacing(10); columns.addLayout(available,1)
@@ -698,14 +708,15 @@ class TimeBudgets(QWidget):
             pair=(member['kind'],member['value'])
             if pair in choices: return choices[pair]
             item=QListWidgetItem(str(title or self.member_name(member)))
-            item.setData(Qt.UserRole,member); item.setToolTip(member['value'])
+            item.setData(Qt.UserRole,member)
+            item.setToolTip(item.text() if member['kind']=='game' else member['value'])
             item.setFlags(item.flags()|Qt.ItemIsUserCheckable); item.setCheckState(Qt.Checked if any(activity_key(member)==activity_key(old) for old in initial) else Qt.Unchecked)
             listing.addItem(item); choices[pair]=item; return item
         computer_choice=None
         rule=self.rule(self.current)
         if not individual:
             for key in ('games','apps','sites'): add(target('category',key))
-            if rule and not rule['members']:
+            if not unlock and rule and not rule['members']:
                 computer_choice=add({'kind':'computer','value':'period'},app.t('Computer use · scheduled period'))
                 def exclusive_period(changed):
                     if changed.checkState()!=Qt.Checked: return
@@ -714,13 +725,26 @@ class TimeBudgets(QWidget):
                             if item is not changed: item.setCheckState(Qt.Unchecked)
                     else: computer_choice.setCheckState(Qt.Unchecked)
                 listing.itemChanged.connect(exclusive_period)
-        for game in sorted(app.store.games(),key=lambda value:value.name.casefold()): add(target('game',game.id),game.name+' · '+str(app.t('Game')))
+        for game in sorted(app.store.games(),key=lambda value:(not value.installed,value.name.casefold())):
+            kind=app.t('Game' if game.installed else 'Removed game')
+            item=add(target('game',game.id),game.name+' · '+str(kind))
+            item.setToolTip(game.name+' · '+game.source+'\n'+game.root)
         for member,name in known_activities(app.store,app.settings,app.catalog):
             add(member,name+' · '+str(app.t('Application' if member['kind']=='app' else 'Website')))
         from .android_activities import items
         self.android_names={m['value']:name for m,name in items(app.store,app.settings)}
         for package,name in self.android_names.items():add(target('android',package),name+' · Android')
         for member in initial: add(member)
+        if unlock:
+            groups=NoWheelComboBox();groups.addItem(app.t('Copy members from another budget…'),[])
+            for group in self.rules:
+                if group['id']!=self.current and group['members']:
+                    groups.addItem(group['name'],group['members'])
+            def use_group(index):
+                for member in groups.itemData(index) or []:add(member).setCheckState(Qt.Checked)
+                groups.setCurrentIndex(0)
+            groups.activated.connect(use_group)
+            if groups.count()>1:layout.insertWidget(2,groups)
         if individual:
             def select_one(changed):
                 if changed.checkState()!=Qt.Checked: return
@@ -728,8 +752,7 @@ class TimeBudgets(QWidget):
                     if item is not changed: item.setCheckState(Qt.Unchecked)
             listing.itemChanged.connect(select_one)
         from .qt_member_selection import SelectedMembers
-        selected=SelectedMembers(listing,app.t,window); columns.addWidget(selected,1)
-        search.textChanged.connect(lambda text:[item.setHidden(text.casefold() not in (item.text()+' '+item.toolTip()).casefold()) for item in choices.values()])
+        selected=SelectedMembers(listing,search,app.t,window); columns.addWidget(selected,1)
         error=label('','danger'); error.setWordWrap(True)
         row=QHBoxLayout(); site=QLineEdit(); site.setPlaceholderText(app.t('Website domain, e.g. youtube.com')); row.addWidget(site,1)
         def add_site():
@@ -743,7 +766,7 @@ class TimeBudgets(QWidget):
                 item=add(target('app',path)); item.setCheckState(Qt.Checked); item.setHidden(False)
         layout.addWidget(button(app.t('Choose executable…'),add_app),0,Qt.AlignLeft); layout.addWidget(error)
         def finish():
-            members=[item.data(Qt.UserRole) for item in choices.values() if item.checkState()==Qt.Checked]
+            members=selected.members
             if computer_choice and computer_choice.checkState()==Qt.Checked:
                 if self.current in self.restriction_plans:
                     error.setText(app.t('Choose the scheduled period before adding budget actions.')); return

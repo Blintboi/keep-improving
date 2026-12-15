@@ -113,6 +113,9 @@ def validate_snapshot(value, group):
         if 'opening_counts' in value:
             from .shared_choices import validate
             validate(value['opening_counts'])
+        if 'budget_unlocks' in value or 'unlock_progress' in value:
+            from .unlock_sync import restore
+            restore(value['scoped_rules_v2'],value)
         if 'choice_time' in value:
             from .device_sharing import join_choice_time
             join_choice_time(value['scoped_rules_v2'],value['choice_time'])
@@ -275,6 +278,8 @@ class StatisticsData:
             value['scoped_rules_v2'],exemptions=split_choice_time(shared_snapshot(self.store,settings))
             if any(any(choice_options(r)) for r in value['scoped_rules_v2']['records'].values()):
                 value['choice_time']=exemptions
+            from .unlock_sync import export
+            export(self.store,settings,value)
             value['scoped_rules']=legacy_payload(value['scoped_rules_v2'])
             from .shared_choices import local_snapshot as opening_counts
             value['opening_counts']=opening_counts(self.store.db,settings)
@@ -365,7 +370,10 @@ class StatisticsData:
                 from .device_sharing import join_choice_time
                 payload=value.get('scoped_rules_v2',value.get('scoped_rules'))
                 if 'choice_time' in value:payload=join_choice_time(payload,value['choice_time'])
-                merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value)
+                from .unlock_sync import restore,accept
+                if 'budget_unlocks' in value:payload=restore(payload,value)
+                merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value,legacy_unlock='budget_unlocks' not in value)
+                if 'budget_unlocks' in value:accept(self.store,group,value['device'],value.get('unlock_progress',[]))
             self.store.db.execute('DELETE FROM statistics_remote WHERE group_id=? AND device_id=?', key)
             self.store.db.executemany('INSERT INTO statistics_remote VALUES (?,?,?,?,?,?,?)',
                                      [(*key, *row) for row in value['rows']])

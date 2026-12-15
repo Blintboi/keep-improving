@@ -142,7 +142,7 @@ class FocusPage(QWidget):
                 tuple(catalog.games.values()),tuple(catalog.rules.items()),tuple(catalog.overrides.items()),tuple(inventory.items()))
         if source!=getattr(self,'_member_source',None):
             self._member_source=source
-            self._member_rows=rows(focus,settings.wellbeing_rules,catalog,inventory,names,self.owner.t)
+            self._member_rows=rows(focus,settings.wellbeing_rules,catalog,inventory,names,self.owner.t,self.owner.store.game_title)
         snapshot=tuple((kind,entries) for kind,entries in self._member_rows.items())
         if snapshot!=self._rules_snapshot:
             self._rules_snapshot=snapshot

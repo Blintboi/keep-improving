@@ -361,12 +361,17 @@ public final class ShieldService extends AccessibilityService {
     }
     private void apply(PhoneRuntime.Decision decision) {
         if(!decision.blocked()||!decision.pkg().equals(foreground)||AppCatalog.safe(this,foreground)||!getSystemService(PowerManager.class).isInteractive()){hide();return;}
-        String next=decision.pkg()+":"+decision.focus()+":"+decision.pause()+":"+decision.until()+":"+decision.allowance()+":"+decision.title()+":"+decision.siteOnly();if(next.equals(signature)&&overlay!=null)return;
+        String next=decision.pkg()+":"+decision.focus()+":"+decision.pause()+":"+decision.until()+":"+decision.allowance()+":"+decision.title()+":"+decision.pending()+":"+decision.siteOnly();if(next.equals(signature)&&overlay!=null)return;
         Context c=new ContextThemeWrapper(PhoneLocale.context(this),R.style.AppTheme);LinearLayout box=new LinearLayout(c);box.setOrientation(LinearLayout.VERTICAL);box.setGravity(Gravity.CENTER);box.setPadding(dp(28),dp(36),dp(28),dp(36));box.setBackgroundColor(Color.rgb(15,23,26));
         ImageView icon=new ImageView(c);icon.setImageResource(R.drawable.ic_launcher);box.addView(icon,new LinearLayout.LayoutParams(dp(64),dp(64)));
         box.addView(text(c,PhoneLocale.text(c,"Keep Improving","Keep Improving"),20,Color.rgb(125,229,191)));
-        String title=decision.focus()?PhoneLocale.text(c,"Stay focused","Most a fókuszé az idő"):decision.pause()?PhoneLocale.text(c,"Time for a break","Ideje szünetet tartani"):PhoneLocale.text(c,"Budget reached","Elérted a keretet");
+        String title=!decision.pending().isEmpty()?PhoneLocale.text(c,"Unlock conditions","Feloldás feltétellel"):decision.focus()?PhoneLocale.text(c,"Stay focused","Most a fókuszé az idő"):decision.pause()?PhoneLocale.text(c,"Time for a break","Ideje szünetet tartani"):PhoneLocale.text(c,"Budget reached","Elérted a keretet");
         box.addView(text(c,title,28,Color.WHITE));if(!decision.title().isEmpty())box.addView(text(c,decision.title(),18,Color.LTGRAY));
+        if(!decision.pending().isEmpty()){
+            android.widget.ScrollView scroll=new android.widget.ScrollView(c);
+            scroll.addView(text(c,decision.pending(),16,Color.WHITE));
+            box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(120)));
+        }
         if(decision.until()>System.currentTimeMillis()){Chronometer timer=new Chronometer(c);timer.setBase(SystemClock.elapsedRealtime()+decision.until()-System.currentTimeMillis());timer.setCountDown(true);timer.setTextSize(40);timer.setTextColor(Color.rgb(125,229,191));timer.setGravity(Gravity.CENTER);timer.start();box.addView(timer);}
         if(decision.siteOnly())addBlankButton(c,box);
         Button home=new Button(c);home.setText(PhoneLocale.text(c,"Go to home screen","Vissza a kezdőképernyőre"));home.setAllCaps(false);home.setOnClickListener(v->performGlobalAction(GLOBAL_ACTION_HOME));box.addView(home,new LinearLayout.LayoutParams(-1,dp(56)));

@@ -206,6 +206,7 @@ class Budget:
     day: str | None = None
     clock_deadlines: dict | None = None
     sessions: int = 0
+    locked: str = ""
 
 
 class RestrictionState:
@@ -232,7 +233,7 @@ class RestrictionState:
         # Zero is an explicit access block, even without configured actions.
         # Keep this implicit plan out of the user's saved action list.
         for budget in budgets:
-            if budget.limit == 0: plans.setdefault(budget.key, new_plan())
+            if budget.limit == 0 or budget.locked: plans.setdefault(budget.key, new_plan())
         self.budgets = {b.key: b for b in budgets if b.key in plans}
         self.plans = plans
         with self.db:
@@ -487,7 +488,7 @@ class RestrictionState:
 
     def zero_budget(self, key):
         budget = self.budgets.get(key)
-        return budget is not None and budget.limit == 0
+        return budget is not None and (budget.limit == 0 or bool(budget.locked))
 
     def delivered(self, key, identity):
         with self.db:

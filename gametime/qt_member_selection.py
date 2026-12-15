@@ -5,7 +5,7 @@ from .qt_widgets import label
 
 
 class SelectedMembers(QWidget):
-    def __init__(self,listing,t,parent=None):
+    def __init__(self,listing,search,t,parent=None):
         super().__init__(parent); self.source=listing; self.t=t; self.rows={}
         box=QVBoxLayout(self); box.setContentsMargins(0,0,0,0); box.setSpacing(10)
         self.heading=label('','section'); box.addWidget(self.heading)
@@ -13,16 +13,37 @@ class SelectedMembers(QWidget):
         self.listing=QListWidget(); self.listing.setAccessibleName(t('Selected budget members'))
         self.listing.setStyleSheet(listing.styleSheet()); box.addWidget(self.listing,1)
         self.empty=label(t('No members selected yet.'),'muted'); self.empty.setWordWrap(True); box.addWidget(self.empty)
+        self.search=search
+        self.all_games=False
+        search.textChanged.connect(self.filter_available)
         listing.itemChanged.connect(self.update_selection)
         self.listing.itemChanged.connect(self.uncheck)
         self.update_selection()
 
-    def update_selection(self,*args):
+    def filter_available(self):
+        query=self.search.text().casefold()
+        for index in range(self.source.count()):
+            item=self.source.item(index)
+            covered=self.all_games and item.data(Qt.UserRole)['kind']=='game'
+            item.setHidden(covered or query not in (item.text()+' '+item.toolTip()).casefold())
+
+    def update_selection(self,changed=None):
         chosen={}
         for index in range(self.source.count()):
             item=self.source.item(index)
             if item.checkState()==Qt.Checked:
                 member=item.data(Qt.UserRole); chosen[(member['kind'],member['value'])]=item
+        # Keep individual check states on the left until the dialog is accepted.
+        # Searching only changes visibility, never the effective selection.
+        all_games=('category','games') in chosen
+        if self.all_games!=all_games:
+            self.all_games=all_games
+            self.filter_available()
+        elif all_games and changed is not None and changed.data(Qt.UserRole)['kind']=='game':
+            changed.setHidden(True)  # A copied group may have added a new game row.
+        if all_games:
+            chosen={key:item for key,item in chosen.items() if key[0]!='game'}
+        self.members=[item.data(Qt.UserRole) for item in chosen.values()]
         blocked=self.listing.blockSignals(True)
         try:
             for key in list(self.rows):

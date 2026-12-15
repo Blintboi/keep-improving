@@ -150,6 +150,14 @@ p {
 small {
   color: var(--muted);
 }
+.unlock-conditions .unlock-row {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  min-width: 0;
+}
+.unlock-conditions .unlock-row > .row { align-items: flex-end; }
+.unlock-conditions .grow { overflow-wrap: anywhere; }
+.unlock-conditions .field, .unlock-conditions select { min-width: 0; max-width: 100%; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);

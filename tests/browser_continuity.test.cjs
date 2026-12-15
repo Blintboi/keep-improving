@@ -12,6 +12,34 @@ function snapshot(changes={}) {return {version:1,at:stamp,language:'en',browser:
 function model(s=snapshot()) {return new BrowserJournal({snapshot:s},uuid);}
 const tab={active:true,host:'example.com',redirect:'',locked:false};
 
+test('offline cover shows the game title instead of its Epic identifier',()=>{
+  const s=snapshot(), b=s.budgets[0],value='epic:'+'e'.repeat(32);
+  b.unlock={mode:'all',conditions:[{id:'one',kind:'time',amount:3,members:[{kind:'game',value}]}]};
+  b.progress={}; b.unlock_game_names={[value]:'Down in Bermuda'};
+  const label=()=>offlinePolicy(s,s.at).restrictions.find(r=>r.key===b.id).name;
+  assert.ok(label().includes('Down in Bermuda'));
+  delete b.unlock_game_names;
+  assert.ok(!label().includes(value));
+});
+
+test('offline unlock joins work intervals with a union of activities and expires at renewal',()=>{
+  const journal=model(),s=journal.value.snapshot,b=s.budgets[0];
+  const members=b.members;
+  b.members=[{kind:'site',value:'locked.example'}]; b.renewal=240;
+  b.unlock={mode:'all',conditions:[{id:'one',kind:'rounds',amount:1,members:[]},{id:'two',kind:'time',amount:1,members}]};
+  b.progress={};b.usage=false;
+  const blocked=()=>offlinePolicy(s,s.at).restrictions.some(r=>r.key===b.id && r.kind==='cover' && !r.minutes);
+  assert.ok(blocked());
+  journal.advance({...tab,start:stamp,end:stamp+30,timer:s.focus.token});
+  assert.deepEqual(b.progress,{one:1,two:30});
+  assert.ok(blocked());
+  b.unlock.mode='any';assert.ok(!blocked());b.unlock.mode='all';
+  journal.advance({...tab,start:stamp+30,end:stamp+60});
+  assert.ok(!blocked());
+  s.at=localClock(b.day,240,240,1);
+  updateBudget(b,s.at,[]);assert.ok(blocked());assert.deepEqual(b.progress,{});
+});
+
 test('idle browser samples pause usage but preserve focus clocks and resume without backfill',async()=>{
   const vm=require('node:vm'),fs=require('node:fs'),crypto=require('node:crypto');let now=stamp,state='active';const queried=[];
   const context=vm.createContext({module:{exports:{}},crypto,JSON,Date:{now:()=>now*1000},

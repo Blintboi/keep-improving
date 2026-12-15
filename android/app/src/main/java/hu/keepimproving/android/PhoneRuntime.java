@@ -14,7 +14,8 @@ final class PhoneRuntime {
     private static boolean recovered;
     static final String CHANGED="hu.keepimproving.android.STATE_CHANGED";
     record BudgetView(JSONObject rule,long used,PhoneRules.Result result,long sessions) { BudgetView(JSONObject rule,long used,PhoneRules.Result result){this(rule,used,result,0);} }
-    record Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups,boolean siteOnly) {
+    record Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups,boolean siteOnly,String pending) {
+        Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups,boolean siteOnly){this(pkg,blocked,focus,pause,title,until,allowance,groups,siteOnly,"");}
         Decision(String pkg,boolean blocked,boolean focus,boolean pause,String title,long until,int allowance,List<String> groups){this(pkg,blocked,focus,pause,title,until,allowance,groups,false);}
         static Decision clear(String pkg){return new Decision(pkg,false,false,false,"",0,0,List.of());}
     }
@@ -64,7 +65,7 @@ final class PhoneRuntime {
             PhoneOpeningChoice.begin(eligible?pkg:"",eligible?braveHost:"",systemPanel,visitNumber);
             ShieldTargets targets=protection?new ShieldTargets(store):null;
             boolean questions=false,siteQuestions=false;
-            long next=Long.MAX_VALUE;Decision decision=Decision.clear(pkg);List<String> blocked=new ArrayList<>(),breaks=new ArrayList<>();String title="";long until=0;int allowance=60;boolean packageBlocked=false;
+            long next=Long.MAX_VALUE;Decision decision=Decision.clear(pkg);List<String> blocked=new ArrayList<>(),breaks=new ArrayList<>();String title="";long until=0;int allowance=60;boolean packageBlocked=false;String pending="";
             int rounds;
             var db=store.getWritableDatabase();db.beginTransaction();
             try {
@@ -83,16 +84,24 @@ final class PhoneRuntime {
                         if(effective==rule)effective=PhoneRules.copy(rule);PhoneRules.set(effective,"enabled",false);
                     }
                     long sessions=PhoneRules.sessionSteps(effective)?PhoneShared.sessions(store,rule,time.wall()):0;
-                    var result=PhoneRules.evaluate(effective,state,used,sessions,time.wall(),ruleRenewal,zone,matches&&measuring&&!pkg.equals(ShieldService.coveredPackage()),notices);
+                    boolean gated=effective.has("unlock")&&PhoneRules.active(effective,PhoneRules.day(time.wall(),ruleRenewal,zone));
+                    String missing="";
+                    if(gated&&matches&&measuring){
+                        var progress=BudgetUnlock.progress(store,effective,time.wall(),true);
+                        missing=BudgetUnlock.pending(effective,progress,PhoneLocale.language(context).equals("hu"),BudgetUnlock.overlayLabels(context,effective));
+                    }
+                    var result=PhoneRules.evaluate(effective,state,used,sessions,time.wall(),ruleRenewal,zone,missing.isEmpty()&&matches&&measuring&&!pkg.equals(ShieldService.coveredPackage()),notices);
                     boolean asks=PhoneOpeningChoice.hasQuestion(effective)
                             &&PhoneRules.active(effective,PhoneRules.day(time.wall(),ruleRenewal,zone));
                     questions|=asks;
                     siteQuestions|=asks&&BraveSiteTracker.hasSites(effective);
-                    if(targets!=null&&(result.blocked()||asks
+                    if(!missing.isEmpty())result=new PhoneRules.Result(true,false,0,result.next(),false);
+                    if(targets!=null&&(gated||result.blocked()||asks
                             ||focusWork&&PhoneRules.contains(config.optJSONArray("groups"),id)))targets.add(effective);
                     store.put("budget:"+id,state.toString());views.add(new BudgetView(rule,used,result,sessions));
                     if(rule.optBoolean("enabled",true))next=Math.min(next,result.next());
-                    boolean granted=!(rule.optBoolean("limit")&&rule.optInt("minutes")==0)&&pkg.equals(state.optString("grantPackage"))&&state.optLong("grantUntil")>time.wall();
+                    if(!missing.isEmpty())pending=missing;
+                    boolean granted=missing.isEmpty()&&!(rule.optBoolean("limit")&&rule.optInt("minutes")==0)&&pkg.equals(state.optString("grantPackage"))&&state.optLong("grantUntil")>time.wall();
                     boolean askAfterUse=result.usageCover()&&matches;
                     boolean free=eligible&&matches&&(!result.blocked()||result.pause()||askAfterUse)&&
                             PhoneOpeningChoice.consider(store,effective,pkg,game,braveHost,PhoneRules.day(time.wall(),ruleRenewal,zone),time.wall(),result.pause()||askAfterUse,askAfterUse);
@@ -111,7 +120,7 @@ final class PhoneRuntime {
                 boolean siteOnly=siteEscape(pkg,braveHost,packageBlocked||packageFocus);
                 if(!pkg.isEmpty()) {
                     if(focusBlock)decision=new Decision(pkg,true,true,false,"",time.wall()+focus.optLong("remaining"),0,List.of(),siteOnly);
-                    else if(!blocked.isEmpty())decision=new Decision(pkg,true,false,false,title,0,allowance,blocked,siteOnly);
+                    else if(!blocked.isEmpty())decision=new Decision(pkg,true,false,false,title,0,allowance,blocked,siteOnly,pending);
                     else if(!breaks.isEmpty())decision=new Decision(pkg,true,false,true,title,until,0,breaks,siteOnly);
                 }
                 rounds=PhoneCompanion.rounds(store,day);

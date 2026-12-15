@@ -57,8 +57,8 @@ class BudgetDrafts(QObject):
         data.update({name:sorted(getattr(e,name)) for name in SETS})
         data['periods']=deepcopy(e.periods.items)
         data['schedule']={'plans':deepcopy(e.schedule._plans),'edits':deepcopy(e.schedule._edits)}
-        data['access']={name:deepcopy(getattr(e.access,name)) for name in ('active_days','usage_limits','device_scopes','switches')}
-        data['access'].update({name:sorted(getattr(e.access,name)) for name in ('changed_days','changed_limits','changed_scopes','changed_switches')})
+        data['access']={name:deepcopy(getattr(e.access,name)) for name in ('active_days','usage_limits','device_scopes','switches','unlocks')}
+        data['access'].update({name:sorted(getattr(e.access,name)) for name in ('changed_days','changed_limits','changed_scopes','changed_switches','changed_unlocks')})
         return data
 
     def restore(self,data):
@@ -70,8 +70,8 @@ class BudgetDrafts(QObject):
         e.periods.items=deepcopy(state['periods'])
         e.schedule._plans={int(k):v for k,v in state['schedule']['plans'].items()}
         e.schedule._edits={int(k):v for k,v in state['schedule']['edits'].items()}; e.schedule.load_selection()
-        for name in ('active_days','usage_limits','device_scopes','switches'): setattr(e.access,name,deepcopy(state['access'].get(name,getattr(e.access,name))))
-        for name in ('changed_days','changed_limits','changed_scopes','changed_switches'): setattr(e.access,name,set(state['access'].get(name,[])))
+        for name in ('active_days','usage_limits','device_scopes','switches','unlocks'): setattr(e.access,name,deepcopy(state['access'].get(name,getattr(e.access,name))))
+        for name in ('changed_days','changed_limits','changed_scopes','changed_switches','changed_unlocks'): setattr(e.access,name,set(state['access'].get(name,[])))
         self.raw=data.get('raw',{})
         e.refresh(data.get('key')); e.views.setCurrentIndex(data.get('view',0)); self.apply_raw()
 

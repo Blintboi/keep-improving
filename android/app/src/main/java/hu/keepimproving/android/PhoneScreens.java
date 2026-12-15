@@ -52,17 +52,23 @@ final class PhoneScreens {
         JSONObject b=item.rule();String id=b.optString("id");
         LinearLayout box=a.card();box.setTag("rule:phone:"+id);
         ruleHeader(a,box,"budget",b,b.optString("name"));labels.badge(a,box,b,labels.local);
-        boolean applies, canMeasure;int renewal;
+        boolean applies, canMeasure;int renewal;String gate="";
         try(PhoneStore store=new PhoneStore(a)) {
             applies=PhoneShared.applies(store,b.optJSONObject("devices"));
             canMeasure=PhoneRules.hasAppBudgetTarget(b)||BraveSiteTracker.hasSites(b)&&BraveSiteTracker.active(a,store);
             renewal=b.optInt("renewal",(int)store.number("day_start",0));
+            long now=System.currentTimeMillis();
+            if(applies&&b.has("unlock")&&PhoneRules.active(b,PhoneRules.day(now,renewal,java.time.ZoneId.systemDefault()))){
+                gate=BudgetUnlock.pending(b,BudgetUnlock.progress(store,b,now,true),PhoneLocale.language(a).equals("hu"),UnlockEditor.names(a));
+                gate=gate.isEmpty()?a.t("Unlocked for today","Mára feloldva"):a.t("Unlock conditions","Feloldás feltétellel")+" · "+gate;
+            }
         }
         String status=!applies?a.t("Does not apply to this phone","Nem vonatkozik erre a telefonra")
                 :!canMeasure&&BraveSiteTracker.hasSites(b)?a.t("Brave measurement is off","A Brave-mérés ki van kapcsolva")
                 :!canMeasure?a.t("Measured on the computer","A számítógépen méri az app")
                 :PhoneHome.budgetStatus(a,b,item,System.currentTimeMillis(),renewal);
         box.addView(a.text(status,15,MainActivity.ACCENT));
+        if(!gate.isEmpty())box.addView(a.text(gate,14,MainActivity.TEXT));
         boolean zero=b.optBoolean("limit",true)&&PhoneRules.limit(b)==0;
         if(applies&&canMeasure&&!zero) {
             if(PhoneHome.hasTimedLimit(b)){

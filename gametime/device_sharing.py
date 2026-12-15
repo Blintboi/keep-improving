@@ -18,6 +18,7 @@ from . import device_scopes as scopes
 def schema(store):
     if getattr(store,'_sharing_schema',False):return
     store.db.executescript('''
+      CREATE TABLE IF NOT EXISTS unlock_progress (connection TEXT,device TEXT,id TEXT,condition TEXT,day TEXT,minute INTEGER,amount REAL,PRIMARY KEY(connection,device,id,condition,day));
       CREATE TABLE IF NOT EXISTS device_rule_state (connection TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_rule_alias (connection TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,native TEXT NOT NULL,baseline TEXT NOT NULL,PRIMARY KEY(connection,id));
       CREATE TABLE IF NOT EXISTS device_rule_usage (connection TEXT NOT NULL,device TEXT NOT NULL,id TEXT NOT NULL,day TEXT NOT NULL,minute INTEGER NOT NULL,seconds REAL NOT NULL,PRIMARY KEY(connection,device,id,day));
@@ -58,7 +59,10 @@ def validate(payload):
             if v.get('action',{}).get('kind')=='app' or not v.get('icon','').startswith('preset:'):raise ValueError('Local paths cannot be shared.')
         else:
             required={'name','seconds','enabled','enforce','days','usage_limit','reset_minute','members','devices'}
-            if set(v) not in (required,required|{'plan'}) or not isinstance(v['name'],str) or not 1<=len(v['name'])<=80:raise ValueError('Invalid shared budget.')
+            if 'unlock' in v:
+                from .budget_unlock import validate_rule
+                validate_rule(v['unlock'])
+            if set(v)-{'unlock'} not in (required,required|{'plan'}) or not isinstance(v['name'],str) or not 1<=len(v['name'])<=80:raise ValueError('Invalid shared budget.')
             if v.get('plan') is not None:
                 from .restriction_policy import validate_plans
                 validate_plans({id:v['plan']})
@@ -98,6 +102,8 @@ def native_values(store,s):
     from .notification_text import KINDS
     # budgets accepts a draft, so observing a save never reads an older config.
     result={('budget',b['id']):b for b in budgets(store,s)}
+    for (_,key),value in result.items():
+        if key in s.budget_unlocks:value['unlock']=deepcopy(s.budget_unlocks[key])
     result.update({('notification',n['id']):n for n in [*items(s),*(builtin(s,k) for k in KINDS)] if n})
     return result
 
@@ -126,7 +132,9 @@ def portable(store,s,kind,value,previous=None,*,clear_plan=False):
         v['plan']=cleared_plan()
     else:
         v['plan']=deepcopy(value.get('plan') if value.get('plan') is not None else (previous or {}).get('plan'))
-    for member in v['members']:
+    if value.get('unlock'):v['unlock']=deepcopy(value['unlock'])
+    sources=[m for c in v.get('unlock',{}).get('conditions',[]) for m in c['members']]
+    for member in v['members']+sources:
         if member['kind']=='app':member['value']=ntpath.basename(member['value']).lower()
         if member['kind']=='game':member['value']=games.get(member['value'],member['value'])
     # Import the packages hidden by older desktop versions once; subsequent
@@ -213,11 +221,15 @@ def observe(store,s):
         for id,(kind,native,v) in aliases.items():store.db.execute('''INSERT INTO device_rule_alias VALUES (?,?,?,?,?) ON CONFLICT(connection,id) DO UPDATE SET kind=excluded.kind,native=excluded.native,baseline=excluded.baseline WHERE kind!=excluded.kind OR native!=excluded.native OR baseline!=excluded.baseline''',(connection,id,kind,native,json.dumps(v,ensure_ascii=False)))
 
 
-def merge(store,code,device,payload,*,legacy_choice_time=False):
+def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=False):
     validate(payload);connection=scopes.connection(code);records=state(store,connection)
     for id,r in payload['records'].items():
         old=records.get(id)
         if old and old['kind']!=r['kind']:raise ValueError('Shared rule kind changed.')
+        # A legacy relay may have stored this exact revision without the sidecar.
+        if (old and (r['clock'],r['device'])==(old['clock'],old['device']) and r['kind']=='budget'
+                and (r['value'] or {}).get('unlock') and old['value'] and 'unlock' not in old['value']):
+            old['value']['unlock']=deepcopy(r['value']['unlock'])
         if not old or (r['clock'],r['device'])>(old['clock'],old['device']):
             previous=(old or {}).get('value')
             incoming=r['value']
@@ -227,6 +239,9 @@ def merge(store,code,device,payload,*,legacy_choice_time=False):
                 r=deepcopy(r)
                 if previous is not None and previous.get('plan') is not None:
                     r['value']['plan']=deepcopy(previous['plan'])
+            if legacy_unlock and (previous or {}).get('unlock') and incoming is not None:
+                r=deepcopy(r)
+                r['value']['unlock']=deepcopy(previous['unlock'])
             if old and legacy_choice_time:
                 exempt={(step,o['id']) for step,o in choice_options(old) if not o.get('count_time',True)}
                 r=deepcopy(r)
@@ -254,13 +269,18 @@ def apply(store):
     games={game_key(g.id,g.name,g.source):g.id for g in store.games()}
     groups={id:r['value'] for id,r in records.items() if r['kind']=='group' and r['value'] is not None}
     proposed=replace(s,budget_switches=dict(s.budget_switches),device_groups=groups,budget_devices=deepcopy(s.budget_devices),budget_active_days=deepcopy(s.budget_active_days),budget_usage_limits=dict(s.budget_usage_limits),budget_reset_overrides=dict(s.budget_reset_overrides),game_limits=dict(s.game_limits),wellbeing_rules=deepcopy(s.wellbeing_rules),scheduled_notifications=deepcopy(s.scheduled_notifications),notification_overrides=deepcopy(s.notification_overrides),removed_notifications=list(s.removed_notifications))
-    proposed=replace(proposed,restriction_plans=deepcopy(s.restriction_plans))
+    proposed=replace(proposed,restriction_plans=deepcopy(s.restriction_plans),budget_unlocks=deepcopy(s.budget_unlocks))
     from .notification_rules import BUILTIN_IDS
     for id,r in records.items():
         kind=r['kind'];v=deepcopy(r['value'])
         if kind=='group':continue
         native=aliases.get(id,(kind,id))[1];aliases[id]=(kind,native)
         if kind=='budget':
+            proposed.budget_unlocks.pop(native,None)
+            if (v or {}).get('unlock'):
+                from .budget_unlock import remap
+                proposed.budget_unlocks[native]=v['unlock']
+                remap({native:v['unlock']},games)
             existing=next((x for x in proposed.wellbeing_rules if x['id']==native),None)
             proposed.wellbeing_rules[:]=[x for x in proposed.wellbeing_rules if x['id']!=native]
             if v is None:

@@ -281,7 +281,13 @@ class BrowserContinuity:
                     if f.previous and app_key(f.previous[0].path)==path and (app_member or f.previous[1]==last[1]) and f.previous[0].interactive:
                         finish=now.timestamp()
                     visit=dict(key=last[0]+':'+last[1],finish=finish)
-            budgets.append(dict(id=key,name=rule['name'],members=members,seconds=rule['seconds'],used=state.used,
+            unlock={}
+            if key in app.settings.budget_unlocks:
+                from .budget_unlock import progress,member_label
+                gate=app.settings.budget_unlocks[key]
+                names={m['value']:str(member_label(app,m)) for c in gate['conditions'] for m in c['members'] if m['kind']=='game'}
+                unlock=dict(unlock=gate,progress=progress(app,key,gate,now),unlock_game_names=names)
+            budgets.append(dict(id=key,name=rule['name'],members=members,seconds=rule['seconds'],used=state.used,**unlock,
                 sessions=budget.sessions if budget else 0,session_visit=visit,
                 usage=state.usage_limit,days=app.settings.budget_active_days.get(key,list(range(7))),
                 renewal=budget_minute(app.settings,key),day=budget_day(app.settings,key,now).isoformat(),

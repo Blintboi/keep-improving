@@ -89,9 +89,14 @@ final class BraveSiteTracker {
         if (host.isEmpty()) return "";
         String best = "";
         boolean enabled = false;
+        String source="";
         JSONArray rules = store.rules("budget");
         for (int i=0; i<rules.length(); i++) {
             JSONObject rule = rules.optJSONObject(i);
+            if(rule.has("unlock")&&rule.optBoolean("enabled",true)&&PhoneShared.applies(store,rule.optJSONObject("devices"))){
+                String site=BudgetUnlock.sourceSite(rule,host);
+                if(site.length()>source.length())source=site;
+            }
             String candidate = mostSpecific(rule,host);
             if (candidate.isEmpty() || candidate.length() < best.length()) continue;
             if (candidate.length() > best.length()) {
@@ -100,7 +105,7 @@ final class BraveSiteTracker {
             }
             enabled |= rule.optBoolean("enabled",true) && PhoneShared.applies(store,rule.optJSONObject("devices"));
         }
-        return enabled ? best : "";
+        return enabled ? best : best.isEmpty() ? source : "";
     }
 
     static boolean active(Context context, PhoneStore store) {

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 import logging
-from .model import Game, Settings, norm, LAUNCHER_SOURCES
+from .model import Game, Settings, norm, LAUNCHER_SOURCES, epic_title
 from .secrets import PREFIX,protect,unprotect
 from .launcher_defs import PLATFORM_SOURCES
 
@@ -20,7 +20,11 @@ class Store:
         self.db.execute("PRAGMA secure_delete=ON")
         self.credentials_unavailable=False; self._unavailable_credential=''; self._secret_migrated=False
         self._budget_pruned_day = None
+        self._game_titles = {}
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS focus_completions (day TEXT PRIMARY KEY, rounds INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS focus_finished (at REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS focus_finished_at ON focus_finished(at);
             CREATE TABLE IF NOT EXISTS games (
               id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
               root TEXT NOT NULL, metadata TEXT NOT NULL, installed INTEGER NOT NULL);
@@ -38,6 +42,15 @@ class Store:
             CREATE TABLE IF NOT EXISTS game_preferences (game_id TEXT PRIMARY KEY, hidden INTEGER NOT NULL);
             PRAGMA user_version=2;
         """)
+        # Old Epic index rows can outlive both the game and its manifest. Repair only
+        # identifier-shaped titles. Keep the primary key, usage and user rules intact.
+        legacy=self.db.execute("""SELECT id,name,root FROM games WHERE source='Epic'
+            AND name=substr(id,6) AND length(name) IN (32,36)
+            AND name NOT GLOB '*[^a-fA-F0-9-]*'""").fetchall()
+        if legacy:
+            with self.db:
+                self.db.executemany("UPDATE games SET name=? WHERE id=? AND name=?",
+                                    [(epic_title(name,root),gid,name) for gid,name,root in legacy])
         self.tracking_started_on()
         from .activity_sessions import initialize
         with self.db:initialize(self.db)
@@ -216,7 +229,15 @@ class Store:
             sql += " WHERE installed=1"
         return [Game(*row) for row in self.db.execute(sql)]
 
+    def game_title(self,gid):
+        # Retired games are missing from the live catalog. Cache only the requested names.
+        if gid not in self._game_titles:
+            row=self.db.execute("SELECT name FROM games WHERE id=?",(gid,)).fetchone()
+            self._game_titles[gid]=row[0] if row else None
+        return self._game_titles[gid]
+
     def upsert(self, games):
+        self._game_titles.clear()
         with self.db:
             self.db.executemany("INSERT OR REPLACE INTO games VALUES (?,?,?,?,?,?)",
                                 [(g.id, g.name, g.source, g.root, g.metadata, int(g.installed)) for g in games])
@@ -264,7 +285,10 @@ class Store:
             resets=config.get('budget_reset_overrides',{})
             if 'game:'+old_id in resets:
                 resets.setdefault('game:'+new_id,resets.pop('game:'+old_id)); changed=True
-            for field in ('budget_active_days','budget_usage_limits','budget_switches'):
+            if config.get('budget_unlocks'):
+                from .budget_unlock import remap
+                remap(config['budget_unlocks'],{old_id:new_id}); changed=True
+            for field in ('budget_active_days','budget_usage_limits','budget_switches','budget_unlocks'):
                 values=config.get(field,{})
                 if 'game:'+old_id in values:
                     values.setdefault('game:'+new_id,values.pop('game:'+old_id)); changed=True

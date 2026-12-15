@@ -25,6 +25,7 @@ class BudgetAccess:
         self.devices=DeviceScope(editor.app,budget=True);box.addWidget(self.devices);self.devices.changed.connect(self.scope_changed)
 
     def saved(self,settings):
+        self.unlocks=deepcopy(settings.budget_unlocks);self.changed_unlocks=set()
         self.active_days=deepcopy(settings.budget_active_days); self.usage_limits=dict(settings.budget_usage_limits)
         self.changed_days=set(); self.changed_limits=set()
         self.switches=dict(settings.budget_switches); self.changed_switches=set()
@@ -37,6 +38,7 @@ class BudgetAccess:
         enabled=self.usage_limits.get(key,True)
         self.editor.usage_limit.setChecked(enabled); self.editor.shared_usage_limit.setChecked(enabled)
         self.none.setVisible(not values); self.widget.setVisible(bool(key))
+        self.editor.unlock.choose(key)
         self.devices.set_value(self.device_scopes.get(key));self.devices.setVisible(bool(key) and key!='computer-window' and not key.startswith('computer-'))
         self.loading=False
 
@@ -67,7 +69,8 @@ class BudgetAccess:
         if hasattr(self.editor,'drafts'):self.editor.drafts.queue()
 
     def discard(self,key,settings):
-        for destination,source,changed in ((self.active_days,settings.budget_active_days,self.changed_days),
+        for destination,source,changed in ((self.unlocks,settings.budget_unlocks,self.changed_unlocks),
+                                           (self.active_days,settings.budget_active_days,self.changed_days),
                                            (self.switches,settings.budget_switches,self.changed_switches),
                                            (self.usage_limits,settings.budget_usage_limits,self.changed_limits),
                                            (self.device_scopes,settings.budget_devices,self.changed_scopes)):
@@ -76,6 +79,7 @@ class BudgetAccess:
             changed.discard(key)
 
     def remove(self,key):
+        self.unlocks.pop(key,None);self.changed_unlocks.add(key)
         self.switches.pop(key,None); self.changed_switches.add(key)
         self.active_days.pop(key,None); self.usage_limits.pop(key,None)
         self.changed_days.add(key); self.changed_limits.add(key)
@@ -83,7 +87,7 @@ class BudgetAccess:
 
     def values(self,base):
         result={}
-        for field,draft,changed in (('budget_active_days',self.active_days,self.changed_days),('budget_usage_limits',self.usage_limits,self.changed_limits),('budget_devices',self.device_scopes,self.changed_scopes),('budget_switches',self.switches,self.changed_switches)):
+        for field,draft,changed in (('budget_unlocks',self.unlocks,self.changed_unlocks),('budget_active_days',self.active_days,self.changed_days),('budget_usage_limits',self.usage_limits,self.changed_limits),('budget_devices',self.device_scopes,self.changed_scopes),('budget_switches',self.switches,self.changed_switches)):
             values=deepcopy(getattr(base,field))
             for key in changed:
                 if key in draft: values[key]=deepcopy(draft[key])

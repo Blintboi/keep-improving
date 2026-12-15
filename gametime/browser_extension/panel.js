@@ -340,7 +340,7 @@ async function savedDrafts(kind, open) {
   }
 }
 
-async function edit(title, key, initial, build, action) {
+async function edit(title, key, initial, build, action, prepare = value => value) {
   status.textContent = "";
   ctx.dispose();
   ctx.dispose = () => {};
@@ -404,7 +404,7 @@ async function edit(title, key, initial, build, action) {
       status.textContent = "";
       error.textContent = "";
       try {
-        const result = await api(action, value, baseRevision);
+        const result = await api(action, prepare(value), baseRevision);
         revision = result.revision;
         clearTimeout(draftTimer);
         await chrome.storage.local.remove(storageKey);

@@ -9,6 +9,7 @@ from .session_choices import OpeningQuestion,allowance_activity,counts_time
 def rules(runtime):
     result=[]
     for key,budget in runtime.state.budgets.items():
+        if getattr(budget,"locked",""):continue
         plan=runtime.state.plans.get(key,{})
         if not any(s.get('session_choice') and s.get('targets',{}).get('site',{}).get('enabled',True) for s in plan.get('steps',())): continue
         domains=[m['value'] for m in budget.members if m['kind']=='site']

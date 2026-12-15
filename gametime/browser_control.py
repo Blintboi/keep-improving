@@ -166,7 +166,7 @@ class BrowserControl(QObject):
         self.library.register_icons(icon_entries,sources,reset=True)
         self.library.notification_images={n['key']:n['value']['icon'] for n in notifications}
         return dict(background_media=deepcopy(app.background_media.members),live=self.live({}),settings={k:deepcopy(getattr(settings,k)) for k in GENERAL},
-                    focus=asdict(app.focus.settings),focus_site_rules=dict(all=all_focus_sites,domains=focus_sites,site_boundaries=sorted(settings.budget_site_boundaries)),activity_appearances=deepcopy(settings.activity_overlays),members=rows(app.focus.settings,settings.wellbeing_rules,app.catalog,inventory,names,app.t),
+                    focus=asdict(app.focus.settings),focus_site_rules=dict(all=all_focus_sites,domains=focus_sites,site_boundaries=sorted(settings.budget_site_boundaries)),activity_appearances=deepcopy(settings.activity_overlays),members=rows(app.focus.settings,settings.wellbeing_rules,app.catalog,inventory,names,app.t,app.store.game_title),
                     groups=[dict(id=k,name=str(v)) for k,v in names.items()],games=games,library=self.library.summary(),
                     activities=[dict(member=member,name=name,excluded=member['kind']=='app' and all(app.focus.settings.app_excluded(path) for path in sources[activity_key(member)]))
                                 for member,name in activities],
@@ -192,7 +192,7 @@ class BrowserControl(QObject):
         if s.game_budget_enabled: entries.append(dict(key='shared-games',kind='shared',name=str(self.app.t('Games · shared budget')),seconds=s.limit_seconds,enabled=True,overlay=s.overlay_enabled,members=[{'kind':'category','value':'games'}]))
         for gid,seconds in s.game_limits.items():
             game=self.app.catalog.games.get(gid)
-            entries.append(dict(key='game:'+gid,kind='game',name=game.name if game else gid,seconds=seconds,enabled=True,overlay=s.game_overlays.get(gid,{}).get('overlay_enabled',s.overlay_enabled),members=[{'kind':'game','value':gid}]))
+            entries.append(dict(key='game:'+gid,kind='game',name=game.name if game else self.app.store.game_title(gid) or str(self.app.t('Removed game')),seconds=seconds,enabled=True,overlay=s.game_overlays.get(gid,{}).get('overlay_enabled',s.overlay_enabled),members=[{'kind':'game','value':gid}]))
         entries += [dict(deepcopy(rule),key=rule['id'],kind='group') for rule in s.wellbeing_rules]
         if s.bedtime_enabled: entries.append(dict(key='computer-window',kind='computer',name=str(self.app.t('Computer use')),values={k:getattr(s,k) for k in FIELDS},enabled=True,members=[]))
         entries += [dict(key=p['id'],kind='computer',name=p['name'],values=deepcopy(p['values']),enabled=p['values']['bedtime_enabled'],members=[]) for p in s.computer_periods]
@@ -201,11 +201,13 @@ class BrowserControl(QObject):
             key=entry['key']; entry['enabled']=entry['enabled'] and s.budget_switches.get(key,True)
             entry.update(days=s.budget_active_days.get(key,list(range(7))),usage=s.budget_usage_limits.get(key,True),
                 plan=deepcopy(s.restriction_plans.get(key)),appearance=deepcopy(s.game_overlays.get(key[5:],{}) if key.startswith('game:') else s.counter_overlays.get(key,{})))
+            if key in s.budget_unlocks:entry['unlock']=deepcopy(s.budget_unlocks[key])
             if key in s.budget_devices:entry['devices']=deepcopy(s.budget_devices[key])
             entry['legacy']=dict(active=legacy_active(s.restriction_plans,key),warning=key=='shared-games' and legacy_warning_active(s.restriction_plans,key),
                 warning_seconds=s.warning_seconds,restriction=key=='shared-games' and legacy_restriction_active(s.restriction_plans,key) and s.restriction_enabled,
                 restriction_seconds=s.restriction_seconds,enforce=(s.restriction_plans.get(key) or {}).get('legacy_enforce',True) if key.startswith('game:') else entry.get('enforce',False))
             budget=running.get(key);entry['used']=budget.used if budget else 0
+            if budget and key in s.budget_unlocks:entry['locked']=budget.locked
             entry['remaining']=max(0,budget.limit-budget.used) if budget else None
         return entries
 
@@ -307,6 +309,11 @@ class BrowserControl(QObject):
         if data.get('devices') is not None:
             from .device_scopes import normalize
             values['budget_devices']={**s.budget_devices,key:normalize(data['devices'],s,budget=True)}
+        if 'unlock' in data and kind!='computer':
+            unlocks=deepcopy(s.budget_unlocks)
+            if data['unlock'] is None:unlocks.pop(key,None)
+            else:unlocks[key]=data['unlock']
+            values['budget_unlocks']=unlocks
         if data.get('plan') is not None: plans[key]=data['plan']
         else: plans.pop(key,None)
         if kind=='shared' and key=='shared-games':
@@ -370,7 +377,7 @@ class BrowserControl(QObject):
         else:
             values['wellbeing_rules']=[r for r in s.wellbeing_rules if r['id']!=key]
             values['computer_periods']=[p for p in s.computer_periods if p['id']!=key]
-        for field in ('budget_switches','budget_active_days','budget_usage_limits','restriction_plans','counter_overlays'):
+        for field in ('budget_switches','budget_active_days','budget_usage_limits','budget_unlocks','restriction_plans','counter_overlays'):
             values[field]={k:v for k,v in getattr(s,field).items() if k!=key}
         self.save(replace(s,**values)); return True
 

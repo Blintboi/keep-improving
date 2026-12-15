@@ -23,18 +23,37 @@ function browserMember(members, path, host, boundaries) {
     m.kind === 'site' && continuitySites.budgetMatches(host,m.value,boundaries) ||
     m.kind === 'category' && (m.value === 'sites' && !!host || m.value === 'apps' && !!app));
 }
+function unlockPending(b,lang) {
+  if (!b.unlock) return '';
+  const pending=[];
+  for(const c of b.unlock.conditions) {
+    const done=Math.floor((b.progress[c.id]||0)/(c.kind==='time'?60:1));
+    if(done>=c.amount) {
+      if(b.unlock.mode==='any')return '';
+      continue;
+    }
+    const label=c.kind==='rounds'?'Pomodoro':c.members.map(m=>m.kind==='game'?
+      b.unlock_game_names?.[m.value] || (lang==='hu'?'Eltávolított játék':'Removed game'):m.value).join(', ');
+    pending.push(label+' · '+done+'/'+c.amount+(c.kind==='time'?(lang==='hu'?' perc':' min'):''));
+  }
+  return pending.join(b.unlock.mode==='all'?' + ':lang==='hu'?' vagy ':' or ');
+}
+function unlockPendingForTarget(b,s,record,stamp) {
+  return b.unlock && budgetActive(b,stamp) && unlockPending(b,s.language) &&
+    browserMember(b.members,s.path,record.host,s.site_boundaries);
+}
 function budgetActive(budget, stamp) {
   const day = localDay(stamp,budget.renewal), weekday = (new Date(day+'T12:00:00').getDay()+6)%7;
   return budget.days.includes(weekday);
 }
-function advanceFocus(focus, seconds, end, dayStart, notices) {
+function advanceFocus(focus, seconds, end, dayStart, notices, completed=[]) {
   let cursor = end-seconds;
   while (seconds>0 && focus.running) {
     const amount = Math.min(seconds,focus.remaining);
     focus.remaining = Math.max(0,focus.remaining-amount); seconds-=amount; cursor+=amount;
     if (focus.remaining>0) break;
     if (focus.phase==='focus') {
-      focus.round++; focus.total++;
+      focus.round++; focus.total++; completed.push(cursor);
       const day=localDay(cursor,dayStart);
       if (focus.day!==day) {focus.day=day;focus.today=0;}
       focus.today++;
@@ -65,6 +84,7 @@ function updateBudget(budget, now, notices) {
   if (budget.day!==day) {
     const breaks=Object.fromEntries(Object.entries(budget.runtime.breaks || {}).filter(([,s])=>s.until>now));
     const grant=budget.runtime.grant?.until>now?budget.runtime.grant:null;
+    if(budget.unlock) budget.progress={};
     budget.day=day;budget.used=0;budget.sessions=0;budget.runtime={expired:null,used_extension:false,grant,delivered:[],breaks};
   }
   if (!budgetActive(budget,now)) return;
@@ -106,7 +126,8 @@ function offlinePolicy(snapshot, now=Date.now()/1000) {
     const all=b.members.some(m=>m.kind==='category' && m.value==='sites') || browserMember(b.members,snapshot.path,'');
     const due=dueBudget(b,now), regular=due.filter(s=>!['notify','break'].includes(s.kind));
     const selected=regular.length?regular:due.filter(s=>s.kind==='break');
-    const zero=b.usage && b.seconds===0;
+    const pending=unlockPending(b,snapshot.language);
+    const zero=!!pending || b.usage && b.seconds===0;
     let kinds=selected.map(s=>s.kind==='break'?s.break_mode:s.kind==='restrict'?'cover':s.kind);
     const legacyDue=b.enforce && b.usage && b.used>=b.seconds;
     if (zero || legacyDue) kinds.push('cover');
@@ -115,10 +136,10 @@ function offlinePolicy(snapshot, now=Date.now()/1000) {
     // A disconnected choice is an in-page gate, never a navigation rule.
     // Otherwise each brief outage redirects every matching background tab,
     // then reconnect restores/reloads them and destroys the current visit.
-    if (requiresDesktop) policy.choice_rules.push({domains,all,name:b.name,requires_desktop:true});
+    if (requiresDesktop && !pending) policy.choice_rules.push({domains,all,name:b.name,requires_desktop:true});
     if (!kinds.length) continue;
     const kind=kinds.includes('close')?'close':kinds.some(k=>k!=='redirect')?'cover':'redirect';
-    const entry={key:b.id,name:b.name,all,domains,kind,
+    const entry={key:b.id,name:pending?b.name+' · '+pending:b.name,all,domains,kind,
       minutes:zero || b.runtime.used_extension || !regular.length ? 0 : Math.min(...selected.map(s=>s.extension_minutes??b.extension_minutes)),
       grant:zero?null:b.runtime.grant || null,is_break:!zero && !regular.length && !legacyDue};
     if (kind==='redirect') entry.redirect_url=selected.find(s=>s.break_mode==='redirect'||s.kind==='redirect')?.redirect_url || '';
@@ -160,7 +181,8 @@ class BrowserJournal {
     const s=this.value.snapshot;if (!s) return;
     const start=Math.max(record.start,s.at),seconds=Math.max(0,record.end-start);
     if (!seconds) return;
-    if (record.timer===s.focus.token) advanceFocus(s.focus,seconds,record.end,s.day_start,this.value.notices);
+    const completed=[];
+    if (record.timer===s.focus.token) advanceFocus(s.focus,seconds,record.end,s.day_start,this.value.notices,completed);
     for (const b of s.budgets) {
       const before=JSON.stringify(b.runtime);
       // Split renewal boundaries in local calendar time, including DST.
@@ -169,7 +191,12 @@ class BrowserJournal {
         updateBudget(b,cursor,[]);
         const end=Math.min(record.end,localClock(b.day,b.renewal,b.renewal,1));
         if (end<=cursor) break;
-        if (record.active && s.tracking && record.redirect!==b.id && browserMember(b.members,s.path,record.host,s.site_boundaries)) {
+        const covered=unlockPendingForTarget(b,s,record,cursor);
+        if (b.unlock && record.active && s.tracking && !covered) {
+          for (const c of b.unlock.conditions) if (c.kind==='time' && browserMember(c.members,s.path,record.host,s.site_boundaries))
+            b.progress[c.id]=(b.progress[c.id]||0)+(end-cursor);
+        }
+        if (!covered && record.active && s.tracking && record.redirect!==b.id && browserMember(b.members,s.path,record.host,s.site_boundaries)) {
           if(!record.unmetered?.includes(b.id)) b.used+=end-cursor;
           const key=browserMember(b.members,s.path,'')?'app:'+s.path:'site:'+record.host;
           const previous=b.session_visit;
@@ -179,6 +206,9 @@ class BrowserJournal {
         cursor=end;
       }
       updateBudget(b,record.end,this.value.notices);
+      if (b.unlock) for (const at of completed) if(localDay(at,b.renewal)===b.day) {
+        for(const c of b.unlock.conditions) if(c.kind==='rounds') b.progress[c.id]=(b.progress[c.id]||0)+1;
+      }
       if (before!==JSON.stringify(b.runtime) && !this.value.dirtyBudgets.includes(b.id)) this.value.dirtyBudgets.push(b.id);
     }
     s.at=record.end;

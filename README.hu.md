@@ -1,8 +1,8 @@
-# Keep Improving — 2.50.26
+# Keep Improving — 2.50.29
 
-**[Keep Improving letöltése Windows x64-re — 2.50.26](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Kompatibilitási letöltés](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [English](README.md)
+**[Keep Improving letöltése Windows x64-re — 2.50.29](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Kompatibilitási letöltés](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [English](README.md)
 
-**[Android telepítő — 0.7.46 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Telefonos útmutató](android/README.hu.md)
+**[Android telepítő — 0.7.47 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Telefonos útmutató](android/README.hu.md)
 
 A Keep Improving ingyenes, nyílt forráskódú képernyőidő-figyelő Windowsra és Androidra. Megmutatja, mennyi időt töltesz alkalmazásokban, játékokban és webhelyeken. Beállíthatsz időkereteket, szüneteket és fókuszidőzítőt. Használhatod egy eszközön vagy titkosított szinkronnal több eszközön. A felület magyarul és angolul is elérhető.
 

@@ -1,2 +1,2 @@
 """Local digital wellbeing, activity history, focus and shared budgets."""
-__version__ = "2.50.26"
+__version__ = "2.50.29"

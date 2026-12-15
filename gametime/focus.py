@@ -128,8 +128,6 @@ class Focus:
             CREATE TABLE IF NOT EXISTS activity_usage (
                 day TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, seconds REAL NOT NULL,
                 PRIMARY KEY(day,kind,key));
-            CREATE TABLE IF NOT EXISTS focus_completions (
-                day TEXT PRIMARY KEY, rounds INTEGER NOT NULL);
         ''')
         config = self._load('focus_config', {})
         # Retire allowlists without changing existing blacklist entries or timer preferences.
@@ -293,6 +291,8 @@ class Focus:
             # transaction, so a crash cannot persist just the completed round.
             self.store.db.execute('INSERT INTO focus_completions VALUES (?,1) '
                                   'ON CONFLICT(day) DO UPDATE SET rounds=rounds+1', (day,))
+            self.store.db.execute('DELETE FROM focus_finished WHERE at<?',(current_wall.timestamp()-3*86400,))
+            self.store.db.execute('INSERT INTO focus_finished VALUES (?)',(current_wall.timestamp(),))
             self.completed_rounds+=1
             self._daily_completed.pop(day,None)
             if self.settings.rounds==0:

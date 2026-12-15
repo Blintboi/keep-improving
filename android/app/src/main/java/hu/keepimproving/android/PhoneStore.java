@@ -41,7 +41,7 @@ final class PhoneStore implements AutoCloseable {
     private static final class Database extends SQLiteOpenHelper {
         int clients;
         Database(Context context){
-            super(context,"usage.sqlite3",null,11);
+            super(context,"usage.sqlite3",null,12);
             setWriteAheadLoggingEnabled(true);
         }
         @Override public void onCreate(SQLiteDatabase db){create(db);}
@@ -229,6 +229,7 @@ final class PhoneStore implements AutoCloseable {
         JSONObject shared=PhoneShared.snapshot(this,code);
         JSONObject snapshot=new JSONObject().put("android_apps",apps).put("format",SyncProtocol.STATISTICS).put("group",code).put("device",device()).put("name",name())
             .put("started",started).put("revision",revision).put("rows",rows(true)).put("activity_started",started).put("activity",rows(false)).put("sessions",SessionCounts.snapshot(this)).put("focus_rounds",PhoneCompanion.localRounds(this)).put("remote_commands",PhoneCompanion.commands(this));
+        UnlockSync.export(this,snapshot,shared);
         SharedChoiceTime.export(snapshot,shared);
         new PhoneTodos(this,code.equals("00000000000000000000000000000000")?"":code).addToSnapshot(snapshot);
         return snapshot;

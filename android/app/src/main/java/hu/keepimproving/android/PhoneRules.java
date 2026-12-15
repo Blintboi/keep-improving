@@ -56,6 +56,7 @@ final class PhoneRules {
             if(rule.optString("text").length()>2000||rule.optString("package").length()>255)throw new IllegalArgumentException("text");
             if(rule.optString("action").equals("focus"))PhoneFocus.validate(rule);
         } else {
+            BudgetUnlock.validate(rule);
             bounded(rule,"minutes",0,10080);bounded(rule,"allowance",0,60);
             if(!Set.of("","apps","games","all").contains(rule.optString("category")))throw new IllegalArgumentException("category");
             JSONArray apps=rule.optJSONArray("apps"),steps=rule.optJSONArray("steps");

@@ -1,8 +1,8 @@
-# Keep Improving — 2.50.26
+# Keep Improving — 2.50.29
 
-**[Download Keep Improving for Windows x64 — 2.50.26](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Compatibility download](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [Magyar](README.hu.md)
+**[Download Keep Improving for Windows x64 — 2.50.29](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Windows-Setup.exe)** · [SHA-256](downloads/KeepImproving-Windows-Setup.exe.sha256) · [Compatibility download](https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe) · [Magyar](README.hu.md)
 
-**[Download for Android — 0.7.46 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Phone setup](android/README.md)
+**[Download for Android — 0.7.47 (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](downloads/KeepImproving-Android.apk.sha256) · [Phone setup](android/README.md)
 
 Keep Improving is a free, open-source screen-time tracker for Windows and Android. See how much time you spend in apps, games and websites, set time limits and breaks, and start a focus timer when you want to get to work. Use it on one device or link your devices for encrypted sync. The app is available in English and Hungarian.
 

@@ -1,6 +1,18 @@
 """Small explicit English/Hungarian catalog. Stored IDs and paths never translate."""
 LANGUAGES = {"English": "en", "Magyar": "hu"}
 HU = {
+    'Unlock conditions':'Feloldás feltétellel',
+    'Add condition':'Feltétel hozzáadása',
+    'Completed Pomodoros':'Befejezett Pomodoro-körök',
+    'Time in activities':'Tevékenységekkel töltött idő',
+    'All conditions':'Mindegyik feltétel',
+    'Any condition':'Bármelyik feltétel',
+    'Access stays open until this budget renews. Other limits still apply.':'A feloldás a keret következő nullázásáig tart. A többi korlát továbbra is érvényes.',
+    'Select one or more activities. Overlapping time counts only once.':'Válassz egy vagy több tevékenységet. Az átfedő idő csak egyszer számít.',
+    'Copy members from another budget…':'Tagok átvétele másik keretből…',
+    'Invalid unlock condition.':'Érvénytelen feloldási feltétel.',
+    'Unlocked for today':'Mára feloldva',
+    'Choose activities…':'Tevékenységek kiválasztása…',
     'Rename':'Átnevezés',
     'Result':'Eredmény',
     'Tasks':'Teendők',

@@ -125,6 +125,7 @@ final class PhoneEditor {
             e.hint("Shared Brave sites: "+String.join(", ",names),"Közös Brave-webhelyek: "+String.join(", ",names));
         }
 
+        UnlockEditor.add(e);
         a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;
             if(step.has("session_choice")){steps.addView(a.button(a.t("Opening question","Nyitáskori kérdés")+" · "+step.optJSONObject("session_choice").optString("question"),()->openingQuestion(e,index,render[0])));continue;}
             String kind=switch(step.optString("kind")){case "break"->a.t("Break","Szünet");case "block"->a.t("Cover apps","Eltakarás");default->a.t("Notification","Értesítés");};String when=step.optString("mode").equals("clock")?String.format(Locale.ROOT,"%02d:%02d",step.optInt("clock")/60,step.optInt("clock")%60):step.optString("mode").equals("sessions")?step.optInt("sessions",5)+a.t(" sessions"," munkamenet"):step.optInt("minutes")+a.t(" min"," perc");steps.addView(a.button(kind+" · "+when,()->step(e,index,render[0])));}steps.addView(a.addButton(a.t("Add action","Művelet hozzáadása"),()->step(e,-1,render[0])));

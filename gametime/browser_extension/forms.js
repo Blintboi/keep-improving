@@ -76,6 +76,23 @@ function deviceScope(ctx, rule, budget, changed) {
     helpNote(budget ? "Selected devices share one allowance. Offline totals use the last synchronization." : "This notification appears on the selected devices."));
 }
 
+const includesAllGames = members =>
+  members.some(m => m.kind === "category" && m.value === "games");
+
+export function effectiveMembers(members) {
+  return includesAllGames(members) ? members.filter(m => m.kind !== "game") : members;
+}
+
+// Drafts keep the individual choices so removing All games restores them.
+function budgetForSave(draft) {
+  const budget = clone(draft);
+  if (budget.members) budget.members = effectiveMembers(budget.members);
+  for (const condition of budget.unlock?.conditions || []) {
+    if (condition.kind === "time") condition.members = effectiveMembers(condition.members);
+  }
+  return budget;
+}
+
 export function budgetEditor(ctx, source) {
   ctx.edit(
     source.name || "Shared budget",
@@ -145,7 +162,9 @@ export function budgetEditor(ctx, source) {
         );
       else {
         const members = el("div", { class: "list" });
+        const allGames = includesAllGames(b.members);
         for (const [i, m] of b.members.entries()) {
+          if (allGames && m.kind === "game") continue;
           const name =
             m.kind === "category"
               ? t(
@@ -156,7 +175,7 @@ export function budgetEditor(ctx, source) {
                   }[m.value],
                 )
               : m.kind === "game"
-                ? ctx.state.games.find((g) => g.id === m.value)?.name || m.value
+                ? ctx.state.games.find((g) => g.id === m.value)?.name || t("Removed game")
                 : m.value;
           members.append(
             el(
@@ -197,7 +216,7 @@ export function budgetEditor(ctx, source) {
                         b.members.push(m);
                       changed();
                       redraw();
-                    }),
+                    }, b.members),
                   "quiet",
                 )
               : null,
@@ -213,6 +232,7 @@ export function budgetEditor(ctx, source) {
       body.append(basic);
       if (b.kind !== "computer")
         body.append(
+          unlockEditor(ctx, b, redraw, changed),
           actionsEditor(ctx, b, redraw, changed),
           card(
             check("Use a daily minute limit", b.usage, (v) => {
@@ -242,7 +262,62 @@ export function budgetEditor(ctx, source) {
         );
     },
     "budget.save",
+    budgetForSave,
   );
+}
+
+function unlockEditor(ctx,b,redraw,changed) {
+  const box=card(el('h3',{},t('Unlock conditions')));
+  box.classList.add("stack","unlock-conditions");
+  const items=b.unlock?.conditions || [];
+  const refresh=()=>{changed();redraw();};
+  function add(kind,members=[]) {
+    b.unlock ??= {mode:'all',conditions:[]};
+    b.unlock.conditions.push({id:uid(),kind,amount:kind==='rounds'?1:25,members:clone(members)});
+    refresh();
+  }
+  if(items.length>1) box.append(field('Unlock when',b.unlock.mode,v=>{
+    b.unlock.mode=v;changed();
+  },{options:[['all','All conditions'],['any','Any condition']]}));
+  for (const [i,c] of items.entries()) {
+    const timed=c.kind==='time';
+    const row=el('div',{class:'stack unlock-row'},
+      el('div',{class:'row spread'},
+        number(timed?'Total minutes':'Completed Pomodoros',c,'amount',1,timed?1440:100),
+        button('Remove',()=>{
+          items.splice(i,1);
+          if(!items.length)b.unlock=null;
+          refresh();
+        },'quiet')));
+    if(timed) {
+      const allGames = includesAllGames(c.members);
+      for(const [j,m] of c.members.entries()) {
+        if (allGames && m.kind === "game") continue;
+        const name=m.kind==='game'?ctx.state.games.find(g=>g.id===m.value)?.name || t('Removed game'):m.kind==='category'?
+          t({apps:'All applications',games:'All games',sites:'All websites'}[m.value]):m.value;
+        row.append(el('div',{class:'item'},el('span',{class:'grow'},name || m.value),
+          c.members.length>1?button('Remove',()=>{c.members.splice(j,1);c.id=uid();refresh();},'quiet'):null));
+      }
+      row.append(button('Add member',()=>pickMember(ctx,m=>{
+        if(!c.members.some(old=>old.kind===m.kind && old.value===m.value)) {
+          c.members.push(m);c.id=uid();refresh();
+        }
+      },c.members),'quiet'));
+    }
+    box.append(row);
+  }
+  if(items.length<8) {
+    const groups=ctx.state.budgets.filter(g=>g.key!==b.key && g.members?.length);
+    box.append(el('div',{class:'row'},
+      button('Add Pomodoro condition',()=>add('rounds')),
+      button('Add time condition',()=>pickMember(ctx,m=>add('time',[m])))));
+    if(groups.length)box.append(field('Copy members from another budget…','',key=>{
+      const group=groups.find(g=>g.key===key);
+      if(group)add('time',group.members);
+    },{options:[['','—'],...groups.map(g=>[g.key,g.name])]}));
+  }
+  if(items.length)box.append(note('Access stays open until this budget renews. Other limits still apply.'));
+  return box;
 }
 
 function actionsEditor(ctx, b, redraw, changed) {
@@ -1201,7 +1276,8 @@ export async function pickApplication(ctx, choose) {
   }
 }
 
-export function pickMember(ctx, choose) {
+export function pickMember(ctx, choose, included = []) {
+  const allGames = includesAllGames(included);
   let kind = "site";
   const searches = new Map();
   const panel = el("div", {class: "stack member-picker"});
@@ -1211,7 +1287,8 @@ export function pickMember(ctx, choose) {
   const selector = field("Members", kind, value => {
     kind = value;
     render();
-  }, {options: [["site","Websites"],["app","Applications"],["game","Games"],["category","Groups"]]});
+  }, {options: [["site","Websites"],["app","Applications"],["game","Games"],["category","Groups"]]
+    .filter(([value]) => !allGames || value !== "game")});
   panel.append(selector, controls, list);
   let applications, loadingApplications, refreshResults;
   function select(member) {
@@ -1256,8 +1333,11 @@ export function pickMember(ctx, choose) {
       if(add)add.disabled=!host;
       const needle=searchText(host || query);
       let entries;
-      if(kind==="category")entries=[["games","All games"],["apps","All applications"],["sites","All websites"]].map(([value,name])=>({name:t(name),member:{kind,value}}));
-      else if(kind==="game")entries=ctx.state.games.map(g=>({name:g.name,member:{kind,value:g.id}}));
+      if(kind==="category")entries=[["games","All games"],["apps","All applications"],["sites","All websites"]].filter(([value])=>!allGames || value!=="games").map(([value,name])=>({name:t(name),member:{kind,value}}));
+      else if(kind==="game")entries=ctx.state.games.map(g=>({
+        name:g.installed===false || g.installed===0 ? g.name+" · "+t("Removed game") : g.name,
+        detail:[g.name,g.source,g.root].filter(Boolean).join(" · "),member:{kind,value:g.id}
+      }));
       else {
         entries=ctx.state.activities.filter(a=>a.member.kind===kind);
         if(kind==="app" && applications)entries=entries.concat(applications.map(a=>({name:a.name,member:a.member || {kind:"app",value:a.path}})));
@@ -1265,15 +1345,15 @@ export function pickMember(ctx, choose) {
       }
       const found=new Map();
       for(const entry of entries) {
-        if(!searchText(entry.name+" "+entry.member.value).includes(needle))continue;
+        if(!searchText(entry.name+" "+(entry.detail || "")+" "+entry.member.value).includes(needle))continue;
         const key=entry.member.kind+":"+entry.member.value.toLowerCase();
         if(!found.has(key))found.set(key,entry);
       }
       if(host && !found.has("site:"+host))found.set("site:"+host,{name:host,member:{kind:"site",value:host}});
       const matches=[...found.values()].sort((a,b)=>Number(b.member.value===host)-Number(a.member.value===host) || a.name.localeCompare(b.name));
-      list.replaceChildren(...matches.map(({name,member})=>{
+      list.replaceChildren(...matches.map(({name,member,detail})=>{
         const option=button("",()=>select(member),"quiet activity-choice");
-        option.title=member.value;
+        option.title=detail || member.value;
         option.append(activityImage(member,name),el("span",{},name));
         return option;
       }));

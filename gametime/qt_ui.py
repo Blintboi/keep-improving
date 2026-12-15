@@ -1445,7 +1445,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         website=self.browser_bridge.website(current.path) if self.browser_bridge else ''
         # Enforcement still needs the true foreground host. Only the accounting
         # sample is neutral while the browser displays an opening question.
-        if self.opening_choice_covers(current):
+        if self.opening_choice_covers(current) or (self.settings.budget_unlocks and self.restrictions.prerequisite_cover(current,website)):
             current=replace(current,path='',identity='')
             website=''
         elif current.path and self.restrictions.choices.enabled:
@@ -1611,7 +1611,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             rows=list(self.store.rules().items()); table.setRowCount(len(rows))
             for i,(path,gid) in enumerate(rows):
                 table.setItem(i,0,QTableWidgetItem(path)); game=self.catalog.games.get(gid)
-                table.setItem(i,1,QTableWidgetItem(game.name if game else gid or self.t('Excluded')))
+                table.setItem(i,1,QTableWidgetItem(game.name if game else (self.store.game_title(gid) or self.t('Removed game')) if gid else self.t('Excluded')))
         def remove():
             row=table.currentRow()
             if row>=0: self.store.delete_rule(table.item(row,0).text()); self.refresh_rules(); fill()
