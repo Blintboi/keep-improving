@@ -10,6 +10,8 @@ Release probes and logs are under `test-reports/publication-2526-0746/`. On an i
 
 `python packaging/release_manifest.py` generated the update record from the verified installer. `python packaging/verify_delivery.py` and `python test-reports/publication-2526-0746/download_links.py` verified both Windows filenames, the signed APK, all three filename-specific checksums and the four English and Hungarian README introductions before publication.
 
+On 2026-12-15, after publishing `4dee885`, `python packaging/verify_delivery.py --online` verified the live update manifest, both README introductions and both Windows downloads. Both returned 48,128,000 bytes with SHA-256 `488d69d33d53ed9540b9df9b4654844cd0ce0525e36d431380ab7a08793f7ad5`. `python test-reports/publication-2526-0746/download_links.py --online` independently followed the public links in all four READMEs and verified the three checksum files. The 282,566-byte Android download matched the tested APK with SHA-256 `1709e7723163f3d0b38a01ab305407d16bb4cd48abfed137c3cebba40e78bfd8`.
+
 ## Android launcher recovery, 0.7.46
 
 The late launcher error was reproduced in a widget-host test after the timed refreshes had run. A pending upgrade now triggers one extra publication on returning to Home or leaving the app. It requires no task change. Tests cover a return without opening the app, a return from Tasks, preservation of the widget ID and task revision, and no repeated publication on later exits.
