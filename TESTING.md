@@ -12,6 +12,8 @@ Release fixtures and reports are under `test-reports/publication-2530-0748/`. On
 
 `python packaging/release_manifest.py` generated the update record. Before publication, `python packaging/verify_delivery.py` and `python test-reports/publication-2530-0748/download_links.py` verified the two Windows installers, signed APK, all three checksums and four README introductions.
 
+After pushing `80650a8` to public `main`, `python packaging/verify_delivery.py --online` verified the live update record, README links and both 48,164,864-byte Windows downloads against SHA-256 `c06cd43e231d801c3dbd50c6b898549273af713f748d1b7b0f1e93b6298afd4f`. `python test-reports/publication-2530-0748/download_links.py --online` independently verified the four published README introductions, the two Windows downloads, the 299,070-byte APK (SHA-256 `45b8bdb861f5395b912ea2531a5a0d0868af2077feea02dc081cc57d16ea6a11`) and all three checksum files. The extension manifest on the default branch reports 2.50.30.
+
 ## Local Windows 2.50.30 continuous PC use reminders
 
 The Notifications editor and the bundled extension can schedule a local reminder after a configurable interval of continuous PC activity. Each reminder follows its selected weekdays and the configured day boundary. A user can choose one alert per day or repeat while active. The existing input and audible media policy supplies the activity signal. Lock, suspend and a qualifying idle break start a new interval. The timer never uses a sum of overlapping app or budget totals. A checkpoint in the local profile and delivery receipts protect against duplicate alerts across restarts. The PC-only rule stays out of the legacy phone editor.
