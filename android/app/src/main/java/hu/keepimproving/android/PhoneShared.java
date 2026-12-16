@@ -67,11 +67,8 @@ final class PhoneShared {
         JSONObject v=new JSONObject();set(v,"devices",local.optJSONObject("devices"));
         if(kind.equals("budget")){
             for(String key:new String[]{"name","enabled"})set(v,key,local.opt(key));set(v,"seconds",local.optDouble("seconds",local.optDouble("minutes")*60));set(v,"enforce",local.optBoolean("block"));set(v,"usage_limit",local.optBoolean("limit"));set(v,"reset_minute",local.optInt("renewal",(int)s.number("day_start",0)));
-            JSONArray days=new JSONArray(),members=new JSONArray();for(int i=0;i<7;i++)if((local.optInt("days")&(1<<i))!=0)days.put(i);set(v,"days",days);
-            String category=local.optString("category");for(String c:List.of("games","apps"))if(category.equals(c)||category.equals("all")){JSONObject m=new JSONObject();set(m,"kind","category");set(m,"value",c);members.put(m);}
-            JSONArray apps=local.optJSONArray("apps");if(apps!=null)for(int i=0;i<apps.length();i++){JSONObject m=new JSONObject();set(m,"kind","android");set(m,"value",apps.optString(i));members.put(m);}
-            JSONArray old=previous==null?null:previous.optJSONArray("members");if(old!=null)for(int i=0;i<old.length();i++){JSONObject m=old.optJSONObject(i);if(m!=null&&!m.optString("kind").equals("android")&&(!m.optString("kind").equals("category")||m.optString("value").equals("sites")))members.put(m);}
-            set(v,"members",members);
+            JSONArray days=new JSONArray();for(int i=0;i<7;i++)if((local.optInt("days")&(1<<i))!=0)days.put(i);set(v,"days",days);
+            set(v,"members",BudgetMembers.read(local,previous));
             if(local.has("unlock"))set(v,"unlock",local.optJSONObject("unlock"));
             JSONObject plan=SharedPlan.export(local);set(v,"plan",plan==null?JSONObject.NULL:plan);
         }else{
@@ -134,8 +131,7 @@ final class PhoneShared {
             if(v!=null){local=old==null?(kind.equals("budget")?PhoneRules.budget():PhoneRules.reminder()):PhoneRules.copy(old);set(local,"id",nativeId);set(local,"devices",v.optJSONObject("devices"));set(local,"enabled",v.optBoolean("enabled"));set(local,"_shared",id);set(local,"_sharedClock",entry.optLong("clock"));set(local,"_sharedWriter",entry.optString("device"));if(!local.has("_sharedSince"))set(local,"_sharedSince",System.currentTimeMillis());
                 if(kind.equals("budget")){
                     set(local,"name",v.optString("name"));set(local,"minutes",(int)Math.ceil(v.optDouble("seconds")/60));set(local,"seconds",v.optDouble("seconds"));set(local,"limit",v.optBoolean("usage_limit"));set(local,"block",v.optBoolean("enforce"));set(local,"renewal",v.optInt("reset_minute"));int days=0;JSONArray d=v.optJSONArray("days");for(int i=0;i<d.length();i++)days|=1<<d.optInt(i);set(local,"days",days);
-                    JSONArray members=v.optJSONArray("members"),apps=new JSONArray();boolean games=false,applications=false;for(int i=0;i<members.length();i++){JSONObject m=members.optJSONObject(i);if(m.optString("kind").equals("android"))apps.put(m.optString("value"));if(m.optString("kind").equals("category")){games|=m.optString("value").equals("games");applications|=m.optString("value").equals("apps");}}
-                    set(local,"category",games&&applications?"all":games?"games":applications?"apps":"");set(local,"apps",apps);set(local,"_braveSites",BraveSiteTracker.sitesFromMembers(members));
+                    BudgetMembers.apply(local,v.optJSONArray("members"));
                     if(v.has("unlock"))set(local,"unlock",v.optJSONObject("unlock"));else local.remove("unlock");
                     SharedPlan.apply(local,v);
                 }else{

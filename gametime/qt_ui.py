@@ -1828,6 +1828,7 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         if self.closed: return
         if getattr(self,'todo_widget',None):self.todo_widget.close()
         self.notifications_page.close_draft()
+        if getattr(self,'_active_reminders',None):self._active_reminders.flush()
         self.budget_editor.drafts.close()
         self.statistics.flush_view()
         self.closed=True

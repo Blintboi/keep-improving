@@ -49,6 +49,31 @@ class NotificationListTests(TestCase):
         page.save(); self.pump(.02)
         self.assertEqual(self.store.settings().scheduled_notifications,[]); self.assertEqual(len(page.row_keys),4)
 
+    def test_active_pc_trigger_round_trip_and_cancel(self):
+        page=self.app.notifications_page; self.app.switch_page(6)
+        page.add_button.click(); editor=page.editor
+        editor.trigger.setCurrentIndex(editor.trigger.findData('active_pc'))
+        self.assertEqual(editor.title.text(),self.app.t('Time to stand up'))
+        self.assertTrue(editor.repeat.isChecked())
+        self.assertTrue(editor.devices.isHidden())
+        self.assertEqual(editor.active_minutes.value(),60)
+        editor.active_minutes.setValue(45)
+        page.save(); self.pump(.02)
+        rule,=self.store.settings().scheduled_notifications
+        self.assertEqual((rule['trigger'],rule['active_minutes'],rule['repeat']),('active_pc',45,True))
+        self.assertNotIn('devices',rule)
+        key='scheduled:'+rule['id']
+        page.edit(key); editor.repeat.click(); page.cancel_edit(); page.edit(key)
+        self.assertTrue(editor.repeat.isChecked())
+        self.assertEqual(editor.active_minutes.value(),45)
+        editor.repeat.click(); page.save(); self.pump(.02)
+        self.assertFalse(self.store.settings().scheduled_notifications[0]['repeat'])
+        page.edit(key); editor.trigger.setCurrentIndex(editor.trigger.findData('time'))
+        self.assertTrue(editor.pc_box.isHidden());self.assertFalse(editor.devices.isHidden())
+        page.save();self.pump(.02)
+        saved=self.store.settings().scheduled_notifications[0]
+        self.assertNotIn('repeat',saved);self.assertNotIn('active_minutes',saved)
+
     def test_builtin_row_opens_correct_existing_template_and_keeps_schedule_and_other_messages(self):
         self.app.settings=self.app.catalog.settings=replace(self.app.settings,notification_messages={'warning':'Existing warning'})
         self.store.save_settings(self.app.settings); before=self.app.settings

@@ -62,7 +62,8 @@ def snapshot(store,focus):
         settings[key]={identity:{name:value for name,value in options.items() if name!='overlay_screen'} for identity,options in settings[key].items()}
     focus_values=asdict(focus.settings) if focus else {}
     for key in ('block_apps','excluded_apps','included_apps'):focus_values[key]=[ntpath.basename(value) for value in focus_values.get(key,[])]
-    rules=[notification(rule) for rule in items(config)]
+    # Active-use timers belong to this PC. Older phone editors cannot represent them.
+    rules=[notification(rule) for rule in items(config) if rule['trigger']!='active_pc']
     identities={rule['id'] for rule in rules}
     for kind in KINDS:
         rule=builtin(config,kind)

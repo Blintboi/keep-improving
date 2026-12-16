@@ -696,6 +696,19 @@ export function notificationEditor(ctx, source) {
             n.trigger,
             (v) => {
               n.trigger = v;
+              if (v === "active_pc") {
+                n.active_minutes ??= 60;
+                n.repeat ??= true;
+                delete n.devices;
+                if (!n.title && !n.text) {
+                  n.title = t("Time to stand up");
+                  n.text = t("Take a short break and stretch.");
+                  if (n.icon === "preset:bell") n.icon = "preset:stretch";
+                }
+              } else {
+                delete n.active_minutes;
+                delete n.repeat;
+              }
               if (v !== "time") {
                 delete n.additional_minutes;
                 delete n.time_batch_id;
@@ -703,11 +716,12 @@ export function notificationEditor(ctx, source) {
               changed();
               redraw();
             },
-            { options: ctx.state.triggers.map((v) => [v.id, v.name]) },
+            { options: ctx.state.triggers.filter(v => v.id !== "active_pc" ||
+                (!source.key.startsWith("builtin:") && !source.value.devices)).map((v) => [v.id, v.name]) },
           ),
         );
       first.classList.add("notification-editor");
-      first.append(deviceScope(ctx, n, false, changed));
+      if (n.trigger !== "active_pc") first.append(deviceScope(ctx, n, false, changed));
       first.append(weekdays(n.days, changed));
       if (n.trigger === "time") {
         const times = [n.minute, ...(n.additional_minutes || [])];
@@ -740,6 +754,12 @@ export function notificationEditor(ctx, source) {
         }, "quiet"));
         if (times.length > 1) first.append(note("Each time creates a separate notification."));
       }
+      if (n.trigger === "active_pc")
+        first.append(
+          number("Active minutes", n, "active_minutes", 1, 1440),
+          check("Repeat at this interval until daily reset", n.repeat, v => { n.repeat = v; changed(); }),
+          note("Active time on this PC only. The inactivity and media settings apply. A break restarts the timer."),
+        );
       if (n.trigger === "pomodoros")
         first.append(number("Completed rounds today", n, "count", 1, 1000));
       first.append(

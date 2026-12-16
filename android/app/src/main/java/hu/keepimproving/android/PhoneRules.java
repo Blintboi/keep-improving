@@ -60,7 +60,8 @@ final class PhoneRules {
             bounded(rule,"minutes",0,10080);bounded(rule,"allowance",0,60);
             if(!Set.of("","apps","games","all").contains(rule.optString("category")))throw new IllegalArgumentException("category");
             JSONArray apps=rule.optJSONArray("apps"),steps=rule.optJSONArray("steps");
-            if(apps==null||apps.length()>1000||steps==null||steps.length()>20||apps.length()==0&&rule.optString("category").isEmpty()&&rule.optString("_shared").isEmpty())throw new IllegalArgumentException("members");
+            if(apps==null||apps.length()>1000||steps==null||steps.length()>20||apps.length()==0&&rule.optString("category").isEmpty()
+                    &&BudgetMembers.read(rule,null).length()==0&&(rule.has(BudgetMembers.OTHER)||rule.optString("_shared").isEmpty()))throw new IllegalArgumentException("members");
             for(int i=0;i<apps.length();i++)if(!apps.optString(i).matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+"))throw new IllegalArgumentException("package");
             HashSet<String> ids=new HashSet<>();
             for(int i=0;i<steps.length();i++) {

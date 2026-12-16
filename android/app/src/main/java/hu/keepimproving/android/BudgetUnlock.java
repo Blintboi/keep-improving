@@ -70,7 +70,33 @@ final class BudgetUnlock {
                 names.put(pkg,name);
             }
         }
+        gameNames(context,rule,names);
         return names;
+    }
+
+    // Only consult the cached PC inventory for game identifiers used in this rule.
+    static void gameNames(android.content.Context context,JSONObject rule,Map<String,String> names){
+        JSONArray conditions=items(rule);Set<String> wanted=new HashSet<>();
+        if(conditions!=null)for(int i=0;i<conditions.length();i++){
+            JSONArray members=conditions.optJSONObject(i).optJSONArray("members");
+            for(int j=0;j<Math.min(2,members.length());j++){
+                JSONObject m=members.optJSONObject(j);
+                if(m.optString("kind").equals("game"))wanted.add(m.optString("value"));
+            }
+        }
+        if(wanted.isEmpty())return;
+        try(PhoneStore store=new PhoneStore(context)){
+            for(JSONObject pc:PhoneCompanion.devices(store)){
+                JSONArray games=pc.optJSONArray("games");
+                if(games==null)continue;
+                for(int i=0;i<games.length();i++){
+                    JSONObject g=games.optJSONObject(i);if(g==null)continue;
+                    String key=g.optString("statistics_id",g.optString("id"));
+                    if(wanted.remove(key))names.put(key,g.optString("name",key));
+                    if(wanted.isEmpty())return;
+                }
+            }
+        }
     }
 
     static String label(JSONObject c,boolean hu,Map<String,String> names){
@@ -80,6 +106,7 @@ final class BudgetUnlock {
             JSONObject m=members.optJSONObject(i);String v=m.optString("value");
             if(m.optString("kind").equals("category")&&hu)
                 v=switch(v){case "games"->"Játékok";case "apps"->"Alkalmazások";default->"Webhelyek";};
+            if(m.optString("kind").equals("game")&&!names.containsKey(v))v=hu?"PC-s játék":"PC game";
             labels.add(names.getOrDefault(v,v));
         }
         return String.join(", ",labels)+(members.length()>2?" +"+(members.length()-2):"");

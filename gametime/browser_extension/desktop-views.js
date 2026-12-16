@@ -992,6 +992,9 @@ export function notificationsView(ctx) {
       ctx.state.triggers.find((v) => v.id === n.value.trigger)?.name || "";
     if (n.value.trigger === "time")
       when = t("Daily at") + " " + timeText(n.value.minute);
+    if (n.value.trigger === "active_pc")
+      when = t(n.value.repeat ? "Every {minutes} minutes of continuous PC use" :
+        "After {minutes} minutes of continuous PC use, once a day").replace("{minutes}", n.value.active_minutes);
     if (n.value.trigger === "pomodoros")
       when = t("Completed rounds today") + ": " + n.value.count;
     list.append(

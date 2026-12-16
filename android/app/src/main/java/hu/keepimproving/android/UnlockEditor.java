@@ -14,9 +14,10 @@ final class UnlockEditor {
     final JSONObject rule;
     final JSONArray conditions;
 
-    static Map<String,String> names(MainActivity a){
+    static Map<String,String> names(MainActivity a,JSONObject rule){
         Map<String,String> names=new HashMap<>();
         for(var app:a.apps)names.put(app.pkg(),app.name());
+        BudgetUnlock.gameNames(a,rule,names);
         return names;
     }
 
@@ -42,27 +43,14 @@ final class UnlockEditor {
         PhoneRules.set(c,"members",members);conditions.put(c);update();
     }
 
-    static JSONObject member(String kind,String value){
-        JSONObject m=new JSONObject();PhoneRules.set(m,"kind",kind);PhoneRules.set(m,"value",value);return m;
-    }
-
-    void chooseApps(JSONObject c){
-        JSONArray selected=new JSONArray(),members=new JSONArray();
-        if(c!=null){
-            JSONArray old=c.optJSONArray("members");
-            for(int i=0;i<old.length();i++){
-                JSONObject m=old.optJSONObject(i);
-                if(m.optString("kind").equals("android"))selected.put(m.optString("value"));else members.put(m);
-            }
-        }
-        PhoneEditor.chooseApps(a,selected,apps->{
-            for(int i=0;i<apps.length();i++)members.put(member("android",apps.optString(i)));
-            if(members.length()==0||members.length()>200){
-                Toast.makeText(a,a.t("Choose 1 to 200 activities","Válassz 1–200 tevékenységet"),Toast.LENGTH_SHORT).show();return;
-            }
+    void chooseMembers(JSONObject c){
+        JSONArray original=c==null?new JSONArray():c.optJSONArray("members");
+        new MemberPicker(editor,null,original,members->{
             if(c==null)append("time",members);
-            else{PhoneRules.set(c,"id",PhoneRules.id());PhoneRules.set(c,"members",members);update();}
-        },false);
+            else if(!original.toString().equals(members.toString())){
+                PhoneRules.set(c,"id",PhoneRules.id());PhoneRules.set(c,"members",members);update();
+            }
+        }).show();
     }
 
     void copyGroup(){
@@ -70,25 +58,31 @@ final class UnlockEditor {
         if(a.state!=null)for(var view:a.state.budgets()){
             JSONObject b=view.rule();
             if(b.optString("id").equals(editor.value.optString("id")))continue;
-            JSONArray members=new JSONArray();String category=b.optString("category");
-            for(String kind:List.of("games","apps"))if(category.equals("all")||category.equals(kind))members.put(member("category",kind));
-            for(String field:List.of("apps","_braveSites")){
-                JSONArray array=b.optJSONArray(field);
-                if(array!=null)for(int i=0;i<array.length();i++)members.put(member(field.equals("apps")?"android":"site",array.optString(i)));
-            }
+            JSONArray members=BudgetMembers.current(a,b);
             if(members.length()>0&&members.length()<=200){options.add(b.optString("name"));groups.add(members);}
         }
-        if(groups.isEmpty()){Toast.makeText(a,a.t("No other phone budgets","Nincs másik telefonos keret"),Toast.LENGTH_SHORT).show();return;}
-        new AlertDialog.Builder(a).setTitle(a.t("Copy phone members","Telefonos tagok átvétele"))
-                .setItems(options.toArray(new String[0]),(d,n)->append("time",groups.get(n))).setNegativeButton(android.R.string.cancel,null).show();
+        if(groups.isEmpty()){Toast.makeText(a,a.t("No other budgets","Nincs másik keret"),Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(a).setTitle(a.t("Copy members","Tagok átvétele"))
+                .setItems(options.toArray(new String[0]),(d,n)->{
+                    JSONArray members=groups.get(n);
+                    Runnable apply=()->append("time",members);
+                    for(int i=0;i<members.length();i++){
+                        JSONObject m=members.optJSONObject(i);
+                        if(MemberPicker.pcMember(m.optString("kind")+":"+m.optString("value"))){
+                            if(MemberPicker.offerScope(editor,apply))return;
+                            break;
+                        }
+                    }
+                    apply.run();
+                }).setNegativeButton(android.R.string.cancel,null).show();
     }
 
     void choose(){
         String[] options={a.t("Completed Pomodoros","Befejezett Pomodoro-körök"),
-            a.t("Time in one or more apps","Egy vagy több alkalmazásban töltött idő"),
-            a.t("Copy phone members from another budget","Telefonos tagok átvétele másik keretből")};
+            a.t("Time in apps, games or websites","Alkalmazásban, játékban vagy weboldalon töltött idő"),
+            a.t("Copy members from another budget","Tagok átvétele másik keretből")};
         new AlertDialog.Builder(a).setTitle(a.t("Unlock conditions","Feloldás feltétellel"))
-                .setItems(options,(dialog,n)->{if(n==0)append("rounds",new JSONArray());else if(n==1)chooseApps(null);else copyGroup();})
+                .setItems(options,(dialog,n)->{if(n==0)append("rounds",new JSONArray());else if(n==1)chooseMembers(null);else copyGroup();})
                 .setNegativeButton(android.R.string.cancel,null).show();
     }
 
@@ -98,7 +92,7 @@ final class UnlockEditor {
             a.heading(body,a.t("Unlock conditions","Feloldás feltétellel"));
             if(conditions.length()>1)body.addView(a.spinner(new String[]{a.t("All conditions","Mindegyik feltétel"),a.t("Any condition","Bármelyik feltétel")},
                     rule.optString("mode").equals("any")?1:0,n->{PhoneRules.set(rule,"mode",n==1?"any":"all");editor.draft();}));
-            Map<String,String> labels=names(a);
+            Map<String,String> labels=names(a,editor.value);
             for(int i=0;i<conditions.length();i++){
                 int index=i;JSONObject c=conditions.optJSONObject(i);boolean time=c.optString("kind").equals("time");
                 String title=time?BudgetUnlock.label(c,PhoneLocale.language(a).equals("hu"),labels)+a.t(" · minutes"," · perc"):a.t("Completed Pomodoros","Befejezett Pomodoro-körök");
@@ -114,7 +108,7 @@ final class UnlockEditor {
                 row.addView(amount,new LinearLayout.LayoutParams(0,-2,1));
                 if(time){
                     LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-2,-2);size.setMarginStart(a.dp(8));
-                    row.addView(a.button(a.t("Apps","Appok"),()->chooseApps(c)),size);
+                    row.addView(a.button(a.t("Members","Tagok"),()->chooseMembers(c)),size);
                 }
                 ImageButton remove=new ImageButton(a);
                 remove.setImageDrawable(new PhoneIcons("trash",MainActivity.MUTED));

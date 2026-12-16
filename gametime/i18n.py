@@ -1221,6 +1221,15 @@ HU.update({
 
 HU.update({
     'Create reminders with your own triggers and actions.':'Állítsd be, mikor jelenjen meg az értesítés, és mit indíthass el belőle.',
+    "After continuous PC use":"Folyamatos géphasználat után",
+    "Active minutes":"Aktív percek",
+    "Repeat at this interval until daily reset":"Ismétlés ugyanennyi percenként a napi nullázásig",
+    "Active time on this PC only. The inactivity and media settings apply. A break restarts the timer.":"Csak ezen a gépen mér, a tétlenség és a lejátszás beállításai szerint. Szünet után elölről kezdődik a mérés.",
+    "Time to stand up":"Ideje felállni",
+    "Take a short break and stretch.":"Tarts egy kis szünetet, állj fel és nyújtózz egyet!",
+    "Every {minutes} minutes of continuous PC use":"Folyamatos géphasználat közben {minutes} percenként",
+    "After {minutes} minutes of continuous PC use, once a day":"Naponta egyszer, {minutes} perc folyamatos géphasználat után",
+    "Choose a duration from 1 to 1440 minutes.":"Adj meg 1 és 1440 perc közötti időtartamot.",
     'Show notification':'Mikor jelenjen meg?',
     'At a time of day':'Adott időpontban',
     'When Keep Improving starts':'A Keep Improving indulásakor',

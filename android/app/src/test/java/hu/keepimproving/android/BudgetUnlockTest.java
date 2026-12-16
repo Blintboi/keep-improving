@@ -14,8 +14,8 @@ import java.time.*;
 public class BudgetUnlockTest {
     static JSONObject gate()throws Exception{
         JSONArray members=new JSONArray()
-                .put(UnlockEditor.member("android",BraveSiteTracker.PACKAGE))
-                .put(UnlockEditor.member("site","study.example"));
+                .put(BudgetMembers.member("android",BraveSiteTracker.PACKAGE))
+                .put(BudgetMembers.member("site","study.example"));
         JSONObject work=new JSONObject().put("id","a".repeat(32)).put("kind","rounds").put("amount",1).put("members",new JSONArray());
         JSONObject time=new JSONObject().put("id","b".repeat(32)).put("kind","time").put("amount",2).put("members",members);
         return new JSONObject().put("mode","all").put("conditions",new JSONArray().put(work).put(time));

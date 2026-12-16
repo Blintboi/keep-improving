@@ -59,7 +59,7 @@ final class PhoneScreens {
             renewal=b.optInt("renewal",(int)store.number("day_start",0));
             long now=System.currentTimeMillis();
             if(applies&&b.has("unlock")&&PhoneRules.active(b,PhoneRules.day(now,renewal,java.time.ZoneId.systemDefault()))){
-                gate=BudgetUnlock.pending(b,BudgetUnlock.progress(store,b,now,true),PhoneLocale.language(a).equals("hu"),UnlockEditor.names(a));
+                gate=BudgetUnlock.pending(b,BudgetUnlock.progress(store,b,now,true),PhoneLocale.language(a).equals("hu"),UnlockEditor.names(a,b));
                 gate=gate.isEmpty()?a.t("Unlocked for today","Mára feloldva"):a.t("Unlock conditions","Feloldás feltétellel")+" · "+gate;
             }
         }

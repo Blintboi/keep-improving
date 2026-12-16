@@ -11,7 +11,7 @@ import java.util.function.*;
 /** Scrollable native forms. Drafts survive leaving the app and rotation. */
 final class PhoneEditor {
     final MainActivity a; final String kind,key; final JSONObject value; final LinearLayout box; final AlertDialog dialog;
-    Consumer<JSONObject> customSave;Runnable customVisibility;
+    Consumer<JSONObject> customSave;Runnable customVisibility;Runnable refreshScope=()->{};
     final Map<String,List<View>> fields=new HashMap<>();
     PhoneEditor(MainActivity a,String kind,JSONObject original,String title){
         this.a=a;this.kind=kind;boolean exists=false;if(a.state!=null){if(kind.equals("budget"))for(var b:a.state.budgets())if(b.rule().optString("id").equals(original.optString("id")))exists=true;if(kind.equals("reminder"))for(int i=0;i<a.state.reminders().length();i++)if(a.state.reminders().optJSONObject(i).optString("id").equals(original.optString("id")))exists=true;}
@@ -118,12 +118,7 @@ final class PhoneEditor {
     static void budget(MainActivity a,JSONObject original){
         PhoneEditor e=new PhoneEditor(a,"budget",original,a.t("Budget","Keret"));e.text("name",a.t("Name","Név"),100,false);e.toggle("enabled",a.t("Enabled","Bekapcsolva"));e.weekdays();
         e.devices(true,e.localDevice());
-        e.select("category",a.t("Include category","Kategória hozzáadása"),new String[]{"","games","apps","all"},new String[]{a.t("Selected applications only","Csak a kijelölt alkalmazások"),a.getString(R.string.games),a.getString(R.string.apps),a.t("All applications","Minden alkalmazás")});e.apps("apps",a.t("Select applications","Alkalmazások kiválasztása"));
-        JSONArray sites=e.value.optJSONArray("_braveSites");
-        if(sites!=null&&sites.length()>0){
-            List<String> names=new ArrayList<>();for(int i=0;i<sites.length();i++)names.add(sites.optString(i));
-            e.hint("Shared Brave sites: "+String.join(", ",names),"Közös Brave-webhelyek: "+String.join(", ",names));
-        }
+        MemberPicker.attach(e);
 
         UnlockEditor.add(e);
         a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;
@@ -147,10 +142,8 @@ final class PhoneEditor {
         form.addView(a.text(a.t("Reuse answer for (minutes, 0 = ask every time)","Válasz megjegyzése (perc, 0 = mindig kérdez)"),14,MainActivity.TEXT));
         EditText remember=new EditText(a);remember.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);remember.setText(""+spec.optInt("remember_minutes"));form.addView(remember);
         final String[] allocation={spec.optString("allocation","shared")};
-        var apps=parent.value.optJSONArray("apps");
-        var sites=parent.value.optJSONArray("_braveSites");
         boolean singleLocal=parent.value.optString("_shared").isEmpty()&&parent.value.optString("category").isEmpty()
-            &&(apps==null?0:apps.length())+(sites==null?0:sites.length())==1;
+            &&BudgetMembers.read(parent.value,null).length()==1;
         if(!singleLocal){
             form.addView(a.text(a.t("Opening allowances across items in this budget","Megnyitási keret a szabály elemeihez"),14,MainActivity.TEXT));
             form.addView(a.spinner(new String[]{a.t("One allowance for all items","Közös minden elemhez"),a.t("Separate per app or site","Külön apponként vagy webhelyenként")},allocation[0].equals("activity")?1:0,n->allocation[0]=n==1?"activity":"shared"));
@@ -224,7 +217,7 @@ final class PhoneEditor {
     void save(){
         if(customSave!=null){try{customSave.accept(PhoneRules.copy(value));}catch(RuntimeException e){Toast.makeText(a,a.t("Check the entered values.","Ellenőrizd a megadott értékeket."),Toast.LENGTH_LONG).show();}return;}
         try{if(kind.equals("focus"))PhoneFocus.validate(value);else PhoneRules.validate(value,kind.equals("reminder"));if(kind.equals("reminder")&&value.optString("action").equals("app")&&value.optString("package").isEmpty())throw new IllegalArgumentException();}
-        catch(Exception e){Toast.makeText(a,a.t("Check the name, selected apps and numeric ranges.","Ellenőrizd a nevet, a kijelölt alkalmazásokat és az értékhatárokat."),Toast.LENGTH_LONG).show();return;}
+        catch(Exception e){Toast.makeText(a,a.t("Check the name, members and numeric ranges.","Ellenőrizd a nevet, a tagokat és az értékhatárokat."),Toast.LENGTH_LONG).show();return;}
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);JSONObject saved=PhoneRules.copy(value);
         CollectionJob.WORK.execute(()->{try{PhoneRuntime.State state=PhoneRuntime.refresh(a,false);try(PhoneStore store=new PhoneStore(a)){
             if(kind.equals("focus")){if(state.focus().optBoolean("running"))throw new IllegalStateException("running");var db=store.getWritableDatabase();db.beginTransaction();try{store.put("focus_config",saved.toString());store.put("focus_timer",PhoneFocus.state(saved).toString());db.setTransactionSuccessful();}finally{db.endTransaction();}}

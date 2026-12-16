@@ -6,7 +6,7 @@ import uuid
 from .notification_text import KINDS,default_notification_template,notification_text
 
 TITLES=dict(zip(KINDS,('Before the daily limit','Daily limit reached','Playing again after the limit','Bedtime reminder')))
-TRIGGERS={'time':'At a time of day','startup':'When Keep Improving starts','pomodoros':'After daily Pomodoro count',**TITLES}
+TRIGGERS={'time':'At a time of day','startup':'When Keep Improving starts','pomodoros':'After daily Pomodoro count','active_pc':'After continuous PC use',**TITLES}
 ICONS={'bell':'Reminder','clock':'Time','focus':'Pomodoro','moon':'Rest','water':'Water','book':'Reading','stretch':'Movement','check':'Completed','heart':'Health','star':'Goal'}
 POMODORO={'work':25,'short_break':5,'long_break':15,'rounds':4}
 BUILTIN_IDS={kind:uuid.uuid5(uuid.NAMESPACE_URL,'keep-improving/notification/'+kind).hex for kind in KINDS}
@@ -66,6 +66,12 @@ def validate_action(action):
 def validate_item(item, *, draft=False):
     required={'id','title','text','icon','minute','enabled'}
     allowed={'trigger','count','action','timeout','template','devices','days'}
+    if isinstance(item,dict) and item.get('trigger')=='active_pc':
+        allowed.update(('active_minutes','repeat'))
+        if type(item.get('active_minutes')) is not int or not 1<=item['active_minutes']<=1440:
+            raise ValueError('Choose a duration from 1 to 1440 minutes.')
+        if type(item.get('repeat')) is not bool or item.get('devices') or item.get('template') or item.get('additional_minutes'):
+            raise ValueError('Invalid notification.')
     if draft: allowed.update(('additional_minutes','time_batch_id'))
     if not isinstance(item,dict) or not required<=set(item) or set(item)-required-allowed:
         raise ValueError('Invalid notification.')

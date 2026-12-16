@@ -71,6 +71,8 @@ class NotificationsPage(QWidget):
         for key,item in records:
             item=normalized(item); trigger=item['trigger']; timing=t(TRIGGERS[trigger])
             if trigger=='time': timing=t('Daily at {time}',time=', '.join(f'{m//60:02d}:{m%60:02d}' for m in sorted(reminder_times(item))))
+            elif trigger=='active_pc':
+                timing=t('Every {minutes} minutes of continuous PC use' if item['repeat'] else 'After {minutes} minutes of continuous PC use, once a day',minutes=item['active_minutes'])
             elif trigger=='pomodoros': timing=t('After {count} focus rounds today',count=item['count'])
             entries.append((key,title(item,t),timing+' · '+t('Enabled' if item['enabled'] else 'Disabled'),message(item,plan),item['icon']))
         return entries

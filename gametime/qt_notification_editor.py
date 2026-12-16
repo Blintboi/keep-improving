@@ -33,11 +33,16 @@ class NotificationEditor(QWidget):
         form.addWidget(label(t('Message')))
         self.message=QPlainTextEdit(); self.message.setAccessibleName(t('Message')); self.message.setFixedHeight(110); form.addWidget(self.message)
         form.addWidget(label(t('Show notification'))); self.trigger=NoWheelComboBox(); self.trigger.setAccessibleName(t('Show notification'))
-        for key,name in TRIGGERS.items(): self.trigger.addItem(t(name),key)
         form.addWidget(self.trigger)
         self.schedule=ReminderTimes(t); form.addWidget(self.schedule)
         self.count_box=QWidget(); row=QHBoxLayout(self.count_box); row.setContentsMargins(0,0,0,0)
         row.addWidget(label(t('Completed focus rounds today'))); self.count=NoWheelDoubleSpinBox(); self.count.setDecimals(0); self.count.setRange(1,1000); self.count.setAccessibleName(t('Completed focus rounds today')); row.addWidget(self.count); row.addStretch(); form.addWidget(self.count_box)
+        self.pc_box=QWidget(); pc=QVBoxLayout(self.pc_box); pc.setContentsMargins(0,0,0,0)
+        row=QHBoxLayout();row.addWidget(label(t('Active minutes')))
+        self.active_minutes=NoWheelDoubleSpinBox();self.active_minutes.setDecimals(0);self.active_minutes.setRange(1,1440)
+        self.active_minutes.setAccessibleName(t('Active minutes'));row.addWidget(self.active_minutes);row.addStretch();pc.addLayout(row)
+        self.repeat=QCheckBox(t('Repeat at this interval until daily reset'));pc.addWidget(self.repeat)
+        form.addWidget(self.pc_box)
         self.note=label('','muted'); self.note.setWordWrap(True); form.addWidget(self.note)
         form.addWidget(label(t('Icon'))); self.icons=IconPicker(t); self.icon=self.icons.path; form.addWidget(self.icons)
         form.addWidget(label(t('Notification button'))); self.action=NoWheelComboBox(); self.action.setAccessibleName(t('Notification button'))
@@ -55,7 +60,7 @@ class NotificationEditor(QWidget):
         self.hint=label(t('Optional placeholders: {remaining} = game minutes left, {minutes} = daily limit, {time} = reminder time, {bedtime} = bedtime. Other text stays as written.'),'muted'); self.hint.setWordWrap(True); form.addWidget(self.hint)
         actions=QHBoxLayout(); actions.addWidget(button(t('Preview message'),self.preview)); self.reset=button(t('Use default message'),self.reset_message)
         actions.addWidget(self.reset); actions.addStretch(); actions.addWidget(button(t('Cancel'),page.cancel_edit)); form.addLayout(actions)
-        for signal in (self.title.textChanged,self.message.textChanged,self.trigger.currentIndexChanged,self.schedule.changed,self.count.valueChanged,self.enabled.toggled,
+        for signal in (self.title.textChanged,self.message.textChanged,self.trigger.currentIndexChanged,self.schedule.changed,self.active_minutes.valueChanged,self.repeat.toggled,self.count.valueChanged,self.enabled.toggled,
                        self.icons.changed,self.action.currentIndexChanged,self.application_path.textChanged,self.pomodoro.changed,self.auto_close.toggled,self.duration.valueChanged): signal.connect(self.changed)
 
     def open(self,key,new=False):
@@ -66,6 +71,11 @@ class NotificationEditor(QWidget):
         self.template=item['template']; self.default_title=title(dict(item,title=''),self.app.t)
         self.default=default_notification_template(quota_plan(settings),self.template) if self.template else ''
         self.title.setText(item['title'] or (self.default_title if self.template else '')); self.message.setPlainText(item['text'] or self.default)
+        self.trigger.clear()
+        for trigger,name in TRIGGERS.items():
+            if trigger=='active_pc' and (key.startswith('builtin:') or item.get('devices')):continue
+            self.trigger.addItem(self.app.t(name),trigger)
+        self.active_minutes.setValue(item.get('active_minutes',60));self.repeat.setChecked(item.get('repeat',True))
         self.trigger.setCurrentIndex(self.trigger.findData(item['trigger'])); self.schedule.set_times(reminder_times(item)); self.count.setValue(item['count'])
         self.enabled.setChecked(item['enabled']); self.icons.set_value(item['icon'])
         self.devices.set_value(item.get('devices'))
@@ -83,14 +93,19 @@ class NotificationEditor(QWidget):
         elif kind=='pomodoro': action.update(self.pomodoro.value())
         from .notification_rules import BUILTIN_IDS
         ident=BUILTIN_IDS[self.key.split(':',1)[1]] if self.key.startswith('builtin:') else self.key.split(':',1)[1]
+        specific={'devices':self.devices.value()} if self.devices.value() else {}
+        if self.trigger.currentData()=='active_pc':
+            specific=dict(active_minutes=int(self.active_minutes.value()),repeat=self.repeat.isChecked())
         return dict(id=ident,title='' if self.template and heading==self.default_title else heading,text='' if self.template and text==self.default else text,
                     icon=self.icons.value(),minute=times[0],**({'additional_minutes':times[1:],'time_batch_id':self.time_batch_id} if len(times)>1 and self.trigger.currentData()=='time' else {}),enabled=self.enabled.isChecked(),trigger=self.trigger.currentData(),
-                    count=int(self.count.value()),action=action,timeout=int(self.duration.value()) if self.auto_close.isChecked() else 0,template=self.template,days=[day for day,item in enumerate(self.days) if item.isChecked()],**({'devices':self.devices.value()} if self.devices.value() else {}))
+                    count=int(self.count.value()),action=action,timeout=int(self.duration.value()) if self.auto_close.isChecked() else 0,template=self.template,days=[day for day,item in enumerate(self.days) if item.isChecked()],**specific)
 
     def update_controls(self):
         trigger=self.trigger.currentData(); action=self.action.currentData(); t=self.app.t
         self.schedule.setVisible(trigger=='time'); self.count_box.setVisible(trigger=='pomodoros')
-        notes={'time':'Appears at each selected time while Keep Improving is running.',
+        self.pc_box.setVisible(trigger=='active_pc');self.devices.setVisible(trigger!='active_pc')
+        notes={'active_pc':'Active time on this PC only. The inactivity and media settings apply. A break restarts the timer.',
+               'time':'Appears at each selected time while Keep Improving is running.',
                'startup':'Appears once each time Keep Improving starts. Saving a notification does not trigger it.',
                'pomodoros':'Counts completed focus rounds, not breaks. Uses the global day start and appears once per day.',
                'bedtime':'Follows the bedtime reminder time in your budget.'}
@@ -101,7 +116,13 @@ class NotificationEditor(QWidget):
         self.hint.setVisible(bool(self.template)); self.reset.setVisible(bool(self.template))
 
     def changed(self,*_):
-        if not self.loading and self.key: self.update_controls(); self.page.record(self.key,self.value())
+        if self.loading or not self.key:return
+        if self.sender() is self.trigger and self.trigger.currentData()=='active_pc' and self.new and not self.title.text() and not self.message.toPlainText():
+            self.loading=True
+            self.title.setText(self.app.t('Time to stand up'));self.message.setPlainText(self.app.t('Take a short break and stretch.'))
+            if self.icons.value()=='preset:bell':self.icons.set_value('preset:stretch')
+            self.loading=False
+        self.update_controls(); self.page.record(self.key,self.value())
 
     def restore_previous(self):
         if self.key in self.before: self.page.changes[self.key]=self.before[self.key]

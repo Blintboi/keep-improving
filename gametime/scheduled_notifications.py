@@ -54,10 +54,19 @@ def tick(app,current):
     if getattr(app,'_notification_rule_source',None) is not app.settings:
         app._notification_rule_source=app.settings
         app._notification_rules={item['id']:item for item in rule_items(app.settings) if item['enabled'] and selected(app.settings,item)}
+        app._active_rules={i:r for i,r in app._notification_rules.items() if r['trigger']=='active_pc'}
     rules=app._notification_rules; pending=app._scheduled_pending
+    from .active_reminders import advance
+    due=advance(app,current,day)
     pending[:]=[entry for entry in pending if rules.get(entry[1]['id'])==entry[1]]
+    pending[:]=[(k,r) for k,r in pending if r['trigger']!='active_pc' or k==due.get(r['id'])]
     queued={key for key,_ in pending}
     for item in rules.values():
+        if item['trigger']=='active_pc':
+            key=due.get(item['id'])
+            if key and key not in app._scheduled_delivered and key not in queued:
+                pending.append((key,item));queued.add(key)
+            continue
         key='scheduled:'+item['id']
         if item['trigger']=='session': key+=':session:'+app.tracker.identity
         if ((item['trigger']=='startup' or key not in app._scheduled_delivered) and key not in queued
@@ -83,4 +92,5 @@ def tick(app,current):
     if delivered:
         if item['trigger']=='startup': app._notification_startup_shown.add(item['id'])
         else: app.store.mark_alert(day,(key,)); app._scheduled_delivered.add(key)
+        if item['trigger']=='active_pc':app._active_reminders.flush()
         pending.pop(0)
