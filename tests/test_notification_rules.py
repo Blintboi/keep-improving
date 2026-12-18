@@ -31,6 +31,52 @@ class TriggerTests(TestCase):
     def install(self,item):
         self.app.settings=replace(self.app.settings,scheduled_notifications=[item]); initialize_startup(self.app)
 
+    def test_foreground_skip_consumes_only_this_occurrence_even_when_other_alerts_are_pending(self):
+        action=dict(kind='app',path=r'C:\Music\Piano.exe',notify_in_foreground=False)
+        reminder=rule(action=action)
+        other=rule(id='b'*32,title='Other')
+        self.app.settings=replace(self.app.settings,scheduled_notifications=[other,reminder])
+        self.app.popup_window=object()
+        tick(self.app,replace(self.sample(),path='c:/music/PIANO.exe'))
+        self.assertEqual([r['title'] for _,r in self.app._scheduled_pending],['Other'])
+        self.app.popup_window=None
+        tick(self.app,self.sample()); tick(self.app,self.sample())
+        self.app.popup.assert_called_once()
+        self.assertEqual(self.app.popup.call_args.args[0].title,'Other')
+        self.app._scheduled_day=None
+        tick(self.app,self.sample())
+        self.app.popup.assert_called_once()
+        tomorrow=self.now+timedelta(days=1)
+        tick(self.app,replace(self.sample(tomorrow),path=r'D:\Other\Piano.exe'))
+        tick(self.app,replace(self.sample(tomorrow),path=r'D:\Other\Piano.exe'))
+        self.assertEqual(self.app.popup.call_count,3)
+        self.assertEqual(self.app.popup.call_args.args[0].action,action)
+
+    def test_foreground_check_rechecks_delayed_alerts_and_keeps_default_and_startup_semantics(self):
+        action=dict(kind='app',path=r'C:\Music\Piano.exe')
+        playing=replace(self.sample(),path=action['path'])
+        self.install(rule(action=action))
+        tick(self.app,playing); self.app.popup.assert_called_once()
+        self.app.popup.reset_mock()
+        self.install(rule(action=dict(action,notify_in_foreground=False),trigger='startup'))
+        tick(self.app,replace(playing,interactive=False))
+        self.assertEqual(len(self.app._scheduled_pending),1)
+        self.app.notification_mode.return_value='audio'
+        tick(self.app,playing)
+        self.assertFalse(self.app._scheduled_pending)
+        self.app.notification_mode.return_value='normal'
+        tick(self.app,self.sample()); self.app.popup.assert_not_called()
+        initialize_startup(self.app); tick(self.app,self.sample())
+        self.app.popup.assert_called_once()
+
+    def test_app_foreground_preference_is_optional_and_strictly_boolean(self):
+        app=dict(kind='app',path=r'C:\Music\Piano.exe')
+        for action in (app,dict(app,notify_in_foreground=True),dict(app,notify_in_foreground=False)):
+            validate_action(action)
+        for action in (dict(app,notify_in_foreground=0),dict(app,notify_in_foreground='false'),
+                       dict(app,extra=False),dict(kind='none',notify_in_foreground=False)):
+            with self.assertRaises(ValueError):validate_action(action)
+
     def test_startup_once_per_process_not_save_or_day_and_retries_until_visible(self):
         self.install(rule(trigger='startup',timeout=0))
         tick(self.app,self.sample(interactive=False)); self.app.popup.assert_not_called()
@@ -104,6 +150,25 @@ class NotificationInterfaceTests(TestCase):
         with patch.object(self.app,'notification_mode',return_value='normal'),patch('gametime.win32.u.SetForegroundWindow') as focus:
             self.assertTrue(self.app.popup(alert)); focus.assert_not_called()
         return self.app.popup_window
+
+    def test_foreground_preference_follows_the_app_button_and_survives_draft_save_cancel(self):
+        page=self.app.notifications_page; self.app.switch_page(6); page.create(); editor=page.editor; key=editor.key
+        editor.title.setText('Piano'); editor.message.setPlainText('Practice')
+        switch=editor.notify_in_foreground
+        self.assertTrue(switch.isHidden())
+        editor.action.setCurrentIndex(editor.action.findData('app'))
+        self.assertFalse(switch.isHidden()); self.assertTrue(switch.isChecked())
+        switch.click(); page.show_list()
+        self.assertFalse(drafts.read(self.store)[key]['action']['notify_in_foreground'])
+        page.edit(key); editor.application_path.setText(str(self.exe)); page.save()
+        saved=self.store.settings().scheduled_notifications[0]
+        self.assertFalse(saved['action']['notify_in_foreground'])
+        page.edit(key); switch.click(); page.cancel_edit(); page.edit(key)
+        self.assertFalse(switch.isChecked())
+        editor.action.setCurrentIndex(editor.action.findData('none'))
+        self.assertTrue(switch.isHidden());self.assertEqual(editor.value()['action'],{'kind':'none'})
+        page.cancel_edit();page.edit(key);switch.click();page.save()
+        self.assertEqual(self.store.settings().scheduled_notifications[0]['action'],dict(kind='app',path=str(self.exe)))
 
     def test_editor_all_fields_persist_without_types_cancel_and_recover(self):
         page=self.app.notifications_page; page.create(); editor=page.editor; key=editor.key

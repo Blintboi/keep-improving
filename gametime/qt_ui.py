@@ -1482,7 +1482,8 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             own=current.identity.startswith(str(os.getpid())+':')
             atom=self.wellbeing.current[1] if self.wellbeing.current else None
             blocked=self.focus_application_blocked(key,atom[0] if atom else None)
-            if blocked and not own and filename not in SHELLS:
+            if (blocked and not own and filename not in SHELLS
+                    and not self.restrictions.choices.can_ask_instead_of_minimizing(current)):
                 if self.minimization_allowed(current.path,current.identity):
                     win32.minimize_game(current.path,current.identity,consented=True)
                 elif self.isVisible() and not self.isMinimized() and self.pages.currentIndex()==4:

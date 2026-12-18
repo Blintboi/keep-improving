@@ -152,6 +152,40 @@ async function until(fn, label, timeout = 25000) {
         "field " + label,
       );
     };
+    const checkFocusList = async (name) => {
+      assert.equal(await page.evaluate("document.querySelector('.focus-tabs').parentElement.querySelector('.hint').firstChild.textContent"),
+        name.includes('-hu-') ? '1 alkalmazás · 26 weboldal · 0 csoport' : '1 application · 26 websites · 0 groups');
+      const bounds = () => page.evaluate(`(() => {
+        const list=document.querySelector('.focus-members'), outer=document.querySelector('#content');
+        const rect=list.getBoundingClientRect(), bottom=outer.getBoundingClientRect().bottom;
+        const visible=[...list.children].filter(row=>{
+          const r=row.getBoundingClientRect();
+          return r.top>=rect.top && r.bottom<=Math.min(bottom,rect.bottom)+1;
+        });
+        return {x:Math.floor(rect.left+30),y:Math.floor(Math.min(bottom,rect.bottom)-14),
+          top:rect.top,clipped:rect.bottom>bottom+1,offset:list.scrollTop,full:visible.length,
+          last:visible.includes(list.lastElementChild)};
+      })()`);
+      const wheel = async (point) => {
+        await page.call('Input.dispatchMouseEvent',{type:'mouseWheel',x:point.x,y:point.y,deltaY:180,deltaX:0});
+        await delay(120);
+      };
+      await page.evaluate("document.querySelector('#content').scrollTop=0");
+      let state=await bounds();
+      assert.ok(state.y>state.top,'at least part of the list is visible');
+      for (let i=0;state.clipped && i<6;i++) {
+        await wheel(state);
+        state=await bounds();
+        assert.equal(state.offset,0,'reveal the list before moving through it');
+      }
+      assert.ok(!state.clipped && state.full>=7, name+' full rows '+state.full);
+      await shot(name);
+      await wheel(state);
+      assert.ok((await bounds()).offset>0,'wheel scrolls revealed rows');
+      await page.evaluate("(()=>{const list=document.querySelector('.focus-members');list.scrollTop=list.scrollHeight;list.lastElementChild.click();return true})()");
+      assert.ok((await bounds()).last,'last row fully visible');
+      assert.equal(await page.evaluate("document.querySelector('.focus-members').lastElementChild.getAttribute('aria-selected')"),'true');
+    };
     const shot = async (name) => {
       const value = await page.call("Page.captureScreenshot", {
         format: "png",
@@ -427,6 +461,7 @@ async function until(fn, label, timeout = 25000) {
       assert.equal(await page.evaluate("[...document.querySelectorAll('#header-actions button')].some(b=>['Beállítások','Játékmappa'].includes(b.getAttribute('aria-label')))"), false, 'no duplicated settings shortcuts');
       if (id === 'notifications')
         assert.equal(await page.evaluate("document.querySelector('.notification-display')===null"),true,'global display controls are in Settings');
+      if (id === 'focus') await checkFocusList('members-hu-1280');
       if (id === 'budgets' || id === 'focus')
         await until(() => page.evaluate("document.querySelector('#content .activity-image img')?.naturalWidth>0"),'icons in '+id);
       assert.equal(
@@ -478,6 +513,14 @@ async function until(fn, label, timeout = 25000) {
     await click("Új hozzáadása");
     await fill("Cím", "Két esti időpont");
     await fill("Szöveg", "Esti emlékeztető", "textarea");
+    await fill("Gomb az értesítésen", "app", "select");
+    await click("Alkalmazás kiválasztása");
+    await until(()=>page.evaluate("document.querySelector('dialog .item')?.textContent.includes('Notepad')"),"foreground application");
+    await page.evaluate("document.querySelector('dialog .item').click()");
+    const foregroundCheck="document.querySelector('input.notify-in-foreground')";
+    assert.equal(await page.evaluate(foregroundCheck+'.checked'),true);
+    await page.evaluate(foregroundCheck+".click();"+foregroundCheck+".scrollIntoView({block:'center'})");
+    await shot('foreground-notification-hu');
     const timeInputs = "document.querySelectorAll('form input[type=time]')";
     await page.evaluate(`{const input=${timeInputs}[0];input.value='22:50';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
     await click("Időpont hozzáadása");
@@ -490,6 +533,7 @@ async function until(fn, label, timeout = 25000) {
       assert.ok(await page.evaluate(`${eveningRows}.some(row=>row.textContent.includes('${time}'))`));
     await page.evaluate(`${eveningRows}.find(row=>row.textContent.includes('23:00')).querySelector('button').click()`);
     assert.deepEqual(await page.evaluate(`[...${timeInputs}].map(n=>n.value)`), ["23:00"]);
+    assert.equal(await page.evaluate(foregroundCheck+'.checked'),false);
     await fill("Cím", "Második emlékeztető");
     await click("Időpont hozzáadása");
     assert.deepEqual(await page.evaluate(`[...${timeInputs}].map(n=>n.value)`), ["23:00","23:10"]);
@@ -542,6 +586,9 @@ async function until(fn, label, timeout = 25000) {
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Napi alkalmak').querySelector('input').value"),'7');
     await click("Szünet");
     await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Kérdés').scrollIntoView({block:'start'})");
+    const focusAnswers="[...document.querySelectorAll('label.check')].filter(n=>n.textContent==='Fókusz módban tiltás esetén is engedélyezett').map(n=>n.querySelector('input'))";
+    assert.deepEqual(await page.evaluate(focusAnswers+".map(n=>n.checked)"),[false,false]);
+    await page.evaluate(focusAnswers+"[0].click()");
     await shot('opening-choices-hu-1280');
     await click('+ Pomodoro-kör');
     const frequency="[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Mikor kell teljesíteni?')?.querySelector('select')";
@@ -555,6 +602,11 @@ async function until(fn, label, timeout = 25000) {
     await fill('Egy feloldás felhasználása','activity','select');
     await page.evaluate("("+frequency+").scrollIntoView({block:'center'})");
     await shot('repeat-choice-hu-1280');
+    const saveMinutes="[...document.querySelectorAll('form label.field')].find(n=>n.firstChild.textContent==='Mentési idő (perc)').querySelector('input')";
+    assert.equal(await page.evaluate(saveMinutes+".value"),"0");
+    await fill("Mentési idő (perc)", "2");
+    await page.evaluate(saveMinutes+".scrollIntoView({block:'center'})");
+    await shot('break-save-hu-1280');
     await click("Módosítások mentése");
     await until(
       () =>
@@ -573,6 +625,8 @@ async function until(fn, label, timeout = 25000) {
     await page.evaluate("[...[...document.querySelectorAll('.budget-row')].find(row=>row.querySelector('h3')?.textContent==='Böngészős keret').querySelectorAll('button')].find(b=>b.textContent==='Szerkesztés').click()");
     await until(()=>page.evaluate("("+frequency+")?.value==="+JSON.stringify(repeatKey)), "opening condition persisted after refresh");
     assert.equal(await page.evaluate("("+useScope+")?.value"),"activity");
+    assert.deepEqual(await page.evaluate(focusAnswers+".map(n=>n.checked)"),[true,false]);
+    assert.equal(await page.evaluate(saveMinutes+".value"),"2");
     await click("Módosítások mentése");
     await until(()=>page.evaluate("!document.querySelector('form')"),"opening condition saved again");
     const quickSite = async host => {
@@ -666,6 +720,7 @@ async function until(fn, label, timeout = 25000) {
       mobile: false,
     });
     await shot("focus-en-1000");
+    await checkFocusList('members-en-1000');
     await click("Budgets");
     await shot("budgets-en-1000");
     await click("Notifications");
@@ -750,6 +805,7 @@ async function until(fn, label, timeout = 25000) {
         dashboard: true,
         navigation: true,
         focus_save: true,
+        focus_list_scroll: true,
         focus_start_stop: true,
         notification_save: true,
         settings_save: true,

@@ -1,8 +1,23 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {siteDecision,focusRules,redirectTarget}=require('../gametime/browser_extension/policy.js');
+const {siteDecision,focusRules,redirectTarget,choicePolicy,choiceCoverKeys}=require('../gametime/browser_extension/policy.js');
 const base={active:false,mode:'blocklist',block:[],allow:[]};
 const entry={key:'a',name:'Fixture',domains:['example.com'],all:false,kind:'cover',minutes:3,grant:null};
+test('focus answer only lifts the matching host and tab, never an independent cover',()=>{
+  const host='example.com';
+  const p={...base,active:true,block:[host,'other.test'],without_focus:base,
+    choice_rules:[{domains:[host],focus:true}],choiceGrants:[{host,keys:['@focus'],tabId:74}]};
+  assert.deepEqual(choiceCoverKeys(host,p),['@focus']);
+  assert.equal(siteDecision(host,p).kind,'cover');
+  assert.equal(siteDecision(host,choicePolicy(p,['@focus'],host)).kind,'');
+  assert.equal(siteDecision('other.test',choicePolicy(p,['@focus'],'other.test')).kind,'cover');
+  assert.deepEqual(focusRules(p).filter(r=>r.action.type==='allow' && r.condition.tabIds).map(r=>r.condition.tabIds),[[74]]);
+  p.restrictions=[entry];
+  assert.equal(siteDecision(host,choicePolicy(p,['@focus'],host)).kind,'cover');
+  assert.equal(focusRules(p).some(r=>r.action.type==='allow' && r.condition.tabIds),false);
+  p.restrictions=[];p.choice_rules[0].focus=false;
+  assert.equal(siteDecision(host,choicePolicy(p,['@focus'],host)).kind,'cover');
+});
 test('custom restriction works independently of focus and covers subdomains',()=>{
   const p={...base,restrictions:[entry]};
   assert.equal(siteDecision('video.example.com',p).kind,'cover');

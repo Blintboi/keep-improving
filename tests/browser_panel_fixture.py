@@ -51,11 +51,12 @@ try:
     executable=str(Path(os.environ['WINDIR'])/'System32/notepad.exe')
     control.library.activity_add(dict(kind='app',value=executable))
     control.library.activity_add(dict(kind='site',value='example.com'))
-    app.focus.configure(replace(app.focus.settings,block_apps=[executable],block_sites=['example.com']))
+    focus_sites=['example.com']+[f'site{i:02d}.example.com' for i in range(25)]
+    app.focus.configure(replace(app.focus.settings,block_apps=[executable],block_sites=focus_sites))
     case.requests=[];case.replies=[]
     case.enterContext(patch('gametime.notification_applications.choices',return_value=[(executable,'Notepad')]))
     case.enterContext(patch('gametime.browser_icons.BrowserIcons.fetch',icon_fetch))
-    case.enterContext(IconTests.network(case,{'https://'+host+'/favicon.ico':(png_bytes('#2779b8'),False) for host in ('example.com','youtube.com','chess.com')}))
+    case.enterContext(IconTests.network(case,{'https://'+host+'/favicon.ico':(png_bytes('#2779b8'),False) for host in (*focus_sites,'youtube.com','chess.com')}))
     bridge=BrowserBridge(case.store,port=0,control=control.request);app.browser_bridge=bridge
     control.budget_save(dict(key='fun',kind='group',name='Szabadidő',members=[target('site','youtube.com'),target('site','chess.com')],seconds=3600,enabled=True,overlay=True,days=list(range(7)),usage=True,plan=None))
     (report/'fixture.json').write_text(json.dumps(dict(port=bridge.port,token=bridge.token,profile=str(case.base))),encoding='utf-8')

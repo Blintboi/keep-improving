@@ -116,9 +116,10 @@ def validate_snapshot(value, group):
         if any(k in value for k in ('budget_unlocks','unlock_progress','unlock_repeats','unlock_cycles','unlock_members','unlock_consumption')):
             from .unlock_sync import restore
             restore(value['scoped_rules_v2'],value)
-        if 'choice_time' in value:
+        if 'choice_time' in value or 'choice_focus' in value:
             from .device_sharing import join_choice_time
-            join_choice_time(value['scoped_rules_v2'],value['choice_time'])
+            if not isinstance(value.get('choice_focus',{}),dict):raise ValueError()
+            join_choice_time(value['scoped_rules_v2'],value.get('choice_time',{}),focus=value.get('choice_focus',{}))
         if 'todos' in value or 'todo_recurrence' in value:
             from .todos import snapshot_records
             snapshot_records(value)
@@ -275,9 +276,11 @@ class StatisticsData:
             from .todos import Todos
             value.update(Todos(self.store,group).snapshot())
             from .device_sharing import snapshot as shared_snapshot,legacy_payload,split_choice_time,choice_options
-            value['scoped_rules_v2'],exemptions=split_choice_time(shared_snapshot(self.store,settings))
+            focus_choices={}
+            value['scoped_rules_v2'],exemptions=split_choice_time(shared_snapshot(self.store,settings),focus_choices)
             if any(any(choice_options(r)) for r in value['scoped_rules_v2']['records'].values()):
                 value['choice_time']=exemptions
+                value['choice_focus']=focus_choices
             from .unlock_sync import export
             export(self.store,settings,value)
             value['scoped_rules']=legacy_payload(value['scoped_rules_v2'])
@@ -369,11 +372,12 @@ class StatisticsData:
                 from .device_sharing import merge
                 from .device_sharing import join_choice_time
                 payload=value.get('scoped_rules_v2',value.get('scoped_rules'))
-                if 'choice_time' in value:payload=join_choice_time(payload,value['choice_time'])
+                if 'choice_time' in value or 'choice_focus' in value:
+                    payload=join_choice_time(payload,value.get('choice_time',{}),focus=value.get('choice_focus',{}))
                 from .unlock_sync import restore,accept
                 if 'budget_unlocks' in value:payload=restore(payload,value)
                 merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value,legacy_unlock='budget_unlocks' not in value,legacy_repeat='unlock_repeats' not in value,
-                      legacy_consumption='unlock_consumption' not in value)
+                      legacy_consumption='unlock_consumption' not in value,legacy_choice_focus='choice_focus' not in value)
                 if 'budget_unlocks' in value:accept(self.store,group,value['device'],value.get('unlock_progress',[]),value)
             self.store.db.execute('DELETE FROM statistics_remote WHERE group_id=? AND device_id=?', key)
             self.store.db.executemany('INSERT INTO statistics_remote VALUES (?,?,?,?,?,?,?)',

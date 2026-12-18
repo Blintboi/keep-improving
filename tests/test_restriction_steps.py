@@ -204,6 +204,47 @@ class StepsTests(unittest.TestCase):
         self.engine.finish_grant('budget',self.subject,'123:456')
         self.assertEqual(self.engine.action('budget',self.subject,'124:789'),'close')
 
+    def test_break_save_is_per_occurrence_and_never_promises_a_close(self):
+        pause=step('break',60,break_mode='cover',break_minutes=2)
+        pause['targets']={'app':{'extension_minutes':1},'site':{'extension_minutes':2}}
+        self.plan.update(close_confirmed=False,extension_minutes=0,steps=[pause])
+        validate_plans(self.plans)
+        self.update(60,1000,limit=600)
+        self.assertEqual(self.engine.allowance(['budget'],self.subject),1)
+        self.assertEqual(self.engine.allowance(['budget'],'site:'),2)
+        stale=RestrictionState(self.store)
+        stale.update(self.day,1000,[Budget('budget','Fixture',600,60,())],self.plans)
+        self.assertEqual(self.engine.extend(['budget'],self.subject,'1:2'),1060)
+        self.assertIsNone(stale.extend(['budget'],self.subject,'1:2'))
+        self.engine=RestrictionState(self.store); self.update(65,1020,limit=600)
+        self.assertEqual(self.engine.action('budget',self.subject,'1:2'),'')
+        self.assertEqual(self.engine.action('budget',self.subject,'2:3'),'cover')
+        self.assertEqual(self.engine.action('budget','site:example.com'),'cover')
+        self.assertFalse(self.engine.rows['budget']['used_extension'])
+        self.update(70,1060,limit=600)
+        self.assertEqual(self.engine.action('budget',self.subject,'1:2'),'cover')
+        self.assertEqual(self.engine.break_remaining('budget',self.subject),120)
+        self.assertIsNone(self.engine.extend(['budget'],self.subject,'1:2'))
+        self.update(70,1180,limit=600)
+        self.assertEqual(self.engine.action('budget',self.subject,'1:2'),'')
+        self.update(130,1240,limit=600)
+        self.assertEqual(self.engine.allowance(['budget'],self.subject),1)
+
+    def test_break_save_cannot_override_new_hard_limit_or_extend_different_tab(self):
+        pause=step('break',60,break_mode='cover',break_minutes=2)
+        pause['targets']={'site':{'extension_minutes':2}}
+        self.plan.update(steps=[pause,step('cover',90,usage=True)])
+        self.update(60,1000,limit=600)
+        subject='site:fixture.org:first'
+        self.assertEqual(self.engine.extend(['budget'],subject),1120)
+        self.update(80,1020,limit=600)
+        self.assertEqual(self.engine.action('budget',subject),'')
+        self.assertEqual(self.engine.action('budget','site:fixture.org:other'),'cover')
+        self.assertEqual(self.engine.allowance(['budget'],'site:'),0)
+        self.update(90,1030,limit=600)
+        self.assertEqual(self.engine.action('budget',subject),'cover')
+        self.assertEqual(self.engine.allowance(['budget'],subject),3)
+
     def test_closing_break_offers_save_time_once_and_releases_after_break(self):
         self.plan.update(extension_minutes=1,steps=[step('break',60,usage=True,break_mode='close',break_minutes=2)])
         self.update(60,1000,limit=500)

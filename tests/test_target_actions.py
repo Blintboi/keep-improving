@@ -87,6 +87,21 @@ class TargetInterfaceTests(unittest.TestCase):
         editor.replace_members(rule,[target('game',self.games[0].id)])
         self.assertEqual(set(editor.steps.cards[0].targets),{'app'})
 
+    def test_break_save_controls_reopen_without_close_consent(self):
+        editor,card=self.mixed(); key=editor.current; card.kind.setCurrentIndex(card.kind.findData('break'))
+        app,site=card.targets['app'],card.targets['site']
+        for target,minutes in ((app,1),(site,3)):
+            target.break_mode.setCurrentIndex(target.break_mode.findData('cover'))
+            self.assertFalse(target.allowance.isHidden())
+            target.extra.setValue(minutes)
+            self.assertFalse(target.needs_consent())
+        self.app.save_budgets(); self.assertFalse(self.app.budget_error.text())
+        saved=self.store.settings().restriction_plans[key]
+        self.assertFalse(saved['close_confirmed'])
+        editor.show_editor(key); card=editor.steps.cards[0]
+        self.assertEqual(card.targets['app'].extra.value(),1)
+        self.assertEqual(card.targets['site'].extra.value(),3)
+
     def test_mixed_break_controls_save_independent_modes_and_lengths(self):
         editor,card=self.mixed(); key=editor.current; card.kind.setCurrentIndex(card.kind.findData('break'))
         app,site=card.targets['app'],card.targets['site']

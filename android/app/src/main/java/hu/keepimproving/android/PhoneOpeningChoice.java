@@ -22,6 +22,10 @@ final class PhoneOpeningChoice {
     private static final Map<String,Answer> answers=new HashMap<>();
     private static final Map<String,Long> free=new HashMap<>();
     private static Question pending;
+    private static boolean focusApp,focusSite,focusDenied;
+    static boolean allowsFocus(boolean appBlocked,boolean siteBlocked){
+        return !focusDenied&&(!appBlocked||focusApp)&&(!siteBlocked||focusSite);
+    }
     private static JSONObject pendingRule,pendingStep;
 
     static void schema(SQLiteDatabase db){
@@ -43,6 +47,7 @@ final class PhoneOpeningChoice {
             String id=row.optString("id"),label=row.optString("label");
             if(!id.matches("[A-Za-z0-9_-]{1,64}")||!ids.add(id)||!(row.opt("label") instanceof String)
                ||label.isBlank()||label.length()>120||label.indexOf('\0')>=0||!row.has("limit")
+               ||row.has("allow_focus")&&!(row.opt("allow_focus") instanceof Boolean)
                ||row.has("count_time")&&!(row.opt("count_time") instanceof Boolean))throw new IllegalArgumentException("option");
             if(!row.isNull("limit"))PhoneRules.bounded(row,"limit",1,10000);
         }
@@ -63,6 +68,7 @@ final class PhoneOpeningChoice {
     private static long observedVisit;
     static void begin(String nextPkg,String nextHost,boolean panel,long visitNumber){
         pending=null;pendingRule=null;pendingStep=null;
+        focusApp=focusSite=focusDenied=false;
         if(panel)return;
         free.clear();
         if(nextPkg.equals(pkg)&&nextHost.equals(host)&&observedVisit==visitNumber)return;
@@ -107,6 +113,9 @@ final class PhoneOpeningChoice {
         return consider(store,rule,activePkg,game,activeHost,day,now,duringBreak,false);
     }
     static boolean consider(PhoneStore store,JSONObject rule,String activePkg,boolean game,String activeHost,String day,long now,boolean meteredLocked,boolean timeUsed){
+        return consider(store,rule,activePkg,game,activeHost,day,now,meteredLocked,timeUsed,false);
+    }
+    static boolean consider(PhoneStore store,JSONObject rule,String activePkg,boolean game,String activeHost,String day,long now,boolean meteredLocked,boolean timeUsed,boolean focusOnly){
         String site=BraveSiteTracker.matchingSite(store,rule,activeHost);
         String subject=!site.isEmpty()?"site:"+site:PhoneRules.matches(rule,activePkg,game)?"app:"+activePkg:"";
         String budget=rule.optString("id");
@@ -129,18 +138,23 @@ final class PhoneOpeningChoice {
             JSONArray options=spec.optJSONArray("options");List<Option> rows=new ArrayList<>();boolean accepted=false,anyFree=false;
             for(int j=0;j<options.length();j++){
                 JSONObject option=options.optJSONObject(j);String oid=option.optString("id");boolean counts=option.optBoolean("count_time",true);
+                if(focusOnly&&!option.optBoolean("allow_focus"))continue;
                 anyFree|=!counts;
                 if(answer!=null&&oid.equals(answer.option())&&(!meteredLocked||!counts)){
                     accepted=true;
                     if(!counts){free.merge(budget,answer.since(),Math::min);exempt=true;}
                 }
-                String missing=(answer==null||meteredLocked)&&UnlockCycle.answer(step,oid).equals(UnlockCycle.repeat(rule))
+                String missing=(answer==null||meteredLocked||focusOnly&&!oid.equals(answer.option()))&&UnlockCycle.answer(step,oid).equals(UnlockCycle.repeat(rule))
                     ?UnlockCycle.pending(store,rule,now,spec,subject):"";
                 rows.add(new Option(oid,option.optString("label"),remaining(store,rule,step,day,subject,spec,option),option.optLong("limit",-1),counts,meteredLocked&&counts,timeUsed&&counts,missing));
             }
+            if(focusOnly){
+                if(rows.isEmpty()||meteredLocked&&!anyFree){focusDenied=true;continue;}
+                if(site.isEmpty())focusApp=true;else focusSite=true;
+            }
             if(meteredLocked&&!anyFree)continue;
             if(!accepted&&pending==null){
-                if(answer!=null)token+=":break";
+                if(answer!=null)token+=":switch:"+answer.since();
                 pendingRule=rule;pendingStep=step;
                 pending=new Question(budget,id,activePkg,subject,day,token,rule.optString("name"),spec.optString("question"),List.copyOf(rows));
             }

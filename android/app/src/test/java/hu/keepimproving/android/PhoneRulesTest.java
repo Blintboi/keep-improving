@@ -11,6 +11,26 @@ public class PhoneRulesTest {
     final long now=time("2026-11-04T12:00:00+01:00");
     JSONObject budget()throws Exception{return PhoneRules.budget().put("name","Games").put("category","games");}
     PhoneRules.Result run(JSONObject b,JSONObject s,long used,long at,List<PhoneRules.Notice> out){return PhoneRules.evaluate(b,s,used,at,0,zone,true,out);}
+    @Test public void saveBeforeBreakSurvivesRestartAndAppliesOnceToOneSite()throws Exception{
+        JSONObject rule=budget(),state=new JSONObject();
+        rule.getJSONArray("steps").put(PhoneRules.step().put("kind","break").put("minutes",1).put("duration",2).put("breakSave",1));
+        List<PhoneRules.Notice> notices=new ArrayList<>();
+        String site="brave:example.org";
+        assertTrue(run(rule,state,60000,now,notices).pause());
+        assertTrue(PhoneRules.saveBreak(rule,state,now,site,1));
+        state=new JSONObject(state.toString());
+        assertFalse(PhoneRules.saveBreak(rule,state,now+1,site,1));
+        assertEquals(-1,PhoneRules.breakOffer(rule,state,now+1,site));
+        assertEquals(0,PhoneRules.breakOffer(rule,state,now+1,"brave:example.com"));
+        assertEquals(now+60000,run(rule,state,60000,now+1,notices).next());
+        assertEquals(0,PhoneRules.breakOffer(rule,state,now+60000,site));
+        assertEquals(now+180000,run(rule,state,70000,now+60000,notices).until());
+        assertEquals(1,notices.size());
+        assertFalse(state.optBoolean("usedAllowance"));
+        assertFalse(run(rule,state,70000,now+180000,notices).pause());
+        assertTrue(run(rule,state,130000,now+240000,notices).pause());
+        assertEquals(1,PhoneRules.breakOffer(rule,state,now+240000,site));
+    }
     @Test public void zeroBudgetBlocksWithoutExpiryNoticeOrAllowance()throws Exception {var b=budget().put("minutes",0).put("block",false);var state=new JSONObject();var notices=new ArrayList<PhoneRules.Notice>();assertTrue(run(b,state,0,now,notices).blocked());assertFalse(run(b,state,0,now,notices).allowance());assertTrue(notices.isEmpty());}
     @Test public void zeroWebsiteBudgetDoesNotAnnounceExpiryOnRenewal()throws Exception {
         var b=PhoneRules.budget().put("name","Blocked Sites").put("_shared","sites")

@@ -1,8 +1,8 @@
 const hu = {title:'Korlátozás aktív.', desktop:'Indítsd el a Keep Improving asztali alkalmazást a megnyitás céljának kiválasztásához.', extra:n=>`Még ${n} perc`, back:'Visszatérés az oldalra',
-  pause:t=>`Szünetből hátra: ${t}`, once:'Ez a hosszabbítás keretenként naponta egyszer kérhető.', error:'Most nem oldható fel. Ellenőrizd a figyelőben.',
+  pause:t=>`Szünetből hátra: ${t}`, onceBreak:'Egyszer kérhetsz mentési időt. Utána indul a teljes szünet.', once:'Ez a hosszabbítás keretenként naponta egyszer kérhető.', error:'Most nem oldható fel. Ellenőrizd a figyelőben.',
   generic:'Ezt az oldalt aktív fókusztiltás vagy kerethez tartozó szabály korlátozza.'};
 const en = {title:'Restriction active.', desktop:'Start the Keep Improving desktop application to choose why you are opening this website.', extra:n=>`Another ${n} minutes`, back:'Return to the website',
-  pause:t=>`Break remaining: ${t}`, once:'This allowance is available once per budget per day.', error:'Cannot unlock now. Check the monitor.',
+  pause:t=>`Break remaining: ${t}`, onceBreak:'You can request save time once. The full break starts afterwards.', once:'This allowance is available once per budget per day.', error:'Cannot unlock now. Check the monitor.',
   generic:'A focus rule or budget action restricts this website.'};
 let text=hu, rendered='', refreshing=null, choosing=false;
 function showChoice(value) {
@@ -58,7 +58,7 @@ async function readStatus() {
   showChoice(state?.choice);
   const once = document.getElementById('once');
   once.hidden = !(state?.minutes > 0);
-  once.textContent = once.hidden ? '' : text.once;
+  once.textContent = once.hidden ? '' : state.break_until ? text.onceBreak : text.once;
   const status = document.getElementById('status');
   const remaining = Math.max(0, Math.ceil((state?.break_until || 0) - Date.now()/1000));
   if (remaining) { status.textContent = text.pause(`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`); status.dataset.breakCountdown = 'true'; }

@@ -394,10 +394,14 @@ class StepsInterfaceTests(unittest.TestCase):
         self.app.save_budgets(); self.assertTrue(self.app.budget_error.text())
         card.consent.setChecked(True); self.app.save_budgets()
         self.assertEqual(self.store.settings().restriction_plans['shared-games']['steps'][0]['break_mode'],'close')
-        self.assertEqual(self.store.settings().restriction_plans['shared-games']['extension_minutes'],4)
+        saved=self.store.settings().restriction_plans['shared-games']
+        self.assertEqual(saved['steps'][0]['targets']['app']['extension_minutes'],4)
+        self.assertEqual(saved['extension_minutes'],0,'a break must not enable the daily save-and-close allowance')
         editor.show_editor('shared-games'); card=blocks.cards[0]
         self.assertEqual(card.extra.value(),4); self.assertFalse(card.allowance.isHidden())
-        card.break_mode.setCurrentIndex(card.break_mode.findData('cover')); self.assertTrue(card.allowance.isHidden())
+        card.break_mode.setCurrentIndex(card.break_mode.findData('cover'))
+        self.assertFalse(card.allowance.isHidden()); self.assertTrue(card.consent.isHidden())
+        self.assertEqual(card.extra.value(),4)
 
     def test_previous_close_action_can_configure_save_time_on_its_card(self):
         plan=new_plan(); plan.update(close_confirmed=True,steps=[step('close',60,usage=True)])
@@ -456,6 +460,27 @@ class StepsInterfaceTests(unittest.TestCase):
         self.assertEqual(len(entries),1); self.assertEqual(entries[0]['kind'],'cover'); self.assertEqual(entries[0]['minutes'],0); self.assertEqual(entries[0]['break_until'],1120)
         runtime.state.update('2026-10-30',1120,[budget],{key:plan})
         self.assertEqual(runtime.browser_policy({})['restrictions'],[])
+
+    def test_site_break_save_is_tab_specific_and_defers_the_full_break(self):
+        from gametime.restriction_policy import Budget
+        from gametime.wellbeing import target
+        runtime=self.app.restrictions; plan=new_plan()
+        pause=step('break',60,usage=True,break_mode='cover',break_minutes=2)
+        pause['targets']={'site':{'extension_minutes':1}}
+        plan['steps']=[pause]
+        budget=Budget('site','Fixture',1000,60,(target('site','example.com'),))
+        def policy(now):
+            runtime.state.update('2026-10-30',now,[budget],{'site':plan})
+            return runtime.browser_policy({})['restrictions']
+        self.assertEqual(policy(1000)[0]['minutes'],1)
+        subject='site:example.com:'+'a'*32
+        self.assertEqual(runtime.state.extend(['site'],subject),1060)
+        entry=policy(1030)[0]
+        self.assertEqual(entry['grant'],dict(subject=subject,until=1060))
+        self.assertEqual(entry['minutes'],0)
+        self.assertEqual(entry['break_until'],1180)
+        self.assertIsNone(policy(1060)[0]['grant'])
+        self.assertEqual(policy(1180),[])
 
     def test_site_break_redirect_requires_and_persists_a_valid_address(self):
         from gametime.wellbeing import target

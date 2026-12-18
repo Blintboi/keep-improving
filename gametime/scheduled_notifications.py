@@ -1,5 +1,6 @@
 """Local notification triggers, queued until their complete UI can be presented."""
 import math
+import ntpath
 from .tracker import Alert
 from .quota import current_day
 from .notification_rules import items as rule_items,validate_item,title,message,needs_interaction
@@ -45,6 +46,22 @@ def triggered(app,item,current,day):
     return total>=plan.limit_seconds and (trigger!='session' or bool(app.tracker.identity))
 
 
+def skip_in_foreground(item,current):
+    action=item['action']
+    if action.get('kind')!='app' or action.get('notify_in_foreground',True): return False
+    # Match the executable chosen for this button, not other installations
+    # with the same filename. The tracker already sampled the active window.
+    def key(path):
+        return ntpath.normcase(ntpath.normpath(path)).removeprefix('\\\\?\\')
+    return bool(current.path) and key(current.path)==key(action['path'])
+
+
+def finish_occurrence(app,day,key,item):
+    if item['trigger']=='startup': app._notification_startup_shown.add(item['id'])
+    else: app.store.mark_alert(day,(key,)); app._scheduled_delivered.add(key)
+    if item['trigger']=='active_pc':app._active_reminders.flush()
+
+
 def tick(app,current):
     if not hasattr(app,'_notification_startup_ids'): initialize_startup(app)
     day=current_day(app.settings,current.wall).isoformat()
@@ -73,7 +90,15 @@ def tick(app,current):
         if ((item['trigger']=='startup' or key not in app._scheduled_delivered) and key not in queued
                 and triggered(app,item,current,day)):
             pending.append((key,item)); queued.add(key)
-    if not current.interactive or app.popup_window or not pending: return
+    if not current.interactive or not pending: return
+    # Check every due item, including ones waiting behind another popup or
+    # a fullscreen app. A skipped occurrence must not reappear on Alt+Tab.
+    for index in range(len(pending)-1,-1,-1):
+        key,item=pending[index]
+        if skip_in_foreground(item,current):
+            finish_occurrence(app,day,key,item)
+            pending.pop(index)
+    if app.popup_window or not pending: return
     key,item=pending[0]
     remaining=None
     if item['template']:
@@ -91,7 +116,5 @@ def tick(app,current):
     else:
         delivered=app.popup(alert)
     if delivered:
-        if item['trigger']=='startup': app._notification_startup_shown.add(item['id'])
-        else: app.store.mark_alert(day,(key,)); app._scheduled_delivered.add(key)
-        if item['trigger']=='active_pc':app._active_reminders.flush()
+        finish_occurrence(app,day,key,item)
         pending.pop(0)

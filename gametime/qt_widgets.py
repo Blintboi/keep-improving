@@ -176,6 +176,14 @@ class HelpText(Disclosure):
 
 def help_text(text,role=None):return HelpText(text)
 
+# Keep dense activity lists readable, with the same checkboxes in each picker.
+ACTIVITY_LIST_STYLE = """
+QListWidget::item { padding: 7px 10px; margin: 1px 3px; }
+QListWidget::indicator {width:17px;height:17px;border:1px solid #607c77;border-radius:4px;background:#172227;}
+QListWidget::indicator:checked {background:#7de5bf;border-color:#7de5bf;}
+"""
+
+
 def panel(name='Panel'):
     widget=QFrame(); widget.setObjectName(name)
     return widget

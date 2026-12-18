@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout,QHBoxLayout,QListWidget,QListWidgetItem,QFileDialog
 from .qt_translation import QLineEdit
-from .qt_widgets import label,button
+from .qt_widgets import ACTIVITY_LIST_STYLE,label,button
 from .notification_applications import choices
 from .notification_rules import executable
 from pathlib import Path
@@ -14,7 +14,7 @@ def choose(app,current,accept):
     box=QVBoxLayout(dialog); box.setContentsMargins(24,22,24,22); box.setSpacing(12)
     note=label(t('Choose a detected or registered application. Search by name or path.'),'muted'); note.setWordWrap(True); box.addWidget(note)
     search=QLineEdit(); search.setPlaceholderText(t('Search applications…')); search.setAccessibleName(t('Search applications…')); box.addWidget(search)
-    listing=QListWidget(); listing.setAccessibleName(t('Applications')); listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); box.addWidget(listing,1)
+    listing=QListWidget(); listing.setStyleSheet(ACTIVITY_LIST_STYLE); listing.setAccessibleName(t('Applications')); listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); box.addWidget(listing,1)
     chosen=None
     for path,name in choices(app,current):
         item=QListWidgetItem(name); item.setData(Qt.UserRole,path); item.setToolTip(path); listing.addItem(item)

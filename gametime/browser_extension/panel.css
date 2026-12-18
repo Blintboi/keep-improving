@@ -1402,7 +1402,7 @@ nav {
   margin: 8px 0 0;
 }
 .focus-members {
-  max-height: 155px;
+  max-height: min(52vh, 580px);
   overflow: auto;
   margin-top: 8px;
 }
@@ -1412,8 +1412,9 @@ nav {
   border: 0;
   text-align: left;
   background: transparent;
-  padding: 11px 12px;
-  margin: 2px 0;
+  padding: 6px 10px;
+  margin: 1px 0;
+  overflow-wrap: anywhere;
   font-weight: 400;
 }
 .dashboard button.focus-member[aria-selected="true"] {

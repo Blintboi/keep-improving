@@ -65,11 +65,9 @@ def read(store):
                 # Unselected application paths are valid unapplied drafts too.
                 from .notification_rules import validate_action
                 action=item.get('action',{'kind':'none'})
-                if isinstance(action,dict) and action.get('kind')=='app':
-                    if set(action)!={'kind','path'} or not isinstance(action['path'],str) or len(action['path'])>32767: return {}
-                elif isinstance(action,dict) and action.get('kind')=='pomodoro' and type(action.get('work')) is int and action['work']==0:
+                if isinstance(action,dict) and action.get('kind')=='pomodoro' and type(action.get('work')) is int and action['work']==0:
                     validate_action(dict(action,work=1))  # Preserve an incomplete duration until Save validates it.
-                else: validate_action(action)
+                else: validate_action(action,draft=True)
                 check=dict(item,title='Draft',text='Draft',icon='',action={'kind':'none'})
                 extra=check.get('additional_minutes')
                 if isinstance(extra,list) and len(extra)<=99 and all(type(m) is int for m in extra):

@@ -111,7 +111,7 @@ function isRedirectLanding(record, url) {
 let choiceAccess=null;
 function tabDecision(tabId,host,token='') {
   return siteDecision(host, choiceAccess?.tabId===tabId && choiceAccess.host===host
-    ? choicePolicy(policy,choiceAccess.keys) : policy,token);
+    ? choicePolicy(policy,choiceAccess.keys,host) : policy,token);
 }
 function blockedHost(tab) {
   const record=tab && blockedTabs[tab.id];
@@ -142,7 +142,7 @@ function setPolicy(next) {
 
 function purposeOnly(host,policy,token='') {
   const covers=choiceCoverKeys(host,policy);
-  return covers.length && !siteDecision(host,choicePolicy(policy,covers),token).kind ? covers : [];
+  return covers.length && !siteDecision(host,choicePolicy(policy,covers,host),token).kind ? covers : [];
 }
 
 async function grantChoiceAccess(tab,host,token,keys) {
@@ -408,7 +408,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const still=await activeTab();
           if(result && sameCover(still,current.id,record) && !result.blocked) {
             if(result.choice && message.action==='status')return {...decision,ok:true,language,key:record.token,choice:result.choice};
-            if(!result.choice && await grantChoiceAccess(still,record.host,record.token,result.unmetered || [])) {
+            if(!result.choice && await grantChoiceAccess(still,record.host,record.token,result.access || result.unmetered || [])) {
               await restoreReleasedTabs();
               return {ok:true,language,returning:true};
             }

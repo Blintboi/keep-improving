@@ -44,6 +44,16 @@ class ActiveReminders(unittest.TestCase):
     def use(self,seconds):
         for _ in range(seconds):self.sample(1)
 
+    def test_foreground_skip_keeps_the_next_repeat(self):
+        path=r'C:\Music\Piano.exe'
+        action=dict(kind='app',path=path,notify_in_foreground=False)
+        self.app.settings=replace(self.settings,scheduled_notifications=[reminder(active_minutes=1,action=action)])
+        self.sample(); self.use(59); self.sample(1,path=path)
+        self.app.popup.assert_not_called()
+        self.assertFalse(self.app._scheduled_pending)
+        self.use(59); self.app.popup.assert_not_called()
+        self.sample(1); self.app.popup.assert_called_once()
+
     def test_hourly_all_apps_and_new_session_after_ten_minutes(self):
         self.sample();self.use(3000)
         for idle in range(1,601):self.sample(1,idle)

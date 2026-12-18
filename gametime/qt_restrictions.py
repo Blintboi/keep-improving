@@ -121,7 +121,7 @@ class RestrictionRuntime:
     def save_remaining(self, path):
         now=self.state.now+max(0,time.monotonic()-getattr(self,'prepared_at',time.monotonic()))
         identity=self.current.identity if self.current and app_key(self.current.path)==app_key(path) else None
-        grants=[self.state.grant(key,'app:'+app_key(path),identity) for key in self.state.budgets]
+        grants=[self.state.grant(key,'app:'+app_key(path),identity) or self.state.break_grant(key,'app:'+app_key(path),identity) for key in self.state.budgets]
         deadlines=[g['until'] for g in grants if g and g['until']>now]
         return max(0,min(deadlines)-now) if deadlines else None
 
@@ -134,9 +134,9 @@ class RestrictionRuntime:
         return bool(atom and any(budget.locked and applies(budget.members,atom,boundaries=self.app.settings.budget_site_boundaries)
                                  for budget in self.state.budgets.values()))
 
-    def legacy_block(self, atom, permitted=()):
+    def legacy_block(self, atom, permitted=(), *, check_focus=True):
         app = self.app
-        if app.focus.restricting and (app.focus_application_blocked(atom[1],atom[0]) or
+        if check_focus and app.focus.restricting and (app.focus_application_blocked(atom[1],atom[0]) or
                 app.focus.settings.site_blocked(atom[2],app.settings.wellbeing_rules)):
             return True
         from .session_choices import purpose_limit
@@ -233,7 +233,7 @@ class RestrictionRuntime:
             native_keys=self.state.dominant(native_keys,target_subject,identity)
             actions = {key: self.state.action(key, target_subject,identity) for key in native_keys}
             active = [key for key, action in actions.items() if action]
-            grant = [self.state.grant(key, target_subject,identity) for key in native_keys]
+            grant = [self.state.grant(key, target_subject,identity) or self.state.break_grant(key,target_subject,identity) for key in native_keys]
             if not active and not any(grant): self.targets.pop(identity, None); continue
             if any(actions[k] == 'minimize' for k in active) and all(actions[k] == 'minimize' for k in active):
                 foreground=current.identity==identity
@@ -400,11 +400,16 @@ class RestrictionRuntime:
                                if step['kind']=='redirect' or step['kind']=='break' and step['break_mode']=='redirect'),None)
                 if redirect is not None: entry['redirect_url']=redirect
             remaining=self.state.break_remaining(key,'site:')
-            if remaining and is_break: entry['break_until']=self.state.now+remaining
+            if remaining and is_break:
+                entry['break_until']=self.state.now+remaining
+                entry['grant']=self.state.break_grant(key,'site:') or grant
             entries.append(entry)
         from .browser_choices import rules as choice_rules
         policy.update(restriction_version=1, restrictions=entries, language=self.app.settings.language, lease_seconds=30,
                       choice_rules=choice_rules(self))
+        if any(rule.get('focus') for rule in policy['choice_rules']) and self.app.focus.restricting:
+            from .browser_choices import without_focus
+            policy['without_focus']=without_focus(self.app)
         # An unpacked extension can keep its old worker after a desktop upgrade.
         # Zero budgets have no exceptions, so the original blocking protocol can
         # enforce them too, including on an already-open tab. Never activate

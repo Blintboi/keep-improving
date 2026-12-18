@@ -211,24 +211,30 @@ class SharedDeviceTests(unittest.TestCase):
     def test_choice_time_survives_old_phone_edits_and_can_be_enabled_again(self):
         from gametime.restriction_policy import new_plan,step
         from gametime.session_choices import defaults
-        self.share();value=defaults();value['options'][0]['count_time']=False
+        self.share();value=defaults();value['options'][0].update(count_time=False,allow_focus=True)
         why=step('notify',2,popup=True);why.update(time_mode='sessions',session_choice=value)
         self.a.save_settings(replace(self.a.settings(),restriction_plans={'shared-games':dict(new_plan(),steps=[why])}))
         snapshot=self.transfer(0,1)
         shared=next(iter(snapshot['choice_time']))
         portable=snapshot['scoped_rules_v2']['records'][shared]
         self.assertNotIn('count_time',portable['value']['plan']['steps'][0]['session_choice']['options'][0])
+        self.assertNotIn('allow_focus',portable['value']['plan']['steps'][0]['session_choice']['options'][0])
+        self.assertEqual(snapshot['choice_focus'][shared][why['id']],[value['options'][0]['id']])
         def work(store):
             plan=next(iter(store.settings().restriction_plans.values()))
             return plan['steps'][0]['session_choice']['options'][0]
         self.assertIs(work(self.b)['count_time'],False)
-        legacy=self.data[1].snapshot(CODE,'Phone');legacy.pop('choice_time')
+        self.assertTrue(work(self.b)['allow_focus'])
+        legacy=self.data[1].snapshot(CODE,'Phone');legacy.pop('choice_time');legacy.pop('choice_focus')
         row=legacy['scoped_rules_v2']['records'][shared];row['clock']+=100;row['value']['seconds']=3700
         self.data[0].ingest(legacy,CODE);sharing.apply(self.a)
         self.assertEqual(self.a.settings().limit_seconds,3700);self.assertIs(work(self.a)['count_time'],False)
-        settings=self.a.settings();settings.restriction_plans['shared-games']['steps'][0]['session_choice']['options'][0].pop('count_time')
+        self.assertTrue(work(self.a)['allow_focus'])
+        settings=self.a.settings();option=settings.restriction_plans['shared-games']['steps'][0]['session_choice']['options'][0]
+        option.pop('count_time');option.pop('allow_focus')
         self.a.save_settings(settings);self.transfer(0,1)
         self.assertTrue(work(self.b).get('count_time',True))
+        self.assertNotIn('allow_focus',work(self.b))
     def test_null_or_legacy_update_keeps_plan_while_accepting_new_limit(self):
         from gametime.restriction_policy import new_plan,step
         self.share()

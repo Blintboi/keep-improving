@@ -14,8 +14,21 @@ def rules(runtime):
         if not any(s.get('session_choice') and s.get('targets',{}).get('site',{}).get('enabled',True) for s in plan.get('steps',())): continue
         domains=[m['value'] for m in budget.members if m['kind']=='site']
         all_sites={'kind':'category','value':'sites'} in budget.members
-        if domains or all_sites: result.append(dict(domains=domains,all=all_sites))
+        if domains or all_sites:
+            rule=dict(domains=domains,all=all_sites)
+            if any(o.get('allow_focus') for s in plan['steps'] if s.get('targets',{}).get('site',{}).get('enabled',True)
+                   for o in s.get('session_choice',{}).get('options',())):
+                rule['focus']=True
+            result.append(rule)
     return result
+
+
+def without_focus(app):
+    # Rebuild the legacy site block separately. An overlapping time limit
+    # must still apply even when a work answer grants a focus exception.
+    base=dict(app.focus.policy(app.settings.wellbeing_rules),active=False,mode='blocklist',allow=[],block=[],wide_block=[])
+    policy=app.wellbeing.policy(base,datetime.now().astimezone(),app.restrictions.delegated_website_rules())
+    return {key:policy[key] for key in ('active','mode','allow','block','wide_block','site_boundaries') if key in policy}
 
 
 def request(app,data,choose=False):
@@ -26,7 +39,12 @@ def request(app,data,choose=False):
     runtime=app.restrictions;runtime.prepare(datetime.now().astimezone());ledger=runtime.choices.ledger
     atom=('','',host);keys=runtime.matching(atom)
     base=app.wellbeing.policy(app.focus.policy(app.settings.wellbeing_rules),datetime.now().astimezone(),runtime.delegated_website_rules())
-    blocked=policy_site_blocked(base,host)
+    focus_only=app.focus.restricting and app.focus.settings.site_blocked(host,app.settings.wellbeing_rules)
+    blocked=policy_site_blocked(without_focus(app) if focus_only else base,host)
+    if focus_only:
+        questions=[step['session_choice'] for key in keys for step in runtime.state.plans[key]['steps']
+                   if step.get('session_choice') and step.get('targets',{}).get('site',{}).get('enabled',True)]
+        if not questions or any(not any(o.get('allow_focus') for o in q['options']) for q in questions): blocked=True
     subject='site:'+host
     covers={key for key in keys if runtime.state.action(key,subject)}
     switchable={key for key in covers if runtime.state.usage_choice_cover(key,subject)}
@@ -42,7 +60,7 @@ def request(app,data,choose=False):
             value=step.get('session_choice')
             if not value or not step.get('targets',{}).get('site',{}).get('enabled',True): continue
             lock=runtime.state.choice_lock(key,'site:'+host,value)
-            q=OpeningQuestion(key,step['id'],budget.day,visit,value,activity,budget.name,lock)
+            q=OpeningQuestion(key,step['id'],budget.day,visit,value,activity,budget.name,lock,focus_only)
             q,answer=ledger.resolve(q,runtime.state.now)
             if answer is not None and not counts_time(value,answer):unmetered.add(key)
             if choose and key==data['budget'] and step['id']==data['step']:
@@ -69,4 +87,6 @@ def request(app,data,choose=False):
                     options=ledger.group_options(group))
     exemptions=sorted(unmetered) if not choice else []
     runtime.choices.remember_web_exemptions(data['browser'],host,token,exemptions)
-    return dict(accepted=accepted,choice=choice,blocked=False,unmetered=exemptions)
+    result=dict(accepted=accepted,choice=choice,blocked=False,unmetered=exemptions)
+    if focus_only and not choice:result['access']=[*exemptions,'@focus']
+    return result

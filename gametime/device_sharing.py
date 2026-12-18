@@ -160,20 +160,28 @@ def choice_options(record):
             yield step['id'],option
 
 
-def split_choice_time(payload):
+def split_choice_time(payload, focus=None):
     """Released v2 readers require the original option shape."""
     compatible=deepcopy(payload); exemptions={}
     for key,record in compatible['records'].items():
         for step,option in choice_options(record):
+            if focus is not None and option.pop('allow_focus',False):
+                focus.setdefault(key,{}).setdefault(step,[]).append(option['id'])
             if not option.pop('count_time',True):
                 exemptions.setdefault(key,{}).setdefault(step,[]).append(option['id'])
     return compatible,exemptions
 
 
-def join_choice_time(payload,exemptions):
-    if not isinstance(exemptions,dict) or exemptions.keys()-payload['records'].keys():
-        raise ValueError('Invalid shared opening choices.')
+def join_choice_time(payload,exemptions,*,focus=None):
     result=deepcopy(payload)
+    _apply_choice_field(result,exemptions,'count_time',False)
+    if focus is not None: _apply_choice_field(result,focus,'allow_focus',True)
+    return result
+
+
+def _apply_choice_field(result,exemptions,field,value):
+    if not isinstance(exemptions,dict) or exemptions.keys()-result['records'].keys():
+        raise ValueError('Invalid shared opening choices.')
     for key,steps in exemptions.items():
         available={(step,o['id']):o for step,o in choice_options(result['records'][key])}
         if not isinstance(steps,dict) or len(steps)>22:raise ValueError('Invalid shared opening choices.')
@@ -181,8 +189,13 @@ def join_choice_time(payload,exemptions):
             if not isinstance(ids,list) or len(ids)>8:raise ValueError('Invalid shared opening choices.')
             for identity in ids:
                 if not isinstance(identity,str) or (step,identity) not in available:raise ValueError('Invalid shared opening choices.')
-                available[step,identity]['count_time']=False
-    return result
+                available[step,identity][field]=value
+
+
+def _keep_focus_options(source, target):
+    enabled={(step,o['id']) for step,o in choice_options(source) if o.get('allow_focus')}
+    for step,option in choice_options(target):
+        if (step,option['id']) in enabled: option['allow_focus']=True
 
 
 def observe(store,s):
@@ -221,11 +234,13 @@ def observe(store,s):
         for id,(kind,native,v) in aliases.items():store.db.execute('''INSERT INTO device_rule_alias VALUES (?,?,?,?,?) ON CONFLICT(connection,id) DO UPDATE SET kind=excluded.kind,native=excluded.native,baseline=excluded.baseline WHERE kind!=excluded.kind OR native!=excluded.native OR baseline!=excluded.baseline''',(connection,id,kind,native,json.dumps(v,ensure_ascii=False)))
 
 
-def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=False,legacy_repeat=False,legacy_consumption=False):
+def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_choice_focus=False,legacy_unlock=False,legacy_repeat=False,legacy_consumption=False):
     validate(payload);connection=scopes.connection(code);records=state(store,connection)
     for id,r in payload['records'].items():
         old=records.get(id)
         if old and old['kind']!=r['kind']:raise ValueError('Shared rule kind changed.')
+        if old and not legacy_choice_focus and (r['clock'],r['device'])==(old['clock'],old['device']):
+            _keep_focus_options(r,old)
         # A legacy relay may have stored this exact revision without the sidecar.
         if (old and (r['clock'],r['device'])==(old['clock'],old['device']) and r['kind']=='budget'
                 and (r['value'] or {}).get('unlock') and old['value'] and 'unlock' not in old['value']):
@@ -257,6 +272,9 @@ def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=Fal
                     and (r['value'] or {}).get('unlock',{}).get('repeat')==prior.get('repeat')):
                 r=deepcopy(r)
                 r['value']['unlock']['consumption']=prior['consumption']
+            if old and legacy_choice_focus:
+                r=deepcopy(r)
+                _keep_focus_options(old,r)
             if old and legacy_choice_time:
                 exempt={(step,o['id']) for step,o in choice_options(old) if not o.get('count_time',True)}
                 r=deepcopy(r)

@@ -69,15 +69,68 @@ class FocusInterfaceTests(unittest.TestCase):
             self.assertGreaterEqual(popup.geometry().top(),below)
             combo.hidePopup()
 
-    def test_focus_list_fits_up_to_three_rows_without_scrollbar(self):
+    def test_short_focus_lists_fit_without_scrollbars(self):
         self.app.show(); self.app.switch_page(4)
         listing=self.app.focus_page.block_lists['site']
-        for count in (1,2,3,4):
+        for count in (1,2,3,4,7):
             sites=[f'example{i}.com' for i in range(count)]
             self.app.focus.configure(replace(self.app.focus.settings,block_sites=sites))
             self.app.focus_page.refresh(force=True); self.pump(.05)
-            self.assertEqual(listing.verticalScrollBar().maximum()>0,count>3)
-            self.assertGreaterEqual(listing.viewport().height(),sum(listing.sizeHintForRow(i) for i in range(min(3,count))))
+            self.assertEqual(listing.verticalScrollBar().maximum(),0)
+            self.assertEqual(listing.viewport().height(),sum(listing.sizeHintForRow(i) for i in range(count)))
+
+    def test_long_focus_list_reveals_before_scrolling_and_resizes_per_tab(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QScrollArea
+        app=self.app; page=app.focus_page; listing=page.block_lists['site']
+        sites=[f'site{i:02d}.example.com' for i in range(25)]
+        app.focus.configure(replace(app.focus.settings,block_sites=sites,block_groups=['apps']))
+        app.resize(1000,700); app.show(); app.switch_page(4); page.refresh(force=True); self.pump()
+        outer=page.findChild(QScrollArea)
+        bar=listing.verticalScrollBar()
+        def wheel():
+            point=listing.viewport().visibleRegion().boundingRect().center()
+            QTest.wheelEvent(app.windowHandle(),listing.viewport().mapTo(app,point),QPoint(0,-120))
+            self.pump(.02)
+        def clipped():
+            return listing.mapTo(outer.viewport(),QPoint()).y()+listing.height()>outer.viewport().height()
+        self.assertTrue(clipped())
+        small=listing.height()
+        self.assertGreaterEqual(listing.viewport().height(),sum(listing.sizeHintForRow(i) for i in range(8)))
+        for _ in range(12):
+            if not clipped(): break
+            wheel()
+            self.assertEqual(bar.value(),0)
+        self.assertFalse(clipped())
+        wheel(); self.assertGreater(bar.value(),0)
+        listing.scrollToBottom(); self.pump()
+        self.assertTrue(listing.viewport().rect().contains(listing.visualItemRect(listing.item(24))))
+        tabs_height=page.rule_tabs.height()
+        page.rule_tabs.setCurrentIndex(2); self.pump()
+        self.assertLess(page.rule_tabs.height(),tabs_height)
+        page.rule_tabs.setCurrentIndex(0); app.resize(1280,920); self.pump()
+        self.assertGreater(listing.height(),small)
+        self.assertGreater(bar.maximum(),0)
+
+    def test_focus_pickers_fit_small_groups_and_show_long_app_lists(self):
+        from PySide6.QtWidgets import QListWidget
+        page=self.app.focus_page; self.app.show(); self.app.switch_page(4)
+        paths=[fr'C:\Apps\app{i}.exe' for i in range(22)]
+        with self.store.db:
+            for path in paths:
+                self.store.db.execute('INSERT INTO activity_items VALUES (?,?,?)',('app',path,path))
+        self.app.focus.configure(replace(self.app.focus.settings,excluded_apps=paths))
+        for open_list in (page.choose_groups,page.choose_detected_applications,page.excluded_apps_dialog):
+            open_list(); dialog=self.app._dialogs[-1]; self.pump()
+            listing=dialog.findChild(QListWidget)
+            self.assertGreaterEqual(listing.count(),3)
+            visible=min(9,listing.count())
+            self.assertGreaterEqual(listing.viewport().height(),sum(listing.sizeHintForRow(i) for i in range(visible)))
+            self.assertEqual(listing.verticalScrollBar().maximum()>0,listing.count()>9)
+            dialog.reject(); self.pump(.02)
+        self.app.set_language('en')
+        self.assertEqual(self.app.nav[4].text(),'Focus mode')
 
     def test_linked_activity_supports_computer_filter_and_colored_chart(self):
         from PySide6.QtCore import Qt

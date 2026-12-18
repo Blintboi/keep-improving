@@ -9,6 +9,20 @@ import java.nio.file.*;
 public class SharedPlanTest {
     JSONObject plan()throws Exception{return new JSONObject().put("version",1).put("extension_minutes",0).put("close_confirmed",false).put("steps",new JSONArray());}
     JSONObject step(String id,String kind,int offset)throws Exception{return new JSONObject().put("id",id).put("kind",kind).put("offset",offset).put("time_mode","usage").put("sound",true).put("popup",true);}
+    @Test public void breakSaveDoesNotChangeOtherPlatformsOrDailyTime()throws Exception{
+        JSONObject plan=plan(),b=PhoneRules.budget();
+        plan.getJSONArray("steps").put(step("pause","break",60).put("break_mode","cover").put("break_minutes",2)
+            .put("targets",new JSONObject().put("site",new JSONObject().put("extension_minutes",2))
+            .put("android",new JSONObject().put("extension_minutes",1))));
+        SharedPlan.apply(b,new JSONObject().put("plan",plan));
+        JSONObject pause=b.getJSONArray("steps").getJSONObject(0);
+        assertEquals(1,pause.getInt("breakSave"));pause.put("breakSave",3);
+        JSONObject out=SharedPlan.export(b);SharedPlan.validate(out);
+        JSONObject targets=out.getJSONArray("steps").getJSONObject(0).getJSONObject("targets");
+        assertEquals(2,targets.getJSONObject("site").getInt("extension_minutes"));
+        assertEquals(3,targets.getJSONObject("android").getInt("extension_minutes"));
+        assertEquals(0,out.getInt("extension_minutes"));
+    }
     @Test public void importedWarningBreakAndRestrictionUseSharedThresholds()throws Exception{
         JSONObject p=plan();p.getJSONArray("steps").put(step("warning","notify",60)).put(step("pause","break",120).put("break_mode","cover").put("break_minutes",5)).put(step("limit","cover",600));
         SharedPlan.validate(p);JSONObject b=PhoneRules.budget().put("name","Shared").put("category","apps").put("minutes",60);SharedPlan.apply(b,new JSONObject().put("plan",p));PhoneRules.validate(b,false);

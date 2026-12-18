@@ -31,6 +31,24 @@ class AllGamesPicker(unittest.TestCase):
     def use(self):
         next(b for b in self.window.findChildren(QPushButton) if b.text()==self.app.t('Use selection')).click()
 
+    def test_both_columns_fit_long_lists_on_small_windows_and_keep_selection(self):
+        self.app.resize(1000,700); self.app.open_budget(member=SITE)
+        initial=[target('site',f'site{i:02d}.example.com') for i in range(25)]
+        result=[]
+        for unlock in (False,True):
+            self.app.budget_editor.pick_members(initial,result.append,unlock=unlock)
+            self.dialog(); self.pump()
+            for box in (self.available,self.selected):
+                self.assertGreaterEqual(box.viewport().height(),sum(box.sizeHintForRow(i) for i in range(8)))
+                box.scrollToBottom(); self.pump(.02)
+                self.assertTrue(box.viewport().rect().contains(box.visualItemRect(box.item(box.count()-1))))
+            self.assertEqual(self.available.geometry().y(),self.selected.mapTo(self.window,self.selected.rect().topLeft()).y())
+            self.search.setText('site24'); self.row(initial[-1],True).setCheckState(Qt.Unchecked)
+            if unlock: self.use()
+            else: self.window.reject()
+            self.pump(.03)
+        self.assertEqual(result,[initial[:-1]])
+
     def test_toggle_on_either_side_reapplies_search_and_preserves_individual_choices(self):
         self.app.open_budget(member=SITE)
         result=[]

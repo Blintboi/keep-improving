@@ -23,8 +23,8 @@ def validate(value):
         raise ValueError('Add between 2 and 8 choices.')
     seen = set()
     for option in options:
-        if (not isinstance(option, dict) or set(option)-{'count_time'} != {'id', 'label', 'limit'}
-                or type(option.get('count_time', True)) is not bool):
+        if (not isinstance(option, dict) or set(option)-{'count_time','allow_focus'} != {'id', 'label', 'limit'}
+                or type(option.get('count_time', True)) is not bool or type(option.get('allow_focus',False)) is not bool):
             raise ValueError('Invalid opening choices.')
         identity, label, limit = option['id'], option['label'], option['limit']
         if (not isinstance(identity, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', identity) or identity in seen
@@ -76,6 +76,11 @@ class OpeningQuestion:
     activity: str
     name: str = ''
     locked_until: float = 0  # Unix timestamp for a break, -1 for the daily allowance.
+
+    focus_only: bool = False
+
+    def permits(self,option):
+        return not self.focus_only or option.get('allow_focus',False)
 
     def signature(self):
         labels=sorted(option['label'].strip() for option in self.value['options'])
@@ -164,7 +169,7 @@ class ChoiceLedger:
             if answer is not None:
                 from .unlock_cycle import target
                 if answer==target(self.settings().budget_unlocks.get(q.budget,{}),q.step):answer=None
-        if answer is not None and (not any(o['id']==answer for o in q.value['options'])
+        if answer is not None and (not any(o['id']==answer and q.permits(o) for o in q.value['options'])
                                     or q.locked_until and counts_time(q.value,answer)):
             return alternative,None
         return q,answer
@@ -173,7 +178,9 @@ class ChoiceLedger:
         first,*others=questions
         options=self.options(first.budget,first.step,first.day,first.value,first.activity)
         gates={(q.budget,q.step):self.condition(q) for q in questions}
+        excluded=set()
         def lock(option, peer, q):
+            if not q.permits(peer): excluded.add(option['id'])
             target,pending=gates[q.budget,q.step]
             if target==peer['id'] and pending:option['pending']=pending
             if q.locked_until and peer.get('count_time', True):
@@ -187,7 +194,7 @@ class ChoiceLedger:
                 lock(option,peer,q)
                 if peer['remaining'] is not None and (option['remaining'] is None or peer['remaining']<option['remaining']):
                     option.update((key,peer[key]) for key in ('used','limit','remaining'))
-        return options
+        return [o for o in options if o['id'] not in excluded]
 
     def choose(self,budget,step,day,visit,value,choice,now,activity=''):
         return self.choose_group([OpeningQuestion(budget,step,day,visit,value,activity)],choice,now)
@@ -207,7 +214,7 @@ class ChoiceLedger:
             for q in questions:
                 option=selected if q is first else next(o for o in q.value['options'] if o['label'].strip()==selected['label'].strip())
                 identity=option['id']
-                if q.locked_until and option.get('count_time',True):return False
+                if not q.permits(option) or q.locked_until and option.get('count_time',True):return False
                 existing=self.recorded(q)
                 if existing is not None:
                     if existing!=identity:return False

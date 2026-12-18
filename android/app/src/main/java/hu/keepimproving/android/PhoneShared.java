@@ -112,6 +112,7 @@ final class PhoneShared {
             if(order>0){
                 JSONObject newer=preserveKnownPlan(PhoneRules.copy(row),old);
                 if(!snapshot.has(SharedChoiceTime.FIELD))SharedChoiceTime.copyExemptions(old,newer);
+                if(!snapshot.has(SharedChoiceTime.FOCUS))SharedChoiceTime.copyFocus(old,newer);
                 if(!snapshot.has(UnlockSync.FIELD)&&old.optJSONObject("value")!=null&&newer.optJSONObject("value")!=null&&old.getJSONObject("value").has("unlock"))
                     newer.getJSONObject("value").put("unlock",old.getJSONObject("value").getJSONObject("unlock"));
                 if(!snapshot.has(UnlockSync.REPEATS))UnlockSync.copyRepeat(old,newer);
@@ -119,6 +120,7 @@ final class PhoneShared {
                 records.put(id,newer);
             }else if(order==0){
                 if(snapshot.has(SharedChoiceTime.FIELD))SharedChoiceTime.copyExemptions(row,old);
+                if(snapshot.has(SharedChoiceTime.FOCUS))SharedChoiceTime.copyFocus(row,old);
                 if(snapshot.has(UnlockSync.REPEATS))UnlockSync.copyRepeat(row,old);
                 if(snapshot.has(UnlockSync.CONSUMPTION))UnlockSync.copyConsumption(row,old);
                 if(row.optJSONObject("value")!=null&&row.getJSONObject("value").has("unlock")&&old.optJSONObject("value")!=null&&!old.getJSONObject("value").has("unlock"))

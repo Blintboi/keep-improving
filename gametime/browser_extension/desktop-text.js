@@ -41,6 +41,7 @@ export const nativeHu = {
   "Daily allowance for choice {number}": "{number}. válasz napi kerete",
   "Daily sessions": "Napi alkalmak",
   "Count time toward this budget": "Az idő beleszámít a keretbe",
+  "Allow during focus even if blocked": "Fókusz módban tiltás esetén is engedélyezett",
   "Daily time used up": "Mára elfogyott az időkeret",
   "Available after the break at {time}": "A szünet után választható ({time})",
   "New choice": "Új válasz",

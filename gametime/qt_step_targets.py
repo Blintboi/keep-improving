@@ -67,7 +67,8 @@ class TargetFields(QWidget):
         if self.scope=='app' and mode=='redirect' or self.scope=='site' and mode=='minimize': mode='cover'
         self.break_mode.setCurrentIndex(self.break_mode.findData(mode))
         self.break_minutes.setValue(options.get('break_minutes',value.get('break_minutes',5)))
-        self.extra.setValue(options.get('extension_minutes',plan['extension_minutes']))
+        fallback=0 if value['kind']=='break' and mode!='close' else plan['extension_minutes']
+        self.extra.setValue(options.get('extension_minutes',fallback))
         self.redirect_url.setText(options.get('redirect_url',value.get('redirect_url','')))
         self.loading=False; self.update_controls()
 
@@ -78,7 +79,7 @@ class TargetFields(QWidget):
         card=self.card; item=card.value
         # Keep unchanged single-type plans compatible with their original schema.
         basic=len(card.targets)==1 and 'targets' not in item
-        if basic and key=='extension_minutes': card.owner.extra_changed(value); return
+        if basic and key=='extension_minutes' and item['kind']!='break': card.owner.extra_changed(value); return
         if basic and key in ('sound','popup','break_mode','break_minutes','redirect_url'):
             item[key]=value
             if key=='break_mode':
@@ -92,7 +93,9 @@ class TargetFields(QWidget):
             if key in ('mode','break_mode'):
                 if value=='redirect': options.setdefault('redirect_url','')
                 else: options.pop('redirect_url',None)
-        card.owner.changed(); card.update_controls()
+        card.owner.changed()
+        if key=='break_mode': self.sync()
+        card.update_controls()
 
     def update_controls(self):
         item=self.card.value; kind=item['kind']; t=self.card.owner.app.t
@@ -117,7 +120,7 @@ class TargetFields(QWidget):
         self.warnings.setVisible(notice); self.regular.setVisible(not notice and not is_break and (self.scope=='site' or self.mode.count()>1))
         self.break_controls.setVisible(is_break)
         self.redirect_controls.setVisible(not notice and self.scope=='site' and mode=='redirect')
-        saving=not notice and ((self.scope=='app' and (not is_break or mode=='close')) or (self.scope=='site' and not is_break and mode=='cover'))
+        saving=not notice and (self.scope=='app' or self.scope=='site' and mode=='cover' or self.scope=='android' and is_break)
         self.allowance.setVisible(saving)
         if self.scope=='android': note='Android apps are covered during restrictions. Enable app covering on the phone.'
         elif notice: note=''
@@ -133,6 +136,8 @@ class TargetFields(QWidget):
         elif mode=='minimize': note='Applications and games: minimized, with no save allowance.'
         elif mode=='cover': note='Applications and games: covered and muted, with no save allowance.'
         else: note='Applications and games: close immediately, with no save allowance.'
+        if is_break and saving and mode!='close' and self.extra.value()>0:
+            note='You can request save time once per break. The full break starts afterwards.'
         self.note.setText(t(note)); self.note.setVisible(bool(note))
 
     def needs_consent(self):
@@ -141,4 +146,4 @@ class TargetFields(QWidget):
         if not self.enabled.isChecked() or self.card.value['kind']=='notify': return False
         is_break=self.card.value['kind']=='break'
         mode=self.break_mode.currentData() if is_break else self.mode.currentData()
-        return mode in ('close','restrict') or not self.allowance.isHidden() and self.extra.value()>0
+        return mode in ('close','restrict') or not is_break and not self.allowance.isHidden() and self.extra.value()>0

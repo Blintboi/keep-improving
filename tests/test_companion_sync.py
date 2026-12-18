@@ -124,6 +124,16 @@ class CompanionTests(unittest.TestCase):
         self.assertFalse(self.apply([self.command('notification',rule['id'],rule)]))
         rule['action']={'kind':'pomodoro','work':25,'short_break':5,'long_break':15,'rounds':4}
         self.assertTrue(self.apply([self.command('notification',rule['id'],rule)]))
+    def test_paired_phone_edit_preserves_local_app_foreground_setting(self):
+        action=dict(kind='app',path=r'C:\Music\Piano.exe',notify_in_foreground=False)
+        r=dict(id='d'*32,title='Practice',text='Music',icon='preset:bell',enabled=True,minute=720,action=action)
+        self.store.save_settings(replace(self.store.settings(),scheduled_notifications=[r]))
+        portable=commands.resource(self.store,self.focus,'notification',r['id'])
+        self.assertEqual(portable['action'],dict(kind='desktop_app',name='Piano.exe'))
+        self.assertTrue(self.apply([self.command('notification',r['id'],dict(portable,minute=725))]))
+        saved=self.store.settings().scheduled_notifications[0]
+        self.assertEqual(saved['minute'],725);self.assertEqual(saved['action'],action)
+
     def test_command_and_snapshot_revision_commit_together(self):
         item=self.command('setting','check_updates',False);snap=self.data.snapshot(GROUP,'Phone');snap.update(device='b'*32,remote_commands=[item])
         self.data.ingest(snap,GROUP)

@@ -245,6 +245,18 @@ test('failed durable writes roll back offline commands and one-time allowances',
   assert.equal(JSON.stringify(worker.model.value),beforeGrant);
   worker.save=async()=>{};assert.equal(await worker.extend('example.com','c'.repeat(32)),true);
   assert.equal(await worker.extend('example.com','d'.repeat(32)),false);
+  const pauseBudget=worker.model.value.snapshot.budgets[0],now=Date.now()/1000;
+  pauseBudget.used=20;pauseBudget.runtime={used_extension:true};
+  pauseBudget.day=localDay(now,0);
+  pauseBudget.steps=[{id:'site:rest',kind:'break',time_mode:'usage',offset:20,break_minutes:2,break_mode:'cover',extension_minutes:1}];
+  updateBudget(pauseBudget,now,[]);
+  assert.equal(await worker.extend('example.com','e'.repeat(32)),true);
+  const p=pauseBudget.runtime.breaks['site:rest'];
+  assert.equal(p.until-p.save.until,120);
+  assert.equal(siteDecision('example.com',offlinePolicy(worker.model.value.snapshot),'e'.repeat(32)).kind,'');
+  assert.equal(siteDecision('example.com',offlinePolicy(worker.model.value.snapshot),'f'.repeat(32)).kind,'cover');
+  assert.equal(await worker.extend('example.com','f'.repeat(32)),false);
+  assert.equal(siteDecision('example.com',offlinePolicy(worker.model.value.snapshot,p.save.until),'e'.repeat(32),p.save.until).kind,'cover');
 });
 
 test('a full journal rolls back a sample and can still drain in bounded batches',async()=>{

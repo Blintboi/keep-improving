@@ -60,7 +60,7 @@ class WebsiteChoices {
   }
   async setUnmetered(result) {
     const keys=result.unmetered || [];
-    if(typeof choiceAccess!=='undefined' && choiceAccess && !choiceAccess.keys.every(k=>keys.includes(k))) {
+    if(typeof choiceAccess!=='undefined' && choiceAccess && !choiceAccess.keys.every(k=>(result.access || keys).includes(k))) {
       choiceAccess=null;await setPolicy(policy);rerun=true;
     }
     if(JSON.stringify(this.visit.unmetered || [])===JSON.stringify(keys))return;
@@ -100,7 +100,7 @@ class WebsiteChoices {
     await this.setUnmetered(result);
     if(!result.choice) {
       if(eligible && !result.blocked)
-        await grantChoiceAccess(current,host,blockedTabs[tab.id]?.token || '',result.unmetered || []);
+        await grantChoiceAccess(current,host,blockedTabs[tab.id]?.token || '',result.access || result.unmetered || []);
       await this.hide(tab.id,true);return;
     }
     const value={...result.choice,visit:this.visit.token,language:policy.language || 'en'};
@@ -180,7 +180,7 @@ class WebsiteChoices {
       } else {
         const token=blockedTabs[current.id]?.token || '';
         if(tabDecision(current.id,pending.host,token).kind &&
-            !await grantChoiceAccess(current,pending.host,token,result.unmetered || []))return {ok:false};
+            !await grantChoiceAccess(current,pending.host,token,result.access || result.unmetered || []))return {ok:false};
         this.pending=null;await this.hide(pending.tabId);
       }
     }

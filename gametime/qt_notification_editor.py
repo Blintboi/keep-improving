@@ -54,6 +54,8 @@ class NotificationEditor(QWidget):
         self.application=QWidget(); row=QHBoxLayout(self.application); row.setContentsMargins(0,0,0,0)
         self.application_path=QLineEdit(); self.application_path.setAccessibleName(t('Application path')); row.addWidget(self.application_path,1)
         row.addWidget(button(t('Choose application…'),self.browse_application)); form.addWidget(self.application)
+        self.notify_in_foreground=QCheckBox(t('Notify even when this application is in the foreground'))
+        form.addWidget(self.notify_in_foreground)
         self.pomodoro=PomodoroFields(t); form.addWidget(self.pomodoro)
         self.action_note=label(t('You can adjust these times in the notification before starting. Uses your current focus blacklist.'),'muted'); self.action_note.setWordWrap(True); form.addWidget(self.action_note)
         self.auto_close=QCheckBox(t('Close automatically')); form.addWidget(self.auto_close)
@@ -64,7 +66,7 @@ class NotificationEditor(QWidget):
         actions=QHBoxLayout(); actions.addWidget(button(t('Preview message'),self.preview)); self.reset=button(t('Use default message'),self.reset_message)
         actions.addWidget(self.reset); actions.addStretch(); actions.addWidget(button(t('Cancel'),page.cancel_edit)); form.addLayout(actions)
         for signal in (self.title.textChanged,self.message.textChanged,self.trigger.currentIndexChanged,self.schedule.changed,self.active_minutes.valueChanged,self.repeat.toggled,self.count.valueChanged,self.enabled.toggled,
-                       self.icons.changed,self.action.currentIndexChanged,self.application_path.textChanged,self.pomodoro.changed,self.auto_close.toggled,self.duration.valueChanged): signal.connect(self.changed)
+                       self.icons.changed,self.action.currentIndexChanged,self.application_path.textChanged,self.notify_in_foreground.toggled,self.pomodoro.changed,self.auto_close.toggled,self.duration.valueChanged): signal.connect(self.changed)
 
     def open(self,key,new=False):
         self.loading=True; self.key=key; self.new=new
@@ -85,6 +87,7 @@ class NotificationEditor(QWidget):
         self.devices.set_value(item.get('devices'))
         for day,check in enumerate(self.days):check.setChecked(day in item['days'])
         self.action.setCurrentIndex(self.action.findData(item['action']['kind'])); self.application_path.setText(item['action'].get('path','')); self.pomodoro.set_value(item['action'])
+        self.notify_in_foreground.setChecked(item['action'].get('notify_in_foreground',True))
         self.auto_close.setChecked(item['timeout']!=0); self.duration.setValue(item['timeout'] or max(12,min(90,len(self.message.toPlainText())*75//1000)))
         self.loading=False; self.update_controls(); self.title.setFocus()
         if new: self.changed()
@@ -104,7 +107,9 @@ class NotificationEditor(QWidget):
         times=self.schedule.times()
         text=self.message.toPlainText(); heading=self.title.text(); kind=self.action.currentData()
         action={'kind':kind}
-        if kind=='app': action['path']=self.application_path.text()
+        if kind=='app':
+            action['path']=self.application_path.text()
+            if not self.notify_in_foreground.isChecked(): action['notify_in_foreground']=False
         elif kind=='pomodoro': action.update(self.pomodoro.value())
         from .notification_rules import BUILTIN_IDS
         ident=BUILTIN_IDS[self.key.split(':',1)[1]] if self.key.startswith('builtin:') else self.key.split(':',1)[1]
@@ -127,7 +132,8 @@ class NotificationEditor(QWidget):
                'bedtime':'Follows the bedtime reminder time in your budget.'}
         multiple=trigger=='time' and len(self.schedule.rows)>1
         self.note.setText(t('Each time creates a separate notification.' if multiple else notes.get(trigger,'Follows the shared game budget.')))
-        self.application.setVisible(action=='app'); self.pomodoro.setVisible(action=='pomodoro'); self.action_note.setVisible(action=='pomodoro')
+        self.application.setVisible(action=='app'); self.notify_in_foreground.setVisible(action=='app')
+        self.pomodoro.setVisible(action=='pomodoro'); self.action_note.setVisible(action=='pomodoro')
         self.duration_box.setVisible(self.auto_close.isChecked()); self.duration_note.setVisible(not self.auto_close.isChecked())
         self.hint.setVisible(bool(self.template)); self.reset.setVisible(bool(self.template))
 

@@ -81,6 +81,7 @@ class ChoiceRuntime:
         self.ledger.condition=lambda q:choice_pending(self.app,q,getattr(self.runtime,'timer_wall',None) or datetime.now().astimezone())
         self.screen = None; self.target = None; self.atom = None; self.entries = []; self.pending = None
         self.settings = None; self.group=[]; self.enabled = False; self.return_grace = 0
+        self.focus_scopes=set()
         self.web_visits={}
         self.web_cleanup_day=None
 
@@ -144,9 +145,29 @@ class ChoiceRuntime:
                 result.append((budget, step, (current.identity,subject,budget.day), allowance_activity(budget.members,atom,scope,boundaries=self.app.settings.budget_site_boundaries)))
         return result
 
+    @staticmethod
+    def focus_options(entries,scope):
+        questions=[step['session_choice'] for _,step,subject,_ in entries if subject[1].startswith(scope+':')]
+        return bool(questions) and all(any(o.get('allow_focus') for o in q['options']) for q in questions)
+
+    def can_ask_instead_of_minimizing(self,current):
+        # The focus timer runs before the restriction engine's normal tick.
+        # Only prepare it early for a blocked app with a possible exception.
+        if not any(o.get('allow_focus') for plan in self.app.settings.restriction_plans.values()
+                   for step in plan['steps'] for o in step.get('session_choice',{}).get('options',())): return False
+        atom=self.app.wellbeing.atom(current,'')
+        if not atom or not native.permitted(current.path,current.identity):return False
+        self.runtime.prepare(current.wall)
+        return self.focus_options(self.candidates(atom,current),'app')
+
     def restricted(self):
         if not self.target or not self.atom: return True
-        if self.runtime.legacy_block(self.atom): return True
+        self.focus_scopes=set()
+        if self.app.focus.restricting:
+            if self.app.focus_application_blocked(self.atom[1],self.atom[0]): self.focus_scopes.add('app')
+            if self.app.focus.settings.site_blocked(self.atom[2],self.app.settings.wellbeing_rules): self.focus_scopes.add('site')
+            if any(not self.focus_options(self.entries,scope) for scope in self.focus_scopes): return True
+        if self.runtime.legacy_block(self.atom,check_focus=False): return True
         for key in self.runtime.matching(self.atom):
             members = self.runtime.state.budgets[key].members
             for scope, selected in (
@@ -182,7 +203,7 @@ class ChoiceRuntime:
             # event restore the domain before ending the accepted visit.
             return False
         atom = self.app.wellbeing.atom(current, website)
-        if not atom or not native.permitted(current.path, current.identity) or self.runtime.legacy_block(atom):
+        if not atom or not native.permitted(current.path, current.identity):
             self.reset(); return False
         return self.observe(current,atom)
 
@@ -205,9 +226,10 @@ class ChoiceRuntime:
             if not visit: continue
             value=step['session_choice']
             lock=self.runtime.state.choice_lock(budget.key,subject[1],value)
-            if (any(o['id']==visit['choice'] for o in value['options'])
+            focus_only=subject[1].split(':',1)[0] in self.focus_scopes
+            q=OpeningQuestion(budget.key,step['id'],budget.day,visit['token'],value,activity,budget.name,lock,focus_only)
+            if (any(o['id']==visit['choice'] and q.permits(o) for o in value['options'])
                     and not (lock and counts_time(value,visit['choice']))): continue
-            q=OpeningQuestion(budget.key,step['id'],budget.day,visit['token'],value,activity,budget.name,lock)
             q,answer=self.ledger.resolve(q,self.runtime.state.now)
             visit['choice']=answer
             if answer is not None:

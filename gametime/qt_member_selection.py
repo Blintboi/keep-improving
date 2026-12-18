@@ -9,7 +9,7 @@ class SelectedMembers(QWidget):
         super().__init__(parent); self.source=listing; self.t=t; self.rows={}
         box=QVBoxLayout(self); box.setContentsMargins(0,0,0,0); box.setSpacing(10)
         self.heading=label('','section'); box.addWidget(self.heading)
-        hint=label(t('Uncheck an item to remove it.'),'muted'); hint.setWordWrap(True); box.addWidget(hint)
+        hint=label(t('Uncheck an item to remove it.'),'muted'); hint.setWordWrap(True); hint.setMinimumHeight(search.sizeHint().height()); box.addWidget(hint)
         self.listing=QListWidget(); self.listing.setAccessibleName(t('Selected budget members'))
         self.listing.setStyleSheet(listing.styleSheet()); box.addWidget(self.listing,1)
         self.empty=label(t('No members selected yet.'),'muted'); self.empty.setWordWrap(True); box.addWidget(self.empty)

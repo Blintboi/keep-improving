@@ -52,11 +52,15 @@ def executable(value):
     return value
 
 
-def validate_action(action):
+def validate_action(action, *, draft=False):
     if not isinstance(action,dict): raise ValueError('Invalid notification button.')
     kind=action.get('kind')
     if kind=='none' and set(action)=={'kind'}: return
-    if kind=='app' and set(action)=={'kind','path'}: executable(action['path']); return
+    if kind=='app' and set(action) in ({'kind','path'},{'kind','path','notify_in_foreground'}):
+        if type(action.get('notify_in_foreground',True)) is not bool: raise ValueError('Invalid notification button.')
+        path=action['path']
+        if draft and isinstance(path,str) and len(path)<=32767 and '\0' not in path: return
+        executable(path); return
     if kind=='pomodoro' and set(action)=={'kind',*POMODORO}:
         from .focus import FocusSettings
         FocusSettings(**{key:action[key] for key in POMODORO}).validate(); return

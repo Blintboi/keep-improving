@@ -587,7 +587,13 @@ async function poll() {
   try {
     const result = await api("live");
     if (changingLanguage) return;
-    if(result.result.offline) {showOffline(result.result);return;}
+    if(result.result.offline) {
+      // A transient disconnect must not replace a form or a sync subview
+      // while it has unsaved input. The next live poll retries the connection.
+      if(editing)document.querySelector("#connection").textContent=t("Not connected");
+      else showOffline(result.result);
+      return;
+    }
     if(state.offline) {await load(true);return;}
     currentLive = result.result;
     liveAt = performance.now();

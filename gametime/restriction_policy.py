@@ -352,6 +352,7 @@ class RestrictionState:
                 else:
                     state={'spec':spec,'next_at':item['offset'],'until':None}
             states[item['id']]=state
+            if (state.get('until') or 0)<=now: state.pop('save',None)
             if item.get('time_mode')=='clock':
                 deadline=(budget.clock_deadlines or {}).get(item['clock_minute'])
                 if state.get('until') is not None and now>=state['until']: state['until']=None
@@ -441,6 +442,19 @@ class RestrictionState:
                 (s['kind']!='break' and 'time_mode' not in s and s['offset'] <= 0 and budget.used >= max(0, budget.limit + s['offset'])) or
                 (s['kind']!='break' and 'time_mode' not in s and s['offset'] > 0 and row['expired'] is not None and self.now >= row['expired'] + s['offset']))]
 
+    def break_grant(self,key,subject,identity=None):
+        """A temporary pause exception is scoped to the original process or browser tab."""
+        if key not in self.budgets or not self.rows[key].get('breaks') or self.zero_budget(key): return None
+        due=[s for s in self.due(key,subject) if s['kind']!='notify']
+        if not due or any(s['kind']!='break' for s in due): return None
+        grants=[self.rows[key]['breaks'][s['id']].get('save') for s in due]
+        grant=grants[0]
+        if not grant or grant['until']<=self.now or not all(g==grant for g in grants): return None
+        if subject=='site:':
+            return grant if grant['subject'].startswith('site:') else None
+        if grant['subject']!=subject or identity and grant.get('identity',identity)!=identity: return None
+        return grant
+
     def grant(self, key, subject, identity=None):
         row = self.rows.get(key, {})
         grant = row.get('grant')
@@ -455,6 +469,7 @@ class RestrictionState:
             return 'cover' if subject.startswith('site:') else 'close'
         due=self.due(key,subject)
         regular=[s for s in due if s['kind'] not in ('notify','break')]
+        if not regular and subject!='site:' and any(s['kind']=='break' for s in due) and self.break_grant(key,subject,identity): return ''
         # The native chooser covers the target itself. Websites still carry
         # a cover in the browser policy until the paired tab answers.
         if regular and subject.startswith('app:') and self.usage_choice_cover(key,subject):return ''
@@ -470,7 +485,8 @@ class RestrictionState:
         # navigate. Resolve per-target behavior before comparing overlapping breaks.
         if subject.startswith('app:'):
             kinds = ['cover' if kind=='redirect' else kind for kind in kinds]
-            if minutes and not self.rows[key]['used_extension']:
+            if minutes and (self.break_allowance(key,subject) if not regular and self.per_break(key,subject)
+                            else not self.rows[key]['used_extension']):
                 kinds = ['cover' if kind=='close' else kind for kind in kinds]
         return max(kinds, key=RANK.get) if kinds else ''
 
@@ -511,10 +527,25 @@ class RestrictionState:
                 self.rows[key]['delivered'].append(identity)
                 self._save(key)
 
+    def per_break(self,key,subject):
+        # Old close-and-save plans have a single daily allowance. An explicit
+        # per-target break allowance does not consume that separate promise.
+        return not self.has_restriction(key,subject) and any(
+            s['kind']=='break' and 'extension_minutes' in s for s in self.due(key,subject))
+
+    def break_allowance(self,key,subject):
+        steps=[s for s in self.due(key,subject) if s['kind']=='break']
+        if any(self.rows[key]['breaks'][s['id']].get('save') for s in steps): return 0
+        return min((s.get('extension_minutes',0) for s in steps),default=0)
+
     def allowance(self, keys, subject):
         if not keys: return 0
         minutes = []
         for key in keys:
+            if key in self.budgets and self.per_break(key,subject):
+                if self.action(key,subject) not in ('cover','minimize'): return 0
+                minutes.append(self.break_allowance(key,subject))
+                continue
             eligible=self.has_restriction(key,subject) or subject.startswith('app:') and self.closing_break(key)
             if (key not in self.budgets or not eligible or self.rows[key]['used_extension']
                     or self.action(key, subject) not in ('cover','minimize')):
@@ -533,10 +564,20 @@ class RestrictionState:
             for key in keys:
                 raw = self.db.execute('SELECT value FROM restriction_state WHERE day=? AND budget=?',
                                       (self.days.get(key,self.day), key)).fetchone()
-                if raw and json.loads(raw[0])['used_extension']: return None
+                if not raw: return None
+                current=json.loads(raw[0])
+                if current!=self.rows[key]: return None
+                if current['used_extension'] and not self.per_break(key,subject): return None
             for key in keys:
                 grant={'subject':subject,'until':until}
                 if identity and subject.startswith('app:'): grant['identity']=identity
+                if self.per_break(key,subject):
+                    for step in self.due(key,subject):
+                        if step['kind']!='break': continue
+                        state=self.rows[key]['breaks'][step['id']]
+                        state.update(save=grant,until=until+step['break_minutes']*60)
+                    self._save(key)
+                    continue
                 if subject.startswith('app:') and not self.has_restriction(key,subject) and self.closing_break(key):
                     # Keep the explicitly requested save-and-close promise even
                     # if this short break ends before the save interval does.

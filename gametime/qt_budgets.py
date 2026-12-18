@@ -7,7 +7,7 @@ import uuid
 from PySide6.QtCore import Qt,QPoint,QSize,QTime
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QStackedLayout,QListWidget,QListWidgetItem,QFileDialog,QSizePolicy,QLayout,QAbstractSpinBox
 from .qt_translation import QDialog,QLineEdit,QCheckBox
-from .qt_widgets import label,button,back_button,panel,glyph,NoWheelComboBox,NoWheelDoubleSpinBox,NoWheelTimeEdit,duration
+from .qt_widgets import ACTIVITY_LIST_STYLE,label,button,back_button,panel,glyph,NoWheelComboBox,NoWheelDoubleSpinBox,NoWheelTimeEdit,duration
 from .wellbeing import target,validate_rules
 from .activities import known_activities
 from .activity_identity import canonical_member,activity_key
@@ -780,21 +780,22 @@ class TimeBudgets(QWidget):
         self.views.setCurrentIndex(0); self.refresh('shared-games',load_editor=False)
 
     def pick_members(self,initial,accept,individual=False,*,unlock=False,away=False):
-        app=self.app; window=app._dialog(app.t('Away from the PC' if away else 'Choose budget members'),820); window.resize(820,650)
+        app=self.app; window=app._dialog(app.t('Away from the PC' if away else 'Choose budget members'),860)
+        window.resize(860,min(max(650,app.height()-64),840,app.screen().availableGeometry().height()-72))
         layout=QVBoxLayout(window); layout.setContentsMargins(24,22,24,22); layout.setSpacing(12)
-        layout.addWidget(back_button(app.t,window.reject),0,Qt.AlignLeft)
+        header=QHBoxLayout(); header.addWidget(back_button(app.t,window.reject))
+        layout.addLayout(header)
         prompt=('Choose one game, application or website.' if individual else
                 'Choose activities to share a budget, or choose a scheduled computer-use period.')
         if unlock:prompt='Select one or more activities. Overlapping time counts only once.'
         if away:prompt='When any selected app or website is in front, the timer resets and waits until you switch away.'
-        note=label(app.t(prompt)); note.setWordWrap(True); layout.addWidget(note)
+        note=label(app.t(prompt)); note.setWordWrap(True); header.addWidget(note,1)
         columns=QHBoxLayout(); columns.setSpacing(18); layout.addLayout(columns,1)
         available=QVBoxLayout(); available.setSpacing(10); columns.addLayout(available,1)
         available.addWidget(label(app.t('Available activities'),'section'))
         search=QLineEdit(); search.setPlaceholderText(app.t('Search…')); available.addWidget(search)
         listing=QListWidget(); listing.setAccessibleName(app.t('Available activities' if away else 'Budget members')); available.addWidget(listing,1)
-        listing.setStyleSheet('QListWidget::indicator {width:17px;height:17px;border:1px solid #607c77;border-radius:4px;background:#172227;} '
-                             'QListWidget::indicator:checked {background:#7de5bf;border-color:#7de5bf;}')
+        listing.setStyleSheet(ACTIVITY_LIST_STYLE)
         choices={}
         def add(member,title=None):
             member=canonical_member(member)
@@ -839,7 +840,7 @@ class TimeBudgets(QWidget):
                 for member in groups.itemData(index) or []:add(member).setCheckState(Qt.Checked)
                 groups.setCurrentIndex(0)
             groups.activated.connect(use_group)
-            if groups.count()>1:layout.insertWidget(2,groups)
+            if groups.count()>1:layout.insertWidget(1,groups)
         if individual:
             def select_one(changed):
                 if changed.checkState()!=Qt.Checked: return
@@ -848,28 +849,30 @@ class TimeBudgets(QWidget):
             listing.itemChanged.connect(select_one)
         from .qt_member_selection import SelectedMembers
         selected=SelectedMembers(listing,search,app.t,window); columns.addWidget(selected,1)
-        error=label('','danger'); error.setWordWrap(True)
+        error=label('','danger'); error.setWordWrap(True); error.hide()
+        def fail(message):
+            error.setText(app.t(message)); error.show()
         row=QHBoxLayout(); site=QLineEdit(); site.setPlaceholderText(app.t('Website domain, e.g. youtube.com')); row.addWidget(site,1)
         def add_site():
             try:
-                item=add(target('site',site.text())); item.setCheckState(Qt.Checked); item.setHidden(False); site.clear(); error.clear()
-            except ValueError as exc: error.setText(app.t(str(exc)))
-        row.addWidget(button(app.t('Add website'),add_site)); layout.addLayout(row)
+                item=add(target('site',site.text())); item.setCheckState(Qt.Checked); item.setHidden(False); site.clear(); error.hide()
+            except ValueError as exc: fail(str(exc))
+        row.addWidget(button(app.t('Add website'),add_site))
         def add_app():
             path,_=QFileDialog.getOpenFileName(window,app.t('Choose application'),'','Windows application (*.exe)')
             if path:
                 item=add(target('app',path)); item.setCheckState(Qt.Checked); item.setHidden(False)
-        layout.addWidget(button(app.t('Choose executable…'),add_app),0,Qt.AlignLeft); layout.addWidget(error)
+        row.addWidget(button(app.t('Choose executable…'),add_app)); layout.addLayout(row); layout.addWidget(error)
         def finish():
             members=selected.members
             if computer_choice and computer_choice.checkState()==Qt.Checked:
                 if self.current in self.restriction_plans:
-                    error.setText(app.t('Choose the scheduled period before adding budget actions.')); return
+                    fail('Choose the scheduled period before adding budget actions.'); return
                 accept(members); window.accept(); return
-            if individual and len(members)!=1: error.setText(app.t('Choose one game, application or website.')); return
+            if individual and len(members)!=1: fail('Choose one game, application or website.'); return
             if away:
-                if len(members)>200: error.setText(app.t('Choose up to 200 activities.')); return
-            elif not 1<=len(members)<=200: error.setText(app.t('Choose between 1 and 200 members for a shared budget.')); return
+                if len(members)>200: fail('Choose up to 200 activities.'); return
+            elif not 1<=len(members)<=200: fail('Choose between 1 and 200 members for a shared budget.'); return
             accept(members); window.accept()
         actions=QHBoxLayout(); actions.addStretch(); actions.addWidget(button(app.t('Cancel'),window.reject)); actions.addWidget(button(app.t('Use selection'),finish,'primary')); layout.addLayout(actions)
         window.show()

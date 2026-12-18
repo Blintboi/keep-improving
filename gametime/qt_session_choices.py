@@ -83,6 +83,9 @@ class ChoiceFields(QWidget):
             metered=QCheckBox(t('Count time toward this budget'))
             metered.setChecked(option.get('count_time',True));layout.addWidget(metered)
             metered.toggled.connect(lambda checked, option=option: self.metering_changed(option,checked))
+            allowed=QCheckBox(t('Allow during focus even if blocked'))
+            allowed.setChecked(option.get('allow_focus',False)); layout.addWidget(allowed)
+            allowed.toggled.connect(lambda checked, option=option: self.focus_changed(option,checked))
             # Attach controls before showing them, otherwise Qt briefly creates
             # separate native windows when rebuilding the editor (also on save).
             count.setVisible(option['limit'] is not None); caption.setVisible(option['limit'] is not None)
@@ -95,6 +98,11 @@ class ChoiceFields(QWidget):
         self.update_allocation()
 
     def rename(self, option, text): option['label'] = text; self.changed()
+
+    def focus_changed(self,option,checked):
+        if checked: option['allow_focus']=True
+        else: option.pop('allow_focus',None)
+        self.changed()
 
     def metering_changed(self,option,checked):
         if checked: option.pop('count_time',None)

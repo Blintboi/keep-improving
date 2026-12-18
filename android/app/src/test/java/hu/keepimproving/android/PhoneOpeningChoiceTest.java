@@ -39,6 +39,49 @@ public class PhoneOpeningChoiceTest {
         PhoneOpeningChoice.consider(s,b,pkg,false,host,DAY,now,duringBreak);
         return PhoneOpeningChoice.pending();
     }
+    @Test public void focusOnlyShowsExplicitAnswersAndRechecksPreviousChoice()throws Exception{
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
+            JSONObject b=budget(plan("activity",30));
+            JSONObject spec=b.getJSONArray("steps").getJSONObject(0).getJSONObject("session_choice");
+            var first=opening(s,b,APP,"",NOW,false);
+            assertTrue(PhoneOpeningChoice.accept(s,first,"checking",NOW));
+            PhoneOpeningChoice.begin(APP,"",false);
+            PhoneOpeningChoice.consider(s,b,APP,false,"",DAY,NOW+1,false,false,true);
+            assertFalse(PhoneOpeningChoice.allowsFocus(true,false));
+            spec.getJSONArray("options").getJSONObject(0).put("allow_focus",true);
+            PhoneOpeningChoice.begin(APP,"",false);
+            PhoneOpeningChoice.consider(s,b,APP,false,"",DAY,NOW+2,false,false,true);
+            assertTrue(PhoneOpeningChoice.allowsFocus(true,false));
+            assertFalse(PhoneOpeningChoice.allowsFocus(false,true));
+            var q=PhoneOpeningChoice.pending();assertEquals(1,q.options().size());
+            assertEquals("work",q.options().get(0).id());
+            assertFalse(PhoneOpeningChoice.accept(s,q,"checking",NOW+3));
+            assertTrue(PhoneOpeningChoice.accept(s,q,"work",NOW+4));
+            PhoneOpeningChoice.begin(APP,"",false);
+            assertTrue(PhoneOpeningChoice.consider(s,b,APP,false,"",DAY,NOW+5,true,false,true));
+            assertNull(PhoneOpeningChoice.pending());
+            PhoneOpeningChoice.begin(BraveSiteTracker.PACKAGE,SITE,false);
+            PhoneOpeningChoice.consider(s,b,BraveSiteTracker.PACKAGE,false,SITE,DAY,NOW+6,false,false,true);
+            assertTrue(PhoneOpeningChoice.allowsFocus(false,true));
+            assertFalse(PhoneOpeningChoice.allowsFocus(true,false));
+            assertEquals("work",PhoneOpeningChoice.pending().options().get(0).id());
+        }
+    }
+
+    @Test public void focusPermissionUsesSeparateCompatibleField()throws Exception{
+        JSONObject p=plan("shared",0);
+        JSONObject answer=p.getJSONArray("steps").getJSONObject(0).getJSONObject("session_choice").getJSONArray("options").getJSONObject(0);
+        answer.put("allow_focus",true);
+        JSONObject record=new JSONObject().put("kind","budget").put("value",new JSONObject().put("plan",p));
+        JSONObject snapshot=new JSONObject(),payload=new JSONObject().put("records",new JSONObject().put("sample",record));
+        SharedChoiceTime.export(snapshot,payload);
+        assertFalse(answer.has("allow_focus"));assertFalse(answer.has("count_time"));
+        assertTrue(snapshot.has("choice_focus"));
+        JSONObject r=SharedChoiceTime.payload(snapshot).getJSONObject("records").getJSONObject("sample");
+        assertTrue(SharedChoiceTime.copyFocus(r,record));
+        assertTrue(answer.getBoolean("allow_focus"));
+    }
+
     @Test public void unlockUseIsIndependentOfTheDailyAllowanceAndPairsTheSameService()throws Exception{
         try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
             String pkg="com.facebook.katana",shared=PhoneSharedTest.RULE;

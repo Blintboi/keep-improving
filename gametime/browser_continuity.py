@@ -229,13 +229,30 @@ class BrowserContinuity:
         if not isinstance(breaks,dict) or len(breaks)>44: raise ValueError('Invalid browser breaks.')
         for step_id,state in breaks.items():
             spec=steps.get(step_id)
-            if not spec or spec['kind']!='break' or not isinstance(state,dict) or set(state)-{'next_at','until','clock_day','triggered'}: raise ValueError('Invalid browser break.')
+            if not spec or spec['kind']!='break' or not isinstance(state,dict) or set(state)-{'next_at','until','clock_day','triggered','save'}: raise ValueError('Invalid browser break.')
             until=state.get('until');next_at=state.get('next_at')
-            if until is not None and (not instant(until) or until>r['at']+spec['break_minutes']*60+1): raise ValueError('Invalid browser break deadline.')
+            old=row.setdefault('breaks',{}).get(step_id,{})
+            deadline=r['at']+spec['break_minutes']*60+1
+            if 'save' in state:
+                save=state['save']
+                if (not isinstance(save,dict) or set(save)!={'subject','until'} or not isinstance(save['subject'],str)
+                        or not instant(save['until']) or not instant(until)):
+                    raise ValueError('Invalid browser break allowance.')
+                kind,_,tail=save['subject'].partition(':'); host,_,token=tail.rpartition(':')
+                if kind!='site' or domain(host)!=host or not identity(token):
+                    raise ValueError('Invalid browser break target.')
+                if old.get('save')==save and old.get('until')==until:
+                    deadline=until
+                elif (not spec.get('extension_minutes') or save['until']>r['at']+spec['extension_minutes']*60+1
+                      or abs(until-save['until']-spec['break_minutes']*60)>1):
+                    raise ValueError('Invalid browser break allowance deadline.')
+                else:
+                    deadline=save['until']+spec['break_minutes']*60+1
+            if until is not None and (not instant(until) or until>deadline): raise ValueError('Invalid browser break deadline.')
             if type(next_at) not in (int,float) or not math.isfinite(next_at) or not 0<=next_at<=86400*8: raise ValueError('Invalid browser break threshold.')
             if 'triggered' in state and type(state['triggered']) is not bool: raise ValueError('Invalid browser break.')
             if 'clock_day' in state: date.fromisoformat(state['clock_day'])
-            old=row.setdefault('breaks',{}).get(step_id,{})
+            if old.get('save') and (old.get('until') or 0)>r['at'] and old.get('save')!=state.get('save'): continue
             # Newer acknowledged states may finish a break; an old packet cannot
             # replace a currently later deadline from the desktop.
             if (old.get('until') or 0)>r['at'] and (old.get('until') or 0)>(until or 0): continue
@@ -273,6 +290,12 @@ class BrowserContinuity:
             members=[m for m in rule['members'] if local_version or m['kind']!='site' or not is_local_site(m['value'])]
             if not any(m['kind']=='site' or m=={'kind':'category','value':'sites'} for m in members) and not applies(members,('',path,'')): continue
             runtime=deepcopy(app.restrictions.state.rows.get(key,{}))
+            # The extension owns only website receipts. Never send a native
+            # process identity or import its save interval as a tab allowance.
+            if (runtime.get('grant') or {}).get('subject','').startswith('app:'): runtime['grant']=None
+            if 'breaks' in runtime:
+                site_steps={s['id'] for s in target_steps(plan,'site:') if s['kind']=='break'}
+                runtime['breaks']={k:v for k,v in runtime['breaks'].items() if k in site_steps}
             budget=app.restrictions.state.budgets.get(key)
             visit=None
             if budget and any(s.get('time_mode')=='sessions' and not s.get('session_choice') for s in plan['steps']):

@@ -95,6 +95,7 @@ function updateBudget(budget, now, notices) {
   for (const step of budget.steps.filter(s=>s.kind==='break' && !s.session_choice)) {
     const state=row.breaks[step.id] ||= {next_at:step.offset,until:null};
     const previous=state.until;
+    if (!(previous>now)) delete state.save;
     if (step.time_mode==='clock') {
       const deadline=localClock(budget.day,step.clock_minute,budget.renewal);
       if (state.until!=null && now>=state.until) state.until=null;
@@ -148,7 +149,13 @@ function offlinePolicy(snapshot, now=Date.now()/1000) {
       minutes:zero || b.runtime.used_extension || !regular.length ? 0 : Math.min(...selected.map(s=>s.extension_minutes??b.extension_minutes)),
       grant:zero?null:b.runtime.grant || null,is_break:!zero && !regular.length && !legacyDue};
     if (kind==='redirect') entry.redirect_url=selected.find(s=>s.break_mode==='redirect'||s.kind==='redirect')?.redirect_url || '';
-    if (entry.is_break) entry.break_until=Math.max(0,...Object.values(b.runtime.breaks || {}).map(s=>s.until || 0));
+    if (entry.is_break) {
+      const pauses=selected.map(s=>b.runtime.breaks[s.id]);
+      entry.break_until=Math.max(0,...pauses.map(s=>s.until || 0));
+      if(!pauses.some(p=>p.save)) entry.minutes=Math.min(...selected.map(s=>s.extension_minutes || 0));
+      const save=pauses[0]?.save;
+      if(save?.until>now && pauses.every(p=>p.save?.subject===save.subject && p.save.until===save.until)) entry.grant=save;
+    }
     policy.restrictions.push(entry);
   }
   return policy;
@@ -368,11 +375,21 @@ class BrowserContinuityWorker {
     if(entries.some(e=>!e.is_break)) entries=entries.filter(e=>!e.is_break);
     entries=entries.filter(e=>!(e.grant?.subject===`site:${host}:${token}` && e.grant.until>now));
     const budgets=entries.map(e=>s.budgets.find(b=>b.id===e.key));
-    if(budgets.some(b=>!b || b.runtime.used_extension)) return false;
+    const pause=entries.length>0 && entries.every(e=>e.is_break);
+    if(budgets.some(b=>!b || !pause && b.runtime.used_extension)) return false;
     const before=copyContinuity(this.model.value);
     try {
     for(const b of budgets) {
-      b.runtime.used_extension=true;b.runtime.grant={subject:`site:${host}:${token}`,until};
+      const grant={subject:`site:${host}:${token}`,until};
+      if(pause) {
+        for(const step of dueBudget(b,now).filter(s=>s.kind==='break')) {
+          const state=b.runtime.breaks[step.id];
+          state.save=grant;
+          state.until=until+step.break_minutes*60;
+        }
+      } else {
+        b.runtime.used_extension=true;b.runtime.grant=grant;
+      }
       if(!this.model.value.dirtyBudgets.includes(b.id)) this.model.value.dirtyBudgets.push(b.id);
     }
     this.model.effects(now);await this.save();

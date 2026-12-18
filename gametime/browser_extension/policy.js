@@ -70,7 +70,7 @@ function focusRules(policy) {
   for (const grant of policy.choiceGrants || []) {
     const covers=choiceCoverKeys(grant.host,policy);
     if (!covers.length || !covers.every(key=>grant.keys.includes(key)) ||
-        siteDecision(grant.host,choicePolicy(policy,grant.keys),grant.token).kind) continue;
+        siteDecision(grant.host,choicePolicy(policy,grant.keys,grant.host),grant.token).kind) continue;
     rules.push({id:id++,priority:4,action:{type:'allow'},condition:{
       tabIds:[grant.tabId],regexFilter:policySites.pattern(grant.host),resourceTypes:['main_frame']}});
   }
@@ -102,12 +102,17 @@ function redirectTarget(grant, policy) {
   } catch { return ''; }
 }
 
-function choicePolicy(policy,keys) {
-  return {...policy,restrictions:(policy.restrictions||[]).filter(entry=>!(entry.choice_cover && keys.includes(entry.key)))};
+function choicePolicy(policy,keys,host) {
+  // A grant belongs to this tab's current host and only to a still eligible rule.
+  const base=keys.includes('@focus') && choiceCoverKeys(host,policy).includes('@focus') ? policy.without_focus : null;
+  return {...policy,...base,restrictions:(policy.restrictions||[]).filter(entry=>!(entry.choice_cover && keys.includes(entry.key)))};
 }
 function choiceCoverKeys(host,policy) {
-  return (policy.restrictions||[]).filter(entry=>entry.choice_cover &&
-    (entry.all || entry.domains.some(d=>policySites.budgetMatches(host,d,policy.site_boundaries)))).map(entry=>entry.key);
+  const matches=entry=>entry.all || entry.domains.some(d=>policySites.budgetMatches(host,d,policy.site_boundaries));
+  const keys=(policy.restrictions||[]).filter(entry=>entry.choice_cover && matches(entry)).map(entry=>entry.key);
+  if(policy.without_focus && siteBlocked(host,policy) &&
+     (policy.choice_rules||[]).some(rule=>rule.focus && matches(rule))) keys.push('@focus');
+  return keys;
 }
 
 function siteDecision(host, policy, token = '', now = Date.now() / 1000) {

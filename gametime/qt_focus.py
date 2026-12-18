@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QTabWidget,
     QAbstractItemView, QPlainTextEdit, QScrollArea,QListWidget,QListWidgetItem)
 from .qt_translation import QLineEdit
-from .qt_widgets import help_text
+from .qt_widgets import help_text, ACTIVITY_LIST_STYLE
 from .qt_widgets import label, button, back_button, panel, NoWheelDoubleSpinBox
 from .focus import FocusSettings, domain
 
@@ -69,13 +69,15 @@ class FocusPage(QWidget):
             else:
                 self.add_group_button=button(t('Add group'),self.choose_groups)
                 container_box.addWidget(self.add_group_button,0,Qt.AlignLeft)
-            listing=QListWidget(); listing.setMinimumHeight(76); listing.setMaximumHeight(155)
+            listing=QListWidget(); listing.setStyleSheet(ACTIVITY_LIST_STYLE)
+            listing.setProperty('revealOnWheel',True)
             listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); listing.setTextElideMode(Qt.ElideRight)
             listing.setSelectionMode(QAbstractItemView.SingleSelection)
             listing.itemSelectionChanged.connect(self.rule_selection_changed)
             container_box.addWidget(listing); self.block_lists[kind]=listing
             self.rule_tabs.addTab(container,t(name))
-        rules_box.addWidget(self.rule_tabs); self.rule_tabs.currentChanged.connect(self.rule_selection_changed)
+        rules_box.addWidget(self.rule_tabs); self.rule_tabs.currentChanged.connect(self.fit_rule_list)
+        self.rule_tabs.currentChanged.connect(self.rule_selection_changed)
         bottom=QHBoxLayout(); self.rules_hint=label('','muted'); self.rules_hint.setWordWrap(True); bottom.addWidget(self.rules_hint,1)
         self.remove_rule_button=button(t('Remove'),self.remove_rule,'quiet'); self.remove_rule_button.setEnabled(False)
         title.addWidget(self.remove_rule_button); rules_box.addLayout(bottom)
@@ -101,16 +103,30 @@ class FocusPage(QWidget):
         values=asdict(self.focus.settings); values['block_apps'].append(path)
         self.focus.configure(FocusSettings(**values)); self.owner.update_focus_policy(); self.refresh(force=True)
 
+    def show_picker(self,dialog,listing):
+        listing.setStyleSheet(ACTIVITY_LIST_STYLE)
+        listing.ensurePolished()
+        # Size to content for short lists and leave room for the dialog frame
+        # and taskbar on smaller screens. The window remains resizable.
+        layout=dialog.layout()
+        layout.activate()
+        total=layout.heightForWidth(dialog.width()) if layout.hasHeightForWidth() else layout.sizeHint().height()
+        chrome=total-listing.sizeHint().height()
+        rows=sum(listing.sizeHintForRow(i) for i in range(min(13,listing.count())))
+        height=chrome+rows+2*listing.frameWidth()
+        dialog.resize(dialog.width(),min(max(300,height),self.owner.screen().availableGeometry().height()-72))
+        dialog.show()
+
     def choose_detected_applications(self):
         t=self.owner.t; dialog,box=self.dialog(t('Detected applications'),720)
         note=help_text(t('Select one or more previously detected applications. The full executable path is shown when you hover over an entry.'),'muted')
         note.setWordWrap(True); box.addWidget(note)
-        listing=QListWidget(); listing.setMinimumHeight(200); listing.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        listing=QListWidget(); listing.setSelectionMode(QAbstractItemView.ExtendedSelection)
         from .activity_identity import is_idle_app
         for path,name in self.focus.store.db.execute("SELECT key,name FROM activity_items WHERE kind='app' ORDER BY lower(name),key"):
             if is_idle_app(path): continue
             item=QListWidgetItem(name); item.setData(Qt.UserRole,path); item.setToolTip(path); listing.addItem(item)
-        box.addWidget(listing)
+        box.addWidget(listing,1)
         empty=label(t('No applications detected yet. Use the computer with activity tracking enabled, or choose an executable.'),'muted')
         empty.setWordWrap(True); empty.setVisible(not listing.count()); box.addWidget(empty)
         error=label('','danger'); error.setWordWrap(True); box.addWidget(error)
@@ -123,7 +139,7 @@ class FocusPage(QWidget):
             self.owner.update_focus_policy(); self.refresh(force=True); dialog.accept()
         add=button(t('Add selected'),add_selected,'primary'); add.setEnabled(False)
         listing.itemSelectionChanged.connect(lambda:add.setEnabled(bool(listing.selectedItems())))
-        actions.addWidget(add); box.addLayout(actions); dialog.show()
+        actions.addWidget(add); box.addLayout(actions); self.show_picker(dialog,listing)
 
     def refresh_rules(self,force=False):
         from .focus_members import rows,categories
@@ -156,12 +172,27 @@ class FocusPage(QWidget):
                     listing.addItem(item)
                     if key==selected: listing.setCurrentItem(item)
                 listing.blockSignals(blocked)
-                # Size from the actual styled rows; fixed pixel estimates clipped
-                # the last row and introduced a scrollbar with only two entries.
-                height=sum(listing.sizeHintForRow(i) for i in range(min(3,listing.count())))
-                listing.setFixedHeight(max(1,height+2*listing.frameWidth()))
                 listing.setVisible(listing.count()>0)
+            self.fit_rule_list()
         self.rule_selection_changed()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if event.size().height()!=event.oldSize().height(): self.fit_rule_list()
+
+    def fit_rule_list(self):
+        # The tab stack otherwise reserves the tallest list even on an empty tab.
+        # Measure actual rows (inherited rules include a second line) only on
+        # resize, tab switch or changed entries, never on a timer tick.
+        limit=max(280,self.height()//2)
+        for index,listing in enumerate(self.block_lists.values()):
+            height=0
+            if index==self.rule_tabs.currentIndex():
+                for row in range(min(14,listing.count())):
+                    size=listing.sizeHintForRow(row)
+                    if height+size>limit: break
+                    height+=size
+            listing.setFixedHeight(height+2*listing.frameWidth())
 
     def rule_selection_changed(self,*_):
         kind=('site','app','group')[max(0,self.rule_tabs.currentIndex())]
@@ -198,7 +229,7 @@ class FocusPage(QWidget):
         t=self.owner.t; dialog,box=self.dialog(t('Add group'),620)
         note=help_text(t('Choose a budget group or a whole category. All its applications, games and websites are blocked during focus. Changes to the group are followed automatically.'),'muted')
         note.setWordWrap(True); box.addWidget(note)
-        listing=QListWidget(); listing.setAccessibleName(t('Groups')); box.addWidget(listing)
+        listing=QListWidget(); listing.setAccessibleName(t('Groups')); box.addWidget(listing,1)
         for key,name in self.group_choices():
             if key in self.focus.settings.block_groups: continue
             item=QListWidgetItem(str(name)); item.setData(Qt.UserRole,key); item.setFlags(item.flags()|Qt.ItemIsUserCheckable); item.setCheckState(Qt.Unchecked); listing.addItem(item)
@@ -213,7 +244,7 @@ class FocusPage(QWidget):
         actions=QHBoxLayout(); actions.addStretch(); actions.addWidget(button(t('Cancel'),dialog.reject))
         add=button(t('Add selected'),save,'primary'); add.setEnabled(False)
         listing.itemChanged.connect(lambda *_:add.setEnabled(any(listing.item(i).checkState()==Qt.Checked for i in range(listing.count()))))
-        actions.addWidget(add); box.addLayout(actions); dialog.show()
+        actions.addWidget(add); box.addLayout(actions); self.show_picker(dialog,listing)
 
     def exclude_application(self, path):
         self.focus.set_app_tracking(path,False)
@@ -226,7 +257,7 @@ class FocusPage(QWidget):
         dialog,box=self.dialog(t('Excluded applications'),720)
         note=label(t('Excluded applications are no longer measured and are hidden from application statistics. Past records are kept and return if restored. Excluding a browser also stops new website measurements in it. Game time is unaffected.'),'muted')
         note.setWordWrap(True); box.addWidget(note)
-        listing=QListWidget(); listing.setMinimumHeight(150); box.addWidget(listing)
+        listing=QListWidget(); box.addWidget(listing,1)
         def fill():
             listing.clear()
             for path in self.focus.excluded_paths(): listing.addItem(path)
@@ -239,7 +270,7 @@ class FocusPage(QWidget):
             if not item: return
             self.focus.set_app_tracking(item.text(),True); fill(); self.refresh(force=True)
             if self.owner.pages.currentIndex()==1: self.owner.statistics.refresh()
-        dialog.show()
+        self.show_picker(dialog,listing)
 
     def refresh(self, force=False):
         owner, focus, t = self.owner, self.focus, self.owner.t

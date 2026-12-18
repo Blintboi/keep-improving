@@ -616,6 +616,18 @@ function actionsEditor(ctx, b, redraw, changed) {
           changed();
         },{type:'number',min:1,max:1440,required:true}));
       }
+      if (type === 'break' && options.enabled !== false) {
+        const mode=scope==='android' ? 'cover' : options.break_mode ?? s.break_mode;
+        if (scope==='app' || !['redirect','close'].includes(mode)) {
+          target.append(field("Save allowance (minutes)",
+            options.extension_minutes ?? (mode==='close' ? b.plan.extension_minutes : 0), minutes=>{
+              s.targets ??= {};
+              (s.targets[scope] ??= {}).extension_minutes=minutes;
+              changed();
+            },{type:'number',min:0,max:60,required:true}),
+            helpNote("You can request save time once per break. The full break starts afterwards."));
+        }
+      }
       if (scope === 'android' && options.enabled !== false) {
         if (type === 'notify') {
           target.append(check("Sound", options.sound ?? s.sound, enabled => {
@@ -623,7 +635,7 @@ function actionsEditor(ctx, b, redraw, changed) {
             Object.assign(s.targets.android ??= {},{sound:enabled,popup:true});
             changed(); redraw();
           }));
-        } else if (!multipleTypes && !perTargetLength) continue;
+        } else if (type!=='break' && !multipleTypes && !perTargetLength) continue;
       } else if (options.enabled !== false && type !== "notify") {
         const modeKey = type === "break" ? "break_mode" : "mode",
           mode = options[modeKey] || (type === "break" ? s.break_mode : s.kind),
@@ -671,7 +683,7 @@ function actionsEditor(ctx, b, redraw, changed) {
               { type: "url", required: true },
             ),
           );
-        if (type !== "break" ? ["cover","minimize"].includes(mode) : mode === "close") target.append(
+        if (type !== "break" && ["cover","minimize"].includes(mode)) target.append(
           field(
             "Save allowance (minutes)",
             options.extension_minutes ?? b.plan.extension_minutes,
@@ -923,6 +935,12 @@ export function notificationEditor(ctx, source) {
               redraw();
             }),
           ),
+          check("Notify even when this application is in the foreground",
+            n.action.notify_in_foreground !== false, (on) => {
+              if (on) delete n.action.notify_in_foreground;
+              else n.action.notify_in_foreground = false;
+              changed();
+            }, {class:"notify-in-foreground"}),
         );
       if (n.action.kind === "pomodoro") action.append(pomodoroFields(n.action));
       body.append(action);

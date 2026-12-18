@@ -1,7 +1,7 @@
 {
-  "version": "2.50.35",
+  "version": "2.50.36",
   "installer_url": "https://github.com/Blintboi/windows-game-time-monitor/raw/refs/heads/main/downloads/GameTimeMonitor-Setup.exe",
-  "sha256": "cef3b8f01c4acf364ad040cbee9f7e7d30553564d701019883c4a82dc39a8714",
-  "size": 48209920,
+  "sha256": "c25f377ae826e996e1210d2ee5d6abe8bae887286cc6e192b2737abfa16adf09",
+  "size": 48222208,
   "schema": 1
 }

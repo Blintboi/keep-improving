@@ -34,6 +34,11 @@ export function choiceFields(step, changed, redraw, scopes, {singleMember, multi
       else option.count_time=false;
       changed();
     }));
+    row.append(check('Allow during focus even if blocked',option.allow_focus===true,enabled=>{
+      if(enabled) option.allow_focus=true;
+      else delete option.allow_focus;
+      changed();
+    }));
     box.append(row);
   }
   const add = button('Add choice',()=>{

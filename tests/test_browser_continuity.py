@@ -168,6 +168,22 @@ class BrowserContinuityTests(TestCase):
         self.assertEqual(row['delivered'],['warn']);self.assertEqual(row['breaks']['rest']['until'],self.base+90)
         self.assertEqual(row['breaks']['rest']['spec'],json.dumps(plan['steps'][1],sort_keys=True))
 
+    def test_offline_break_save_is_validated_and_not_spent_twice(self):
+        plan=new_plan()
+        pause=step('break',20,identity='rest',usage=True,break_mode='cover',break_minutes=1)
+        pause['targets']={'site':{'extension_minutes':2}}
+        plan['steps']=[pause]
+        self.app.settings=self.app.catalog.settings=replace(self.settings,restriction_plans={'web':plan})
+        save=dict(subject='site:example.com:'+'a'*32,until=self.base+150)
+        record=dict(seq=2,kind='budget.state',at=self.base+30,key='web',day=datetime.fromtimestamp(self.base).date().isoformat(),fingerprint=self.service.fingerprint(plan),
+            state=dict(expired=None,used_extension=False,grant=None,delivered=[],breaks={'site:rest':dict(next_at=20,until=self.base+210,save=save)}))
+        self.send([self.sample(1,0,30),record])
+        row=json.loads(self.store.db.execute("SELECT value FROM restriction_state WHERE budget='web'").fetchone()[0])
+        self.assertEqual(row['breaks']['site:rest']['save'],save)
+        self.assertFalse(row['used_extension'])
+        save['until']+=120
+        with self.assertRaises(ValueError): self.service.import_budget(record)
+
     def test_invalid_budget_receipt_rolls_back_the_whole_packet(self):
         plan=new_plan();self.app.settings=self.app.catalog.settings=replace(self.settings,restriction_plans={'web':plan})
         record=dict(seq=2,kind='budget.state',at=self.base+30,key='web',day=datetime.fromtimestamp(self.base).date().isoformat(),fingerprint=self.service.fingerprint(plan),

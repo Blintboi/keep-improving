@@ -46,6 +46,7 @@ final class SharedPlan {
         if(mode.equals("sessions"))set(s,"sessions",effective.optInt("offset"));
         else if(!mode.equals("clock")){set(s,"seconds",effective.optDouble("offset"));set(s,"minutes",effective.optDouble("offset")/60);}
         set(s,"clock",effective.optInt("clock_minute",1200));set(s,"duration",effective.optInt("break_minutes",5));set(s,"sound",effective.optBoolean("sound"));
+        if(s.optString("kind").equals("break")&&effective.has("extension_minutes"))set(s,"breakSave",effective.optInt("extension_minutes"));
         if(source.has("session_choice")){
             JSONObject choice=source.optJSONObject("session_choice");
             try{PhoneOpeningChoice.validate(choice);}catch(IllegalArgumentException ex){return null;}
@@ -92,6 +93,11 @@ final class SharedPlan {
                 if(!out.has("break_mode"))set(out,"break_mode","cover");
                 JSONObject duration=options!=null&&options.has("break_minutes")?options:out;
                 set(duration,"break_minutes",s.optInt("duration"));
+                if(s.has("breakSave")){
+                    if(targets==null){targets=new JSONObject();set(out,"targets",targets);}
+                    if(options==null){options=new JSONObject();set(targets,"android",options);}
+                    set(options,"extension_minutes",s.optInt("breakSave"));
+                }
             }
             else for(String key:List.of("break_mode","break_minutes","redirect_url","allow_early_break"))out.remove(key);
             if(!mode.equals("usage"))out.remove("allow_early_break");
@@ -106,5 +112,5 @@ final class SharedPlan {
         }
         set(plan,"steps",converted);return plan;
     }
-    private static boolean same(JSONObject a,JSONObject b){for(String k:List.of("kind","mode","minutes","seconds","sessions","clock","duration","sound"))if(!Objects.equals(a.opt(k),b.opt(k)))return false;return Objects.equals(a.optString("session_choice"),b.optString("session_choice"));}
+    private static boolean same(JSONObject a,JSONObject b){for(String k:List.of("kind","mode","minutes","seconds","sessions","clock","duration","breakSave","sound"))if(!Objects.equals(a.opt(k),b.opt(k)))return false;return Objects.equals(a.optString("session_choice"),b.optString("session_choice"));}
 }

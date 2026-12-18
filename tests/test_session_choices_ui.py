@@ -94,6 +94,57 @@ class ChoiceInterfaceTests(unittest.TestCase):
                 self.app.save_budgets();self.assertFalse(self.app.budget_error.text())
                 self.assertTrue(self.store.settings().restriction_plans[key]['steps'][-1]['targets'][scope]['enabled'])
 
+    def test_focus_permission_is_independent_of_metering_and_survives_editor_reopen(self):
+        from PySide6.QtWidgets import QCheckBox
+        self.app.open_budget(member=target('site','example.com'))
+        editor=self.app.budget_editor; key=editor.current; editor.steps.add_choice.click()
+        def controls():
+            return [w for w in editor.steps.cards[-1].choices.rows_box.parentWidget().findChildren(QCheckBox)
+                    if w.text()==self.app.t('Allow during focus even if blocked')]
+        self.assertEqual([w.isChecked() for w in controls()],[False,False])
+        controls()[0].click();self.assertTrue(self.app.save_budgets())
+        editor.show_editor(key);self.pump()
+        self.assertEqual([w.isChecked() for w in controls()],[True,False])
+        options=self.store.settings().restriction_plans[key]['steps'][-1]['session_choice']['options']
+        self.assertTrue(options[0]['allow_focus']);self.assertNotIn('allow_focus',options[1])
+
+    def test_focus_website_needs_explicit_answer_and_hard_restrictions_still_win(self):
+        from gametime.browser_choices import request
+        gate,s,current=self.configure_gate(site=True);app=self.app;runtime=app.restrictions
+        work,casual=s['session_choice']['options']
+        app.focus.configure(replace(app.focus.settings,block_sites=['example.com']));app.focus.start(current.awake)
+        visit=dict(browser='brave',domain='example.com',visit='a'*32)
+        self.assertTrue(request(app,visit)['blocked'])
+        work['allow_focus']=True
+        policy=runtime.browser_policy(app.focus.policy())
+        self.assertTrue(policy['choice_rules'][0]['focus']);self.assertFalse(policy['without_focus']['active'])
+        self.assertEqual([o['id'] for o in request(app,visit)['choice']['options']],[work['id']])
+        choose=lambda o:request(app,dict(visit,budget='choice',step=s['id'],choice=o['id']),True)
+        self.assertFalse(choose(casual)['accepted'])
+        result=choose(work);self.assertTrue(result['accepted'])
+        self.assertEqual(result['access'],['@focus']);self.assertEqual(result['unmetered'],[])
+        self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{work['id']:1})
+        runtime.state.plans['choice']['steps'].append(step('cover',0,usage=True))
+        self.assertTrue(request(app,visit)['blocked'])
+
+    def test_focus_native_rechecks_visit_and_blocks_old_casual_answer(self):
+        gate,s,current=self.configure_gate();app=self.app
+        work,casual=s['session_choice']['options']
+        work['allow_focus']=True
+        app.focus.configure(replace(app.focus.settings,block_apps=[str(self.exe)]))
+        self.assertTrue(gate.tick(current,''));self.assertTrue(gate.choose(casual['id']))
+        app.focus.start(current.awake)
+        with patch('gametime.qt_ui.win32.minimize_game') as minimize:
+            app.focus_tick(current);minimize.assert_not_called()
+        self.assertTrue(gate.tick(current,''))
+        self.assertEqual(list(gate.screen.choice_buttons),[work['id']])
+        self.assertFalse(gate.choose(casual['id']))
+        self.assertTrue(gate.choose(work['id']))
+        self.assertFalse(gate.tick(current,''))
+        self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{work['id']:1,casual['id']:1})
+        app.focus.pause(current.awake+1);gate.reset()
+        self.assertTrue(gate.tick(current,''));self.assertEqual(len(gate.screen.choice_buttons),2)
+
     def test_browser_choices_use_shared_ledger_and_preserve_visit_on_retry(self):
         from gametime.browser_choices import request
         gate,s,current=self.configure_gate(site=True);runtime=self.app.restrictions

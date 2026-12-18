@@ -1,4 +1,4 @@
-# Keep Improving for Android — 0.7.51
+# Keep Improving for Android — 0.7.52
 
 **[Download for Android 8.0+ (.apk)](https://github.com/Blintboi/keep-improving/raw/refs/heads/main/downloads/KeepImproving-Android.apk)** · [SHA-256](../downloads/KeepImproving-Android.apk.sha256) · [Magyar](README.hu.md) · [Windows application](../README.md)
 

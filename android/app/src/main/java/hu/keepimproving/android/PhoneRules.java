@@ -73,6 +73,7 @@ final class PhoneRules {
                 if(s.optString("mode").equals("sessions"))bounded(s,"sessions",1,10000);
                 if(s.has("seconds")){double seconds=s.optDouble("seconds",Double.NaN);if(!Double.isFinite(seconds)||seconds< -86400||seconds>86400||!s.optString("mode").equals("relative")&&seconds<0)throw new IllegalArgumentException("seconds");}
                 else if(!s.optString("mode").equals("sessions"))bounded(s,"minutes",s.optString("mode").equals("relative")?-10080:1,10080);bounded(s,"clock",0,1439);bounded(s,"duration",1,1440);
+                if(s.has("breakSave"))bounded(s,"breakSave",0,60);
                 if(s.optString("mode").equals("relative")&&(!rule.optBoolean("limit")||s.optString("kind").equals("break")))throw new IllegalArgumentException("relative");
             }
         }
@@ -110,6 +111,39 @@ final class PhoneRules {
     static boolean dailyExpiryNoticeEnabled(JSONObject b) {
         JSONObject plan=b.optJSONObject("_sharedPlan");
         return b.optBoolean("limit",true)&&limit(b)>0&&hasPhoneBudgetTarget(b)&&(plan==null||plan.optBoolean("legacy")&&plan.optBoolean("legacy_warning",true));
+    }
+    // A save interval belongs to one occurrence and one foreground target.
+    // The returned negative value identifies the currently granted target.
+    static int breakOffer(JSONObject rule,JSONObject state,long now,String target){
+        JSONObject breaks=state.optJSONObject("breaks");
+        JSONArray steps=rule.optJSONArray("steps");
+        if(breaks==null||steps==null)return 0;
+        int minutes=60;boolean found=false,granted=true;
+        for(int i=0;i<steps.length();i++){
+            JSONObject step=steps.optJSONObject(i);
+            if(!"break".equals(step.optString("kind"))||step.has("session_choice"))continue;
+            JSONObject item=breaks.optJSONObject(step.optString("id"));
+            if(item==null||item.optLong("until")<=now)continue;
+            found=true;
+            granted&=item.optLong("savedUntil")>now&&target.equals(item.optString("savedFor"));
+            minutes=Math.min(minutes,item.has("savedUntil")?0:step.optInt("breakSave"));
+        }
+        return !found?0:granted?-1:minutes;
+    }
+    static boolean saveBreak(JSONObject rule,JSONObject state,long now,String target,int minutes){
+        if(minutes<=0||minutes>breakOffer(rule,state,now,target))return false;
+        long savedUntil=now+minutes*60000L;
+        JSONArray steps=rule.optJSONArray("steps");
+        for(int i=0;i<steps.length();i++){
+            JSONObject step=steps.optJSONObject(i);
+            if(!"break".equals(step.optString("kind"))||step.has("session_choice"))continue;
+            JSONObject item=state.optJSONObject("breaks").optJSONObject(step.optString("id"));
+            if(item==null||item.optLong("until")<=now)continue;
+            set(item,"savedUntil",savedUntil);set(item,"savedFor",target);
+            long end=savedUntil+step.optLong("duration",5)*60000L;
+            set(item,"until",end);set(item,"announced",end);
+        }
+        return true;
     }
     static long limit(JSONObject b){return Math.round(b.optDouble("seconds",b.optDouble("minutes",60)*60)*1000);}
     static Result evaluate(JSONObject b,JSONObject state,long used,long sessions,long now,int renewal,ZoneId zone,boolean consuming,List<Notice> notices) {
@@ -151,7 +185,8 @@ final class PhoneRules {
                 }
                 set(item,"spec",spec);
                 long end=item.optLong("until");
-                if(end>0&&now>=end){item.remove("until");set(item,"next",measured+threshold);end=0;}
+                if(end>0&&now>=end){item.remove("until");item.remove("savedUntil");item.remove("savedFor");set(item,"next",measured+threshold);end=0;}
+                if(item.optLong("savedUntil")>now)next=Math.min(next,item.optLong("savedUntil"));
                 long previousEnd=end;
                 if(mode.equals("clock")) {
                     if(!day.equals(item.optString("clockDay"))&&due) {set(item,"clockDay",day);if(used<limit&&now<at+s.optLong("duration",5)*60000){end=at+s.optLong("duration",5)*60000;set(item,"until",end);}}

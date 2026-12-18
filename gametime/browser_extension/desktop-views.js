@@ -7,6 +7,7 @@ import {
   field,
   note,
   helpNote,
+  language,
   t,
   icon,
   clock,
@@ -27,7 +28,7 @@ import { addActivity, gameActions } from "./library-ui.js";
 import { syncPanel } from "./sync-ui.js";
 import { chartGroups, detailRows, sessionText } from "./statistics-model.js";
 import { activityImage } from "./activity-images.js";
-import { keepScroll } from "./scroll-position.js";
+import { keepScroll, revealBeforeScrolling } from "./scroll-position.js";
 
 const fullTime = (s) => {
   s = Math.max(0, Math.floor(s || 0));
@@ -1141,6 +1142,8 @@ export function focusView(ctx) {
       ),
     ),
   );
+  const countLabel = (items, one, many) =>
+    items.length + " " + t(language === "hu" || items.length === 1 ? one : many).toLowerCase();
   const rows = ctx.state.members[focusTab] || [],
     remove = button(
       "Remove",
@@ -1167,7 +1170,9 @@ export function focusView(ctx) {
     el(
       "div",
       { class: "row spread hint" },
-      `${s.block_apps.length} ${t("Applications").toLocaleLowerCase()} · ${s.block_sites.length} ${t("Websites").toLocaleLowerCase()} · ${s.block_groups.length} ${t("Groups").toLocaleLowerCase()}`,
+      [countLabel(s.block_apps, "Application", "Applications"),
+       countLabel(s.block_sites, "Website", "Websites"),
+       countLabel(s.block_groups, "Group", "Groups")].join(" · "),
       el("span", {}, t("Browser connected")),
     ),
   );
@@ -1255,7 +1260,7 @@ export function focusView(ctx) {
       : key.startsWith("member:game:") ? { kind: "game", value: key.slice(12) }
       : focusTab === "app" ? { kind: "app", value: key.startsWith("member:app:") ? key.slice(11) : key } : null;
     row.append(
-      member ? activityImage(member, name) : icon("focus"),
+      member ? activityImage(member, name, 30) : icon("focus"),
       el("div", { class: "grow" }, el("div", {}, name),
       groups.length
         ? el("small", {}, t("From groups") + ": " + groups.join(", "))
@@ -1263,7 +1268,10 @@ export function focusView(ctx) {
     );
     list.append(row);
   }
-  if (rows.length) pane.append(list);
+  if (rows.length) {
+    pane.append(list);
+    revealBeforeScrolling(list);
+  }
   group.append(
     note(
       focusTab === "site"

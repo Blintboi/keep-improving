@@ -22,6 +22,19 @@ class FocusGroupMemberTests(TestCase):
     def configure(self,groups,**kwargs):
         self.app.focus.configure(FocusSettings(block_groups=groups,**kwargs)); self.app.focus_page.refresh(force=True)
 
+    def test_long_inherited_list_fits_complete_two_line_rows(self):
+        members=[target('site',f'site{i:02d}.example.com') for i in range(22)]
+        group=new_rule('Study',members,'study')
+        self.app.settings=self.app.catalog.settings=replace(self.app.settings,wellbeing_rules=[group])
+        self.app.resize(1000,700); self.app.show(); self.app.switch_page(4)
+        self.configure(['budget:study']); self.pump()
+        listing=self.app.focus_page.block_lists['site']
+        self.assertIn('Study',listing.item(0).text())
+        self.assertGreaterEqual(listing.viewport().height(),sum(listing.sizeHintForRow(i) for i in range(6)))
+        self.assertEqual(listing.viewport().height()%listing.sizeHintForRow(0),0)
+        listing.scrollToBottom(); self.pump()
+        self.assertTrue(listing.viewport().rect().contains(listing.visualItemRect(listing.item(21))))
+
     def test_mixed_members_in_both_tabs_sources_duplicates_and_safe_removal(self):
         first=new_rule('Entertainment',[target('site','youtube.com'),target('app','editor.exe'),target('game',self.games[0].id)],'first')
         second=new_rule('Evening',[target('site','youtube.com'),target('app','editor.exe')],'second')
