@@ -12,6 +12,8 @@ The OPPO was unlocked for the remaining checks after the in-place upgrade. `phon
 
 `python packaging/release_manifest.py`, `python packaging/verify_delivery.py` and `python download_links.py` verified both Windows filenames, Android, all three checksums, the update record and four README introductions before publication.
 
+After pushing `9b3b6ce` to public `main`, `python packaging/verify_delivery.py --online` verified the live update manifest, both README links and the two 48,209,920-byte installers (SHA-256 `cef3b8f01c4acf364ad040cbee9f7e7d30553564d701019883c4a82dc39a8714`). `python test-reports/earned-2535/publication/download_links.py --online` independently verified all four README introductions, the Windows binaries, the 306,974-byte Android APK (SHA-256 `18ae9cf4bca8a09c1c51760214b735ef0a9e1f7ec45b3e74b6f4ad4e488b9cbc`) and all three checksum files. The published extension manifest reports version 2.50.35.
+
 ## Local Windows and extension 2.50.35 with Android 0.7.51 (66)
 
 A choice using a completed prerequisite now spends it once per member or once across the whole budget. By default it follows the question's session allowance. The explicit choice is independent of the daily allowance. Work answers, active visits, breaks and daily renewal retain their previous semantics. The editors present this setting only for a specific opening answer. The Windows list describes the effective scope.
