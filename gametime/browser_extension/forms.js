@@ -24,7 +24,7 @@ import {
   iconUpload,
 } from "./library-ui.js";
 import { activityImage } from "./activity-images.js";
-import { choiceFields } from './session-choice-fields.js';
+import { choiceFields, defaultChoices } from './session-choice-fields.js';
 const grid = (...items) => el("div", { class: "grid" }, items);
 const number = (name, obj, key, min, max, scale = 1) =>
   field(name, obj[key] / scale, (v) => (obj[key] = v * scale), {
@@ -316,23 +316,60 @@ function unlockEditor(ctx,b,redraw,changed) {
       if(group)add('time',group.members);
     },{options:[['','—'],...groups.map(g=>[g.key,g.name])]}));
   }
-  if(items.length)box.append(note('Access stays open until this budget renews. Other limits still apply.'));
+  if(items.length){
+    const steps=b.plan?.steps || [];
+    const options=[['','Once per budget day'],['break','Before first use and after each break starts']];
+    const names=[];
+    for(const step of steps) for(const option of step.session_choice?.options || []){
+      options.push(['choice:'+step.id+':'+option.id,t('Before each selection')+' · '+option.label]);
+      names.push(option);
+    }
+    const value=b.unlock.repeat || '';
+    if(!options.some(([key])=>key===value))delete b.unlock.repeat;
+    if(!b.unlock.repeat?.startsWith('choice:'))delete b.unlock.consumption;
+    const repeat=field('Require completion',b.unlock.repeat || '',key=>{
+      if(key)b.unlock.repeat=key;else delete b.unlock.repeat;
+      refresh();
+    },{options});
+    const select=repeat.querySelector('select');
+    select.addEventListener('focus',()=>names.forEach((o,i)=>select.options[i+2].textContent=t('Before each selection')+' · '+o.label));
+    box.append(repeat);
+    if(b.unlock.repeat?.startsWith('choice:'))box.append(field('Use each unlock',b.unlock.consumption || '',key=>{
+      if(key)b.unlock.consumption=key;else delete b.unlock.consumption;
+      changed();
+    },{options:[['','Follow the session allowance'],['activity','Once per member'],['shared','Once for the whole budget']]}));
+    box.append(note(b.unlock.repeat==='break'
+      ? steps.some(s=>s.kind==='break'&&!s.session_choice)
+        ? 'Complete the conditions again from the start of each break. Wait for the break to end too.'
+        : 'Add a break under actions to repeat the conditions.'
+      : b.unlock.repeat ? 'Only the selected answer uses an unlock.'
+        : names.length ? 'Access stays open until this budget renews. Other limits still apply.'
+          : 'Add an opening choice under actions to require completion for just one answer.'));
+  }
   return box;
 }
 
+// Editor-only values must never become part of a saved rule or a shared plan.
+const timingDrafts = new WeakMap();
 function actionsEditor(ctx, b, redraw, changed) {
   const members = b.members || [];
   const types = new Set(members.map(m => m.kind === 'category' ? (m.value === 'sites' ? 'site' : 'app')
     : ['game','app'].includes(m.kind) ? 'app' : m.kind));
   if (b.kind === 'shared' || b.kind === 'game') types.add('app');
-  const scopes = ['app','site'].filter(scope=>types.has(scope));
+  const scopes = ['app','site','android'].filter(scope=>types.has(scope));
   const multipleTypes = types.size>1;
   const singleMember = b.kind === 'game' || (b.kind !== 'shared' && members.length===1 && members[0].kind!=='category');
   function addAction(kind) {
     b.plan??={...clone(ctx.state.default_plan),legacy:true,legacy_warning:true};
     if(b.plan.steps.length>=20)return;
     const step=clone(ctx.state.default_step);
-    step.id=uid();step.kind=kind;
+    step.id=uid();
+    if(kind==='choice') {
+      // The interoperable question record is ignored by session counters.
+      Object.assign(step,{kind:'cover',time_mode:'sessions',offset:1,session_choice:defaultChoices()});
+      b.plan.steps.push(step);changed();redraw();return;
+    }
+    step.kind=kind==='restrict'?'cover':kind;
     step.sound=kind==='notify';step.popup=kind==='notify';
     step.targets=kind==='restrict'?{app:{enabled:true,mode:'cover'},site:{enabled:true,mode:'cover'}}:
       {app:{enabled:true},site:{enabled:true}};
@@ -356,8 +393,8 @@ function actionsEditor(ctx, b, redraw, changed) {
       "div",
       { class: "row spread" },
       el("h2", {}, t("Actions")),
-      el('div',{class:'row'},...['restrict','break','notify'].map((kind,index)=>{
-        const add=button(['Restriction','Break','Warning'][index],()=>addAction(kind),kind==='restrict'?'primary':'');add.disabled=(b.plan?.steps.length || 0)>=20;return add;
+      el('div',{class:'row'},...['restrict','break','notify','choice'].map((kind,index)=>{
+        const add=button(['Restriction','Break','Warning','Opening choice'][index],()=>addAction(kind),kind==='restrict'?'primary':'');add.disabled=(b.plan?.steps.length || 0)>=20;return add;
       })),
     ),
   );
@@ -477,24 +514,28 @@ function actionsEditor(ctx, b, redraw, changed) {
         ),
       ),
     );
+    if (s.session_choice) {
+      section.append(choiceFields(s,changed,redraw,scopes,{singleMember,multipleTypes}));
+      box.append(section);continue;
+    }
     section.append(
       grid(
         field(
           "When",
           s.time_mode || "relative",
           (v) => {
-            if (v !== 'sessions') delete s.session_choice;
-            if (v !== 'usage') delete s.allow_early_break;
-            if (v === "relative") {
-              delete s.time_mode;
-              delete s.clock_minute;
-              s.offset = 0;
-            } else {
-              s.time_mode = v;
-              s.offset = v === "sessions" ? 5 : v === "usage" ? (type === "break" ? 1800 : 0) : 0;
-              if (v === "clock") s.clock_minute = 1200;
-              else delete s.clock_minute;
-            }
+            const modes = timingDrafts.get(s) || new Map();
+            modes.set(s.time_mode || 'relative',{offset:s.offset,clock:s.clock_minute,early:s.allow_early_break});
+            timingDrafts.set(s,modes);
+            const prior = modes.get(v);
+            delete s.clock_minute;
+            delete s.allow_early_break;
+            if (v === 'relative') delete s.time_mode;
+            else s.time_mode = v;
+            s.offset = prior?.offset ?? (v === 'sessions' ? 5 : v === 'usage' ?
+              (type === 'break' ? 1800 : b.seconds > 0 ? b.seconds : 3600) : 0);
+            if (v === 'clock') s.clock_minute = prior?.clock ?? 1200;
+            if (v === 'usage' && prior?.early) s.allow_early_break = true;
             changed();
             redraw();
           },
@@ -522,7 +563,7 @@ function actionsEditor(ctx, b, redraw, changed) {
               (v) => (s.clock_minute = minutes(v)),
               { type: "time", required: true },
             )
-          : s.time_mode === "sessions" ? (s.session_choice ? null : number("Allowed sessions",s,"offset",1,10000)) : number(
+          : s.time_mode === "sessions" ? number("Allowed sessions",s,"offset",1,10000) : number(
               s.time_mode === "usage"
                 ? "After usage (minutes)"
                 : "Relative to limit (minutes)",
@@ -540,11 +581,11 @@ function actionsEditor(ctx, b, redraw, changed) {
             ),
       ),
     );
-    if(s.time_mode==='sessions') section.append(choiceFields(s,changed,redraw,scopes,{singleMember,multipleTypes}));
-    if (s.session_choice) {box.append(section);continue;}
     if(s.time_mode==='sessions') section.append(helpNote("The action starts on the next session after the allowed count. The count resets at the budget renewal.",
       ...(type==='break'?["After the break, the same number of new sessions is allowed before the next break."]:[])));
-    if (type === "break")
+    const perTargetLength = type === "break" &&
+      (multipleTypes || scopes.some(scope => s.targets?.[scope]?.break_minutes != null));
+    if (type === "break" && !perTargetLength)
       section.append(
         number("Break length (minutes)", s, "break_minutes", 1, 1440),
       );
@@ -558,7 +599,7 @@ function actionsEditor(ctx, b, redraw, changed) {
       const options = s.targets?.[scope] || {},
         target = card(
           multipleTypes || options.enabled === false ? check(
-            scope === "app" ? "Apply to applications" : "Apply to websites",
+            scope === "app" ? "Apply to applications" : scope === "android" ? "Apply to Android apps" : "Apply to websites",
             options.enabled !== false,
             (v) => {
               s.targets ??= {};
@@ -568,7 +609,22 @@ function actionsEditor(ctx, b, redraw, changed) {
             },
           ) : null,
         );
-      if (options.enabled !== false && type !== "notify") {
+      if (perTargetLength && options.enabled !== false) {
+        target.append(field("Break length (minutes)",options.break_minutes ?? s.break_minutes,minutes=>{
+          s.targets ??= {};
+          (s.targets[scope] ??= {}).break_minutes=minutes;
+          changed();
+        },{type:'number',min:1,max:1440,required:true}));
+      }
+      if (scope === 'android' && options.enabled !== false) {
+        if (type === 'notify') {
+          target.append(check("Sound", options.sound ?? s.sound, enabled => {
+            s.targets ??= {};
+            Object.assign(s.targets.android ??= {},{sound:enabled,popup:true});
+            changed(); redraw();
+          }));
+        } else if (!multipleTypes && !perTargetLength) continue;
+      } else if (options.enabled !== false && type !== "notify") {
         const modeKey = type === "break" ? "break_mode" : "mode",
           mode = options[modeKey] || (type === "break" ? s.break_mode : s.kind),
           values =
@@ -645,7 +701,7 @@ function actionsEditor(ctx, b, redraw, changed) {
         );
       targets.append(target);
     }
-    if (scopes.length) section.append(targets);
+    if (targets.childElementCount) section.append(targets);
     box.append(section);
   }
   consent.append(
@@ -708,6 +764,7 @@ export function notificationEditor(ctx, source) {
               } else {
                 delete n.active_minutes;
                 delete n.repeat;
+                delete n.away;
               }
               if (v !== "time") {
                 delete n.additional_minutes;
@@ -754,12 +811,32 @@ export function notificationEditor(ctx, source) {
         }, "quiet"));
         if (times.length > 1) first.append(note("Each time creates a separate notification."));
       }
-      if (n.trigger === "active_pc")
+      if (n.trigger === "active_pc") {
         first.append(
           number("Active minutes", n, "active_minutes", 1, 1440),
           check("Repeat at this interval until daily reset", n.repeat, v => { n.repeat = v; changed(); }),
           note("Active time on this PC only. The inactivity and media settings apply. A break restarts the timer."),
         );
+        const awayRows = [];
+        for (const [i, member] of (n.away || []).entries()) {
+          const title = member.kind === "game" ?
+            ctx.state.games.find(g => g.id === member.value)?.name || t("Removed game") : member.value;
+          awayRows.push(el("div", {class: "item"},
+            el("span", {class: "grow wrap"}, title),
+            button("Remove", () => {
+              n.away.splice(i, 1);
+              if (!n.away.length) delete n.away;
+              changed(); redraw();
+            }, "quiet")));
+        }
+        first.append(button("Away from the PC", () => pickMember(ctx, member => {
+          if (member.kind === "app") member.value = member.value.split(/[\\/]/).pop().toLowerCase();
+          n.away ??= [];
+          if (!n.away.some(m => m.kind === member.kind && m.value === member.value))
+            n.away.push(member);
+          changed(); redraw();
+        }, n.away, {away:true}), "quiet"), ...awayRows);
+      }
       if (n.trigger === "pomodoros")
         first.append(number("Completed rounds today", n, "count", 1, 1000));
       first.append(
@@ -1296,19 +1373,20 @@ export async function pickApplication(ctx, choose) {
   }
 }
 
-export function pickMember(ctx, choose, included = []) {
+export function pickMember(ctx, choose, included = [], {away=false} = {}) {
   const allGames = includesAllGames(included);
   let kind = "site";
   const searches = new Map();
   const panel = el("div", {class: "stack member-picker"});
-  const dialog = modal("Add member", panel);
+  const dialog = modal(away ? "Away from the PC" : "Add member", panel);
+  if (away) panel.append(note("When any selected app or website is in front, the timer resets and waits until you switch away."));
   const list = el("div", {class: "scroll-list list"});
   const controls = el("div", {class: "stack"});
   const selector = field("Members", kind, value => {
     kind = value;
     render();
   }, {options: [["site","Websites"],["app","Applications"],["game","Games"],["category","Groups"]]
-    .filter(([value]) => !allGames || value !== "game")});
+    .filter(([value]) => (!allGames || value !== "game") && (!away || value !== "category"))});
   panel.append(selector, controls, list);
   let applications, loadingApplications, refreshResults;
   function select(member) {
@@ -1340,7 +1418,7 @@ export function pickMember(ctx, choose, included = []) {
           pickApplication(ctx,path=>choose({kind:"app",value:path}));
         },"quiet"));
         if(!applications && !loadingApplications) {
-          loadingApplications=api("applications",{budget_members:true}).then(reply=>{
+          loadingApplications=api("applications",away ? {} : {budget_members:true}).then(reply=>{
             applications=reply.result;
             if(dialog.open && panel.isConnected && kind==="app") refreshResults();
           }).catch(()=>{}).finally(()=>{loadingApplications=null;});
@@ -1365,6 +1443,7 @@ export function pickMember(ctx, choose, included = []) {
       }
       const found=new Map();
       for(const entry of entries) {
+        if(away && entry.member.kind==="android")continue;
         if(!searchText(entry.name+" "+(entry.detail || "")+" "+entry.member.value).includes(needle))continue;
         const key=entry.member.kind+":"+entry.member.value.toLowerCase();
         if(!found.has(key))found.set(key,entry);

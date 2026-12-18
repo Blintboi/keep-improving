@@ -97,6 +97,45 @@ class TimerInterfaceTests(unittest.TestCase):
     setUpClass=classmethod(ui_fixture.QtInterfaceTests.setUpClass.__func__)
     setUp=ui_fixture.QtInterfaceTests.setUp; tearDown=ui_fixture.QtInterfaceTests.tearDown; pump=ui_fixture.QtInterfaceTests.pump
 
+    def test_active_reminder_precedes_later_bedtime_on_desktop_and_browser(self):
+        from gametime.browser_control import BrowserControl
+        from test_active_reminders import reminder
+        now=datetime.now().astimezone().replace(microsecond=0)
+        app=self.app
+        app.settings=app.catalog.settings=replace(app.settings,game_budget_enabled=False,
+            scheduled_notifications=[reminder(title='Ideje felállni',active_minutes=15)])
+        key='scheduled:'+'e'*32
+        sample=Sample(now,100,'editor.exe','id')
+        app.scheduled_notification_tick(sample)
+        from gametime.budget import RemainingBudget
+        with patch('gametime.budget._remaining_budget',return_value=RemainingBudget(3600,math.inf,False,True)):
+            app.resize(1000,700);app.show();app.switch_page(1);app.render_tick()
+            app.next_reminder.click();self.pump(.06)
+            live=BrowserControl(app)
+            timers=live.live({})['timers']
+            self.assertEqual([x['event'] for x in timers],['reminder','clock_limit'])
+            self.assertEqual(timers[0]['seconds'],900)
+            self.assertIn('15:00',app.tray.data.szTip)
+            self.assertIn('15:00',app.next_reminder.text())
+            page=app.notifications_page
+            line=page.countdowns[key]
+            self.assertIn('15:00',line.text())
+            viewport=page.scroll.viewport()
+            self.assertTrue(viewport.rect().contains(line.mapTo(viewport,line.rect().center())))
+            with patch('gametime.budget._remaining_budget',return_value=RemainingBudget(110,math.inf,False,True)):
+                self.assertEqual([x['event'] for x in live.live({})['timers']],['clock_limit','reminder'])
+            app.scheduled_notification_tick(replace(sample,awake=101,wall=now+timedelta(seconds=1)))
+            app.render_tick()
+            self.assertIs(line,page.countdowns[key]);self.assertIn('14:59',line.text())
+            self.assertEqual(live.live({})['timers'][0]['seconds'],899)
+            self.assertEqual(app.timer_views(sample,overlays=True),[])
+            items=app.timer_menu_items()
+            cmd=next(cmd for cmd,text in items if 'Ideje felállni' in text)
+            app.switch_page(1);self.assertTrue(app.open_timer(cmd));self.assertEqual(app.pages.currentIndex(),6)
+            app.scheduled_notification_tick(replace(sample,interactive=False));app.render_tick()
+            self.assertTrue(line.isHidden());self.assertTrue(app.next_reminder.isHidden())
+            self.assertEqual([x['event'] for x in live.live({})['timers']],['clock_limit'])
+
     def setup_budget(self,member=None):
         rule=new_rule('YouTube',[member or target('site','youtube.com')],'youtube'); rule.update(enabled=True,seconds=3600)
         plan=new_plan(); plan['steps']=[step('break',1800,usage=True,break_mode='redirect',break_minutes=5),step('cover',3600,usage=True)]

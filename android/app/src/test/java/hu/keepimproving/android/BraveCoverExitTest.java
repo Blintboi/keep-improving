@@ -81,7 +81,7 @@ public class BraveCoverExitTest {
         try(PhoneStore store=new PhoneStore(service)){
             store.put("enabled","true");
             var step=PhoneRules.step().put("mode","sessions").put("sessions",1)
-                    .put("session_choice",PhoneOpeningChoice.defaults(service));
+                    .put("session_choice",previousChoices(service));
             store.saveRule("budget",PhoneRules.budget().put("name","Reader")
                     .put("apps",new org.json.JSONArray().put(reader)).put("steps",new org.json.JSONArray().put(step)));
             service.onServiceConnected();settle();
@@ -97,6 +97,14 @@ public class BraveCoverExitTest {
             ShieldService.confirmApplication("com.example.home");settle();
             assertNull(cards.getNotification(101));
         }finally{controller.destroy();settle();}
+    }
+    // A pre-upgrade question counted work time and limited casual visits to two.
+    private static org.json.JSONObject previousChoices(android.content.Context context)throws Exception{
+        var question=PhoneOpeningChoice.defaults(context);
+        var answers=question.getJSONArray("options");
+        answers.getJSONObject(0).remove("count_time");
+        answers.getJSONObject(1).put("limit",2);
+        return question;
     }
     private static void settle()throws Exception{
         for(int i=0;i<4;i++){
@@ -120,7 +128,7 @@ public class BraveCoverExitTest {
         try(PhoneStore writer=new PhoneStore(service)){
             writer.put("enabled","true");
             var step=PhoneRules.step().put("mode","sessions").put("sessions",1)
-                    .put("session_choice",PhoneOpeningChoice.defaults(service));
+                    .put("session_choice",previousChoices(service));
             writer.saveRule("budget",PhoneRules.budget().put("name","Busy")
                     .put("apps",new org.json.JSONArray().put(app)).put("steps",new org.json.JSONArray().put(step)));
             service.onServiceConnected();settle();windowEvent(service,app,app+".Main");settle();
@@ -200,7 +208,7 @@ public class BraveCoverExitTest {
         try(PhoneStore store=new PhoneStore(service)){
             store.put("enabled","true");
             var step=PhoneRules.step().put("mode","sessions").put("sessions",1)
-                    .put("session_choice",PhoneOpeningChoice.defaults(service));
+                    .put("session_choice",previousChoices(service));
             store.saveRule("budget",PhoneRules.budget().put("name","Test app")
                     .put("apps",new org.json.JSONArray().put(app)).put("steps",new org.json.JSONArray().put(step)));
             service.onServiceConnected();settle();windowEvent(service,app,app+".Main");settle();

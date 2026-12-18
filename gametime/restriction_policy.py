@@ -108,7 +108,7 @@ def validate_plans(plans):
                 raise ValueError('Early breaks require a repeating usage interval.')
             if 'session_choice' in step:
                 from .session_choices import validate
-                if step.get('time_mode') != 'sessions': raise ValueError('Opening choices require a daily session limit.')
+                if step.get('time_mode') != 'sessions': raise ValueError('Invalid opening choices.')
                 validate(step['session_choice'])
             if step.get('time_mode')=='clock':
                 if type(step.get('clock_minute')) is not int or not 0<=step['clock_minute']<1440:
@@ -220,6 +220,7 @@ class RestrictionState:
         self.budgets = {}
         self.plans = {}
         self.now = 0
+        self.on_break = lambda key,stamp: None
 
     def _save(self, key):
         self.db.execute('INSERT OR REPLACE INTO restriction_state VALUES (?,?,?)',
@@ -362,18 +363,21 @@ class RestrictionState:
                     until=deadline+item['break_minutes']*60
                     if budget.breaks_allowed and budget.used<budget.limit and now<until:
                         state['until']=max(state.get('until') or 0,until)
+                        self.on_break(key,deadline)
                 continue
             if state['until'] is not None and now>=state['until']:
                 state.update(until=None,next_at=(budget.sessions if item.get('time_mode')=='sessions' else budget.used)+item['offset'])
             if item.get('time_mode')=='sessions':
                 if state['until'] is None and budget.breaks_allowed and budget.used<budget.limit and budget.sessions>state['next_at']:
                     state['until']=now+item['break_minutes']*60
+                    self.on_break(key,now)
                 continue
             # A scheduled break belongs inside the allowance: expiry wins
             # when the next threshold is at or beyond the budget limit.
             if (state['until'] is None and budget.breaks_allowed and state['next_at']<budget.limit
                     and state['next_at']<=budget.used<budget.limit):
                 state['until']=now+item['break_minutes']*60
+                self.on_break(key,now)
 
     def break_remaining(self,key,subject=None):
         row=self.rows.get(key,{})
@@ -386,8 +390,13 @@ class RestrictionState:
         from .session_choices import selective
         if key not in self.budgets or self.zero_budget(key) or self.grant(key,subject):return False
         if not selective(self.plans[key],subject):return False
-        due=[s for s in self.due(key,subject) if s['kind']!='notify']
-        return bool(due) and all(s['kind']=='cover' and s.get('time_mode')=='usage' and s['offset']>0 for s in due)
+        due=[s for s in self.due(key,subject) if s['kind'] not in ('notify','break')]
+        # The extension also stores covers relative to the daily quota. A
+        # clock, session, immediate block or another action stays independent.
+        return bool(due) and all(s['kind']=='cover' and (
+            s.get('time_mode')=='usage' and s['offset']>0 or
+            'time_mode' not in s and s['offset']==0 and math.isfinite(self.budgets[key].limit))
+            for s in due)
 
     def choice_lock(self, key, subject, value):
         if all(option.get('count_time', True) for option in value['options']):
@@ -416,6 +425,7 @@ class RestrictionState:
             for item in selected:
                 state=row['breaks'][item['id']]
                 state['until']=self.now+item['break_minutes']*60
+            self.on_break(key,self.now)
             self._save(key)
         return True
 
@@ -445,6 +455,9 @@ class RestrictionState:
             return 'cover' if subject.startswith('site:') else 'close'
         due=self.due(key,subject)
         regular=[s for s in due if s['kind'] not in ('notify','break')]
+        # The native chooser covers the target itself. Websites still carry
+        # a cover in the browser policy until the paired tab answers.
+        if regular and subject.startswith('app:') and self.usage_choice_cover(key,subject):return ''
         if not regular and any(s['kind']=='break' for s in due):
             from .session_choices import selective
             if selective(self.plans[key], subject): return ''
@@ -479,6 +492,8 @@ class RestrictionState:
 
     def dominant(self,keys,subject,identity=None):
         keys=list(keys)
+        if subject.startswith('app:'):
+            keys=[key for key in keys if not self.usage_choice_cover(key,subject)]
         regular=[key for key in keys if self.has_restriction(key,subject,identity)]
         return regular or keys
 

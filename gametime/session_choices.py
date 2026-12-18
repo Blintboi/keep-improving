@@ -4,10 +4,10 @@ import uuid
 from dataclasses import dataclass, replace
 
 
-def defaults(t=lambda text: text):
+def defaults(t=lambda text: text, *, by_time=False):
     return {'question': str(t('Why are you opening this?')), 'allocation': 'shared', 'remember_minutes': 0, 'options': [
-        {'id': uuid.uuid4().hex, 'label': str(t('For work')), 'limit': None},
-        {'id': uuid.uuid4().hex, 'label': str(t('Just checking')), 'limit': 2}]}
+        {'id': uuid.uuid4().hex, 'label': str(t('For work')), 'limit': None, **({'count_time':False} if by_time else {})},
+        {'id': uuid.uuid4().hex, 'label': str(t('Just checking')), 'limit': None if by_time else 2}]}
 
 
 def validate(value):
@@ -45,6 +45,11 @@ def selective(plan, subject):
     return any(step.get('targets', {}).get(scope, {}).get('enabled', True)
                and any(not o.get('count_time', True) for o in step.get('session_choice', {}).get('options', ()))
                for step in plan.get('steps', ()))
+
+
+def purpose_limit(plans,key,seconds,scope):
+    """Only positive daily usage limits can defer to this budget's question."""
+    return seconds>0 and selective(plans.get(key,{}),scope)
 
 
 def allowance_activity(members, atom, scope, *, boundaries=()):
@@ -88,6 +93,7 @@ class ChoiceLedger:
     def __init__(self, store):
         self.db = store.db
         self.settings = store.settings
+        self.condition = lambda q: ('','')
         from .shared_choices import schema
         schema(self.db)
         self.db.execute('CREATE TABLE IF NOT EXISTS session_choices ('
@@ -154,6 +160,10 @@ class ChoiceLedger:
             switched=self.recorded(alternative)
         if answer is None:
             answer=self.recalled(q.budget,q.step,q.day,q.visit,q.value,now,q.activity)
+            # A grace window can retain other answers, never a one-use unlock.
+            if answer is not None:
+                from .unlock_cycle import target
+                if answer==target(self.settings().budget_unlocks.get(q.budget,{}),q.step):answer=None
         if answer is not None and (not any(o['id']==answer for o in q.value['options'])
                                     or q.locked_until and counts_time(q.value,answer)):
             return alternative,None
@@ -162,7 +172,10 @@ class ChoiceLedger:
     def group_options(self,questions):
         first,*others=questions
         options=self.options(first.budget,first.step,first.day,first.value,first.activity)
+        gates={(q.budget,q.step):self.condition(q) for q in questions}
         def lock(option, peer, q):
+            target,pending=gates[q.budget,q.step]
+            if target==peer['id'] and pending:option['pending']=pending
             if q.locked_until and peer.get('count_time', True):
                 current = option.get('locked_until', 0)
                 option['locked_until'] = -1 if -1 in (current,q.locked_until) else max(current,q.locked_until)
@@ -199,6 +212,8 @@ class ChoiceLedger:
                 if existing is not None:
                     if existing!=identity:return False
                     continue
+                target,pending=self.condition(q)
+                if target==identity and pending:return False
                 if option['limit'] is not None:
                     sql='SELECT COUNT(*) FROM session_choices WHERE budget=? AND step=? AND day=? AND choice=?'
                     args=(q.budget,q.step,q.day,identity)
@@ -209,6 +224,9 @@ class ChoiceLedger:
                     if self.db.execute(sql,args).fetchone()[0]+remote.get(identity,0)>=option['limit']:return False
                 rows.append((q.budget,q.step,q.day,q.visit,identity,now,q.activity))
             self.db.executemany('INSERT INTO session_choices VALUES (?,?,?,?,?,?,?)',rows)
+            from .unlock_cycle import reset
+            for key,step,day,_,identity,at,_ in rows:
+                reset(self.db,settings,key,day,'choice:'+step+':'+identity,int(at*1000))
         except BaseException:
             self.db.execute('ROLLBACK TO opening_choice')
             raise

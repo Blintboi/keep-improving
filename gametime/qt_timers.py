@@ -82,6 +82,9 @@ class TimerActions:
                 budget=_remaining_budget(settings,wall,used)
                 if budget.bedtime:
                     result.append(TimerView(key,str(self.t(name)),'clock_limit',budget.remaining,budget.quota_remaining,True,'app',bool(atom and atom[0])))
+        if not overlays:
+            from .active_reminders import countdowns
+            result.extend(countdowns(self,wall,active=bool(atom and atom[0])))
         if not overlays and self.focus.running:
             result.append(TimerView('focus',str(self.t('Focus mode')),'focus' if self.focus.phase=='focus' else 'break_active',self.focus.remaining,wall_clock=True))
         # Identical native/site timers in a mixed budget share one tray row.
@@ -118,6 +121,10 @@ class TimerActions:
         if not events: items.append((0,self.t('No active timers')))
         return items
 
+    def show_reminder(self,key):
+        self.switch_page(6)
+        self.notifications_page.reveal(key)
+
     def open_timer(self,command):
         action=getattr(self,'_tray_break_targets',{}).get(command)
         if action:
@@ -125,6 +132,7 @@ class TimerActions:
         key=getattr(self,'_tray_timer_targets',{}).get(command)
         if not key: return False
         self.show()
-        if key=='focus': self.switch_page(4)
+        if key.startswith('scheduled:'): self.show_reminder(key)
+        elif key=='focus': self.switch_page(4)
         else: self.open_budget(); self.budget_editor.show_editor(key)
         return True

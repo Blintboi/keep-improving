@@ -60,7 +60,7 @@ final class PhoneScreens {
             long now=System.currentTimeMillis();
             if(applies&&b.has("unlock")&&PhoneRules.active(b,PhoneRules.day(now,renewal,java.time.ZoneId.systemDefault()))){
                 gate=BudgetUnlock.pending(b,BudgetUnlock.progress(store,b,now,true),PhoneLocale.language(a).equals("hu"),UnlockEditor.names(a,b));
-                gate=gate.isEmpty()?a.t("Unlocked for today","Mára feloldva"):a.t("Unlock conditions","Feloldás feltétellel")+" · "+gate;
+                gate=gate.isEmpty()?(UnlockCycle.repeat(b).isEmpty()?a.t("Unlocked for today","Mára feloldva"):a.t("Conditions met","Feltételek teljesítve")):a.t("Unlock conditions","Feloldás feltétellel")+" · "+gate;
             }
         }
         String status=!applies?a.t("Does not apply to this phone","Nem vonatkozik erre a telefonra")

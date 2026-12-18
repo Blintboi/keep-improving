@@ -157,11 +157,20 @@ public class PhoneUiTest {
             assertTrue(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick());settle();assertFalse(dialog.isShowing());
             JSONObject saved=parent.value.getJSONArray("steps").getJSONObject(0).getJSONObject("session_choice");
             assertEquals("activity",saved.getString("allocation"));
-            assertTrue(saved.getJSONArray("options").getJSONObject(0).getBoolean("count_time"));
+            assertFalse(saved.getJSONArray("options").getJSONObject(0).getBoolean("count_time"));
+            assertTrue(saved.getJSONArray("options").getJSONObject(1).getBoolean("count_time"));
+            assertTrue(saved.getJSONArray("options").getJSONObject(0).isNull("limit"));
+            assertTrue(saved.getJSONArray("options").getJSONObject(1).isNull("limit"));
             parent.set("apps",new JSONArray().put("com.example.reader").put("com.example.second"));
             PhoneEditor.openingQuestion(parent,0,()->{});
             dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-            assertNotNull(find(dialog.getWindow().getDecorView(),allocation));dialog.dismiss();parent.clear();
+            View pools=(View)find(dialog.getWindow().getDecorView(),allocation).getParent();
+            assertEquals(View.GONE,pools.getVisibility());dialog.dismiss();
+            saved.getJSONArray("options").getJSONObject(1).put("limit",4);
+            PhoneEditor.openingQuestion(parent,0,()->{});settle();
+            dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals(View.VISIBLE,((View)find(dialog.getWindow().getDecorView(),allocation).getParent()).getVisibility());
+            dialog.dismiss();parent.clear();
         }
     }
 

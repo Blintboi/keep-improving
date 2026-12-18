@@ -23,6 +23,8 @@ class EarlyBreakInterfaceTests(unittest.TestCase):
             e.show_editor(key);card=next(c for c in e.steps.cards if c.value['id']==identity);self.assertTrue(card.early_break.isChecked())
             card.time_mode.setCurrentIndex(card.time_mode.findData('clock'));self.assertNotIn('allow_early_break',card.value)
             self.assertTrue(card.early_break.isHidden())
+            card.time_mode.setCurrentIndex(card.time_mode.findData('usage'))
+            self.assertTrue(card.early_break.isChecked());self.assertTrue(card.value['allow_early_break'])
     def test_hud_has_no_action_window_and_remains_click_through(self):
         overlay=self.app.overlay;self.assertIsNotNone(overlay)
         screen=QApplication.primaryScreen();settings=replace(self.app.settings,overlay_x=1,overlay_y=1)

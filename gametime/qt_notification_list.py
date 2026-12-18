@@ -42,7 +42,7 @@ class NotificationsPage(QWidget):
         self.discard=button(app.t('Discard draft'),self.discard_draft,'quiet'); footer.addWidget(self.discard)
         self.save_button=button(app.t('Save changes'),self.request_save,'primary');self.save_button.setToolTip(app.t('Save changes (Ctrl+S)')); footer.addWidget(self.save_button); outer.addLayout(footer)
         self.draft_note=label('','muted'); self.draft_note.setWordWrap(True); outer.addWidget(self.draft_note)
-        self.row_keys=[]; self.refresh()
+        self.row_keys=[]; self.countdowns={}; self.refresh()
 
     def entries(self):
         app=self.app; t=app.t; settings=self.draft_settings(); plan=quota_plan(settings); night=plan
@@ -81,13 +81,17 @@ class NotificationsPage(QWidget):
     def refresh(self):
         self.discard.setVisible(bool(self.changes))
         self.draft_note.setText(self.app.t('Draft saved on this computer. Save changes to apply.') if self.changes else '')
-        if self._settings is self.app.settings and self._day==current_day(self.app.settings) and self._rows_revision==self._revision: return
+        if self._settings is self.app.settings and self._day==current_day(self.app.settings) and self._rows_revision==self._revision:
+            self.update_countdowns()
+            return
         self._rows_revision=self._revision
         self._settings=self.app.settings; self._day=current_day(self.app.settings)
         while self.rows.count():
             item=self.rows.takeAt(0)
             if item.widget(): item.widget().hide(); item.widget().deleteLater()
-        self.row_keys=[]
+        self.row_keys=[]; self.countdowns={}
+        timed={'scheduled:'+r['id'] for r in self.app.settings.scheduled_notifications
+               if r.get('trigger')=='active_pc' and r['enabled']}
         for key,title,subtitle,text,icon_path in self.entries():
             card=panel(); card.setProperty('notificationKey',key)
             row=QHBoxLayout(card); row.setContentsMargins(18,15,18,15); row.setSpacing(16)
@@ -97,6 +101,11 @@ class NotificationsPage(QWidget):
             content=QVBoxLayout(); content.setSpacing(5)
             for value,role in ((title,'section'),(subtitle,'muted'),(text[:180]+('…' if len(text)>180 else ''),'muted')):
                 line=label(value,role); line.setTextFormat(Qt.PlainText); line.setWordWrap(True); content.addWidget(line)
+            if key in timed and key not in self.changes:
+                countdown=label()
+                countdown.setStyleSheet(f'color:{ACCENT};font-weight:600;')
+                content.insertWidget(1,countdown); countdown.hide()
+                self.countdowns[key]=countdown
             row.addLayout(content,1)
             edit=button(self.app.t('Edit'),lambda checked=False,k=key:self.edit(k),'quiet')
             edit.setAccessibleName(self.app.t('Edit {name}',name=title)); row.addWidget(edit)
@@ -105,6 +114,29 @@ class NotificationsPage(QWidget):
             delete.setAccessibleName(self.app.t('Delete {name}',name=title)); delete.setToolTip(self.app.t('Delete {name}',name=title)); row.addWidget(delete)
             self.rows.addWidget(card); self.row_keys.append(key)
         self.empty.setVisible(not self.row_keys and self.editor.isHidden())
+
+        self.update_countdowns()
+
+    def update_countdowns(self):
+        if not self.countdowns or not self.editor.isHidden():return
+        from .active_reminders import countdowns
+        from .timer_view import clock
+        from datetime import datetime
+        values={v.key:f'{v.label(self.app.t)} {clock(v.seconds)}'
+                for v in countdowns(self.app,datetime.now().astimezone())}
+        for key,line in self.countdowns.items():
+            text=values.get(key,'')
+            if line.text()!=text:
+                line.setText(text); line.setVisible(bool(text))
+
+    def reveal(self,key):
+        if not self.editor.isHidden():self.show_list()
+        # Wait for the newly shown page to lay out all the cards and its scrollbar.
+        def scroll_to_card():
+            if self.editor.isHidden() and key in self.row_keys:
+                card=self.rows.itemAt(self.row_keys.index(key)).widget()
+                self.scroll.ensureWidgetVisible(card,0,8)
+        QTimer.singleShot(0,self.scroll,scroll_to_card)
 
     def draft_settings(self): return notification_drafts.apply(self.app.settings,self.changes,preview=True)
 
@@ -180,6 +212,7 @@ class NotificationsPage(QWidget):
                 if item and 'id' in item: validate_files(item)
             self.app.store.save_settings(settings)
             self.app.settings=self.app.catalog.settings=settings
+            self.app.update_focus_policy()
             self.changes.clear(); self._revision+=1; self.error.clear(); self.show_list()
             self.app.set_status('Notifications saved.')
             return True

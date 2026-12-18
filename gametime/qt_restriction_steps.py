@@ -31,7 +31,7 @@ class StepCard(QWidget):
         self.remove=button('',lambda:owner.remove_step(self),'quiet'); self.remove.setIcon(glyph('trash')); self.remove.setIconSize(QSize(20,20)); self.remove.setFixedSize(40,40)
         self.remove.setAccessibleName(t('Remove step')); self.remove.setToolTip(t('Remove step')); heading.addWidget(self.remove); box.addLayout(heading)
         self.choice_heading=label(t('Opening choice'),'section'); heading.insertWidget(1,self.choice_heading,1)
-        choice=QHBoxLayout(); choice.addWidget(label(t('When should it happen?'),'muted'),1)
+        choice=QHBoxLayout(); self.when_label=label(t('When should it happen?'),'muted'); choice.addWidget(self.when_label,1)
         self.time_mode=NoWheelComboBox(); self.time_mode.setAccessibleName(t('Action timing'))
         self.time_mode.addItem(t('After accumulated use'),'usage'); self.time_mode.addItem(t('At a daily time'),'clock')
         self.time_mode.addItem(t('Daily session limit'),'sessions')
@@ -47,7 +47,8 @@ class StepCard(QWidget):
         self.old_time=label(t('Previous timing is preserved. Change the minutes to use active-use timing.'),'muted'); self.old_time.setWordWrap(True); box.addWidget(self.old_time)
         self.convert_time=button(t('Use active-use timing'),lambda:self.time_changed(self.minutes.value()),'quiet'); box.addWidget(self.convert_time,0,Qt.AlignLeft)
         from .qt_session_choices import ChoiceFields
-        self.choices=ChoiceFields(self); box.addWidget(self.choices)
+        self.choices=ChoiceFields(self) if value.get('session_choice') else None
+        if self.choices:box.addWidget(self.choices)
         from .qt_step_targets import TargetFields
         self.targets={}
         for scope in owner.target_types():
@@ -58,7 +59,8 @@ class StepCard(QWidget):
         self.hint=label(t('Breaks repeat after the same amount of use, only while time remains in the budget. The break ends after this time even in another application.'),'muted')
         self.hint.setWordWrap(True)
         self.early_break=QCheckBox(t('Allow “Break now”'))
-        self.early_break.setChecked(value.get('allow_early_break',False));box.addWidget(self.early_break)
+        self._early_usage=value.get('allow_early_break',False)
+        self.early_break.setChecked(self._early_usage);box.addWidget(self.early_break)
         self.early_note=label(t('After the full break, a fresh usage interval begins. Unused minutes do not carry over; the daily budget is not reset.'),'muted')
         self.early_note.setWordWrap(True)
         self.help=help_text(t(''));self.help.detail.hide()
@@ -81,9 +83,10 @@ class StepCard(QWidget):
 
     def update_controls(self):
         clock=self.value.get('time_mode')=='clock'; sessions=self.value.get('time_mode')=='sessions'; legacy=self.value.get('time_mode') not in ('usage','clock','sessions'); t=self.owner.app.t
-        choosing=sessions and bool(self.value.get('session_choice'))
+        choosing=bool(self.value.get('session_choice'))
         desktop=any(scope in self.targets for scope in ('app','site'))
-        self.choices.setVisible(sessions); self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
+        self.kind.setVisible(not choosing); self.choice_heading.setVisible(choosing)
+        self.time_mode.setVisible(not choosing); self.when_label.setVisible(not choosing)
         self.old_time.setVisible(legacy); self.convert_time.setVisible(legacy)
         self.minutes.setVisible(not clock and not sessions); self.clock_time.setVisible(clock); self.session_limit.setVisible(sessions); self.clock_note.setVisible(clock or sessions)
         self.time_label.setText(t('Daily action time' if clock else 'Allowed sessions' if sessions else 'After use (minutes)'))
@@ -107,13 +110,14 @@ class StepCard(QWidget):
 
     def time_changed(self,value):
         if self.time_mode.currentData()!='usage': return
-        self.choices.suspend()
         self.value['offset']=value*60; self.value['time_mode']='usage'
+        if self.value['kind']=='break':self.early_break.setChecked(self._early_usage)
         self.value.pop('clock_minute',None)
         blocked=self.time_mode.blockSignals(True); self.time_mode.setCurrentIndex(self.time_mode.findData('usage')); self.time_mode.blockSignals(blocked)
         self.update_controls(); self.owner.changed()
 
     def early_break_changed(self,enabled):
+        if self.time_mode.currentData()=='usage':self._early_usage=enabled
         if enabled:self.value['allow_early_break']=True
         else:self.value.pop('allow_early_break',None)
         self.update_controls();self.owner.changed()
@@ -134,7 +138,6 @@ class StepCard(QWidget):
         if self.time_mode.currentData()!='clock': return
         self.early_break.setChecked(False)
         self.value.pop('allow_early_break',None)
-        self.choices.suspend()
         self.value.update(time_mode='clock',clock_minute=value.hour()*60+value.minute(),offset=0)
         self.update_controls(); self.owner.changed()
 
@@ -183,8 +186,10 @@ class RestrictionBlocks(QWidget):
         self.add_restriction.setIcon(glyph('plus')); actions.addWidget(self.add_restriction)
         self.add_break=button(t('Break'),lambda:self.add('break'));actions.addWidget(self.add_break)
         self.add_step=button(t('Warning'),lambda:self.add('notify'));actions.addWidget(self.add_step)
-        self.restore=button(t('Restore previous settings'),self.restore_legacy,'quiet'); actions.addWidget(self.restore)
+        self.add_choice=button(t('Opening choice'),lambda:self.add('choice'));actions.addWidget(self.add_choice)
         actions.addStretch(); body.addLayout(actions)
+        self.restore=button(t('Restore previous settings'),self.restore_legacy,'quiet')
+        body.addWidget(self.restore,0,Qt.AlignRight)
         outer.addWidget(self.body)
         self.editor.schedule.selection_changed.connect(self.schedule_changed)
         self.set_budget(None)
@@ -265,7 +270,9 @@ class RestrictionBlocks(QWidget):
         self.editor.restriction_changed.add(self.key); self.set_budget(self.key); self.editor.controls()
 
     def changed(self):
-        if not self.loading and self.key: self.editor.restriction_changed.add(self.key)
+        if not self.loading and self.key:
+            self.editor.restriction_changed.add(self.key)
+            if getattr(self.editor.unlock,'key',None)==self.key:self.editor.unlock.update_repeat(edited=True)
         if hasattr(self.editor,'drafts'): self.editor.drafts.queue()
 
     def extra_changed(self,value):
@@ -307,8 +314,13 @@ class RestrictionBlocks(QWidget):
         if plan is None:
             plan=new_plan(legacy=True); self.editor.restriction_plans[self.key]=plan; self.set_budget(self.key); self.editor.controls()
         if len(plan['steps'])>=20: return
-        # Start with a reversible cover, not the legacy close/minimize behavior.
-        value=step('cover' if kind=='restrict' else kind,self.base_limit(),sound=kind=='notify',popup=kind=='notify',usage=True)
+        if kind=='choice':
+            from .session_choices import defaults
+            # Keep the existing transport format. Question steps never trigger
+            # an action or contribute a session threshold on any client.
+            value=dict(step('cover',1),time_mode='sessions',session_choice=defaults(self.app.t,by_time=True))
+        else:
+            value=step('cover' if kind=='restrict' else kind,self.base_limit(),sound=kind=='notify',popup=kind=='notify',usage=True)
         if self.target_types()==['android']:
             value['targets']={'app':{'enabled':False},'site':{'enabled':False},'android':{'enabled':True}}
         plan['steps'].append(value); self._card(value); self.changed(); self.refresh_state(); self.refresh_order()
@@ -358,6 +370,6 @@ class RestrictionBlocks(QWidget):
         self.body.setVisible(bool(self.key)); self.empty.setVisible(not self.cards and not warning and not restriction and not single)
         self.empty.setText(self.app.t('No actions yet.'))
         self.restore.setVisible(active)
-        self.add_step.setEnabled(len(self.cards)<20)
+        self.add_step.setEnabled(len(self.cards)<20);self.add_choice.setEnabled(len(self.cards)<20)
         self.add_break.setEnabled(len(self.cards)<20);self.add_restriction.setEnabled(len(self.cards)<20)
         self.editor.schedule.set_custom_steps(bool(active and self.key=='shared-games'))

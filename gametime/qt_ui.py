@@ -46,7 +46,7 @@ from .qt_game_preview import background_controls
 from .wellbeing import Wellbeing
 from .qt_wellbeing_runtime import WellbeingActions
 from .qt_timers import TimerActions
-from .timer_view import TimerView,tooltip as timer_tooltip
+from .timer_view import TimerView,tooltip as timer_tooltip,clock as timer_clock
 from .game_safety import policy as safety
 from .overlay_consent import Consents,MinimizeConsents,display_reason as overlay_reason
 
@@ -253,6 +253,10 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             item=button(self.t(text),lambda checked=False,n=index:self.navigate_to(n),'nav'); item.setCheckable(True); item.setIcon(glyph(icon)); item.setMinimumHeight(45)
             self.nav[index]=item; side.addWidget(item)
         side.addStretch()
+        self.next_reminder=button('',lambda:self.show_reminder(self._next_reminder_key))
+        self.next_reminder.setFixedSize(164,60)
+        self.next_reminder.setStyleSheet('QPushButton { background:#1b332e; color:#7de5bf; border-radius:10px; font-weight:600; padding:4px; } QPushButton:hover { background:#25473e; }')
+        self.next_reminder.hide();side.addWidget(self.next_reminder)
         item=button(self.t('Settings'),lambda:self.feedback.run('Loading…',lambda:self.open_settings_section('general'),success=''),'nav'); item.setCheckable(True)
         item.setIcon(glyph('settings')); item.setMinimumHeight(45); self.nav[2]=item; side.addWidget(item)
         self.language=QComboBox(); self.language.popup_upwards=True
@@ -760,7 +764,9 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
         heading=QHBoxLayout(); self.budget_back=back_button(self.t,self.cancel_budget_settings); heading.addWidget(self.budget_back)
         self.budget_back.setAccessibleName(self.t('Back')); self.budget_back.setToolTip(self.t('Back'))
         self.budget_editor.back_button=self.budget_back
-        heading.addWidget(label(self.t('Budgets'),'title'),1); layout.addLayout(heading)
+        heading.addWidget(label(self.t('Budgets'),'title'))
+        self.budget_editor.attach_heading(heading)
+        layout.addLayout(heading)
         scroll=QScrollArea(); scroll.setWidgetResizable(True); self.budget_scroll=scroll
         body=QWidget(); content=QVBoxLayout(body); content.setContentsMargins(0,0,8,0)
         content.addWidget(self.budget_editor); content.addStretch(); scroll.setWidget(body); layout.addWidget(scroll,1)
@@ -1738,8 +1744,21 @@ class App(QMainWindow,MonitorActions,WellbeingActions,TimerActions):
             self.update_tray()
 
     def update_tray(self):
-        tip=timer_tooltip(self.timer_views(wall=datetime.now().astimezone()),self.t)
-        self.tray.update(tip)
+        events=self.timer_views(wall=datetime.now().astimezone())
+        self.tray.update(timer_tooltip(events,self.t))
+        if not self.isVisible() or self.isMinimized():return
+        timer=next((event for event in events if event.event=='reminder'),None)
+        button=self.next_reminder
+        if not timer:
+            button.hide()
+            return
+        self._next_reminder_key=timer.key
+        title=button.fontMetrics().elidedText(' '.join(timer.name.split()),Qt.ElideRight,144)
+        text=title.replace('&','&&')+'\n'+timer_clock(timer.seconds)
+        if button.text()!=text:
+            button.setText(text)
+            button.setToolTip(timer.name+' · '+timer.label(self.t)+' '+timer_clock(timer.seconds))
+        button.show()
 
     def render(self):
         self.sync_hub()

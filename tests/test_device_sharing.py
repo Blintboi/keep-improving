@@ -40,6 +40,27 @@ class SharedDeviceTests(unittest.TestCase):
         self.transfer(1,0)
         self.assertEqual({r['minute']:r['title'] for r in self.a.settings().scheduled_notifications},{1370:'Evening',1380:'Later'})
 
+    def test_sync_keeps_existing_local_budget_order_and_saved_answer_target(self):
+        from gametime.restriction_policy import new_plan,step
+        from gametime.session_choices import defaults
+        scope=dict(mode='all',connection=scopes.connection(CODE),accounting='shared')
+        item=dict(id='stats',name='Stats',enabled=True,members=[dict(kind='site',value='studio.youtube.com')],
+                  enforce=False,seconds=3600,overlay=False)
+        local=dict(item,id='local',name='Facebook stats',members=[dict(kind='site',value='example.com')])
+        self.a.save_settings(replace(self.a.settings(),budget_devices={'stats':scope},wellbeing_rules=[item,local]))
+        self.transfer(0,1)
+        s=self.b.settings();key=s.wellbeing_rules[0]['id']
+        question=step('cover',2);question.update(time_mode='sessions',session_choice=defaults())
+        option=question['session_choice']['options'][1]
+        rule=dict(mode='all',conditions=[dict(id='b'*32,kind='rounds',amount=1,members=[])],
+                  repeat='choice:'+question['id']+':'+option['id'])
+        self.b.save_settings(replace(s,restriction_plans={key:dict(new_plan(),steps=[question])},budget_unlocks={key:rule}))
+        self.transfer(1,0)
+        after=self.a.settings()
+        self.assertEqual([r['id'] for r in after.wellbeing_rules],['stats','local'])
+        self.assertEqual(after.budget_unlocks['stats'],rule)
+        self.assertNotIn('local',after.budget_unlocks)
+
     def test_origin_usage_never_republished_and_no_duplicate_projection(self):
         self.a.add_usage({(date.today().isoformat(),'game'):600});self.share()
         snap=self.transfer(0,1);self.assertEqual(len(self.b.settings().wellbeing_rules),1)

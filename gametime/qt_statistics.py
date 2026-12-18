@@ -485,7 +485,7 @@ class StatisticsPage(QWidget):
         members=self.selected_budget_members(refresh=True)
         if not members: return
         if shared: self.app.open_budget(members=members)
-        elif len(members)==1: self.app.open_budget(member=members[0])
+        elif len(members)==1: self.app.budget_editor.open_for_activity(members[0])
 
     def selected_exclusion(self):
         from .activity_identity import app_identity,valid_app_path

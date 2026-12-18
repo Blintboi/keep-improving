@@ -27,7 +27,15 @@ final class PhoneEditor {
     }
     void draft(){a.getSharedPreferences("drafts",0).edit().putString(key,value.toString()).apply();}
     void clear(){a.getSharedPreferences("drafts",0).edit().remove(key).apply();}
-    void set(String field,Object data){PhoneRules.set(value,field,data);if(field.equals("minutes"))value.remove("seconds");draft();visibility();}
+    void set(String field,Object data){
+        if(field.equals("steps")&&data instanceof JSONArray steps){
+            String repeat=UnlockCycle.repeat(value);
+            if(repeat.startsWith("choice:")&&UnlockCycle.includes(value.optJSONArray("steps"),repeat)&&!UnlockCycle.includes(steps,repeat)){
+                value.optJSONObject("unlock").remove("repeat");value.optJSONObject("unlock").remove("consumption");
+            }
+        }
+        PhoneRules.set(value,field,data);if(field.equals("minutes"))value.remove("seconds");draft();visibility();
+    }
     void tracked(String field,int start){List<View> list=new ArrayList<>();for(int i=start;i<box.getChildCount();i++)list.add(box.getChildAt(i));fields.put(field,list);visibility();}
     void show(String field,boolean visible){for(View v:fields.getOrDefault(field,List.of()))v.setVisibility(visible?View.VISIBLE:View.GONE);}
     void visibility(){
@@ -120,8 +128,8 @@ final class PhoneEditor {
         e.devices(true,e.localDevice());
         MemberPicker.attach(e);
 
-        UnlockEditor.add(e);
-        a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;
+        UnlockEditor unlock=new UnlockEditor(e);unlock.render();
+        a.heading(e.box,a.t("Warnings and restrictions","Figyelmeztetések és korlátozások"));LinearLayout steps=a.column();e.box.addView(steps);Runnable[] render={null};render[0]=()->{unlock.refreshFrequency();steps.removeAllViews();JSONArray items=e.value.optJSONArray("steps");if(items==null)return;for(int i=0;i<items.length();i++){int index=i;JSONObject step=items.optJSONObject(i);if(step==null)continue;
             if(step.has("session_choice")){steps.addView(a.button(a.t("Opening question","Nyitáskori kérdés")+" · "+step.optJSONObject("session_choice").optString("question"),()->openingQuestion(e,index,render[0])));continue;}
             String kind=switch(step.optString("kind")){case "break"->a.t("Break","Szünet");case "block"->a.t("Cover apps","Eltakarás");default->a.t("Notification","Értesítés");};String when=step.optString("mode").equals("clock")?String.format(Locale.ROOT,"%02d:%02d",step.optInt("clock")/60,step.optInt("clock")%60):step.optString("mode").equals("sessions")?step.optInt("sessions",5)+a.t(" sessions"," munkamenet"):step.optInt("minutes")+a.t(" min"," perc");steps.addView(a.button(kind+" · "+when,()->step(e,index,render[0])));}steps.addView(a.addButton(a.t("Add action","Művelet hozzáadása"),()->step(e,-1,render[0])));
             steps.addView(a.addButton(a.t("Add opening question","Nyitáskori kérdés hozzáadása"),()->openingQuestion(e,-1,render[0])));
@@ -144,14 +152,20 @@ final class PhoneEditor {
         final String[] allocation={spec.optString("allocation","shared")};
         boolean singleLocal=parent.value.optString("_shared").isEmpty()&&parent.value.optString("category").isEmpty()
             &&BudgetMembers.read(parent.value,null).length()==1;
+        LinearLayout pools=a.column();
         if(!singleLocal){
-            form.addView(a.text(a.t("Opening allowances across items in this budget","Megnyitási keret a szabály elemeihez"),14,MainActivity.TEXT));
-            form.addView(a.spinner(new String[]{a.t("One allowance for all items","Közös minden elemhez"),a.t("Separate per app or site","Külön apponként vagy webhelyenként")},allocation[0].equals("activity")?1:0,n->allocation[0]=n==1?"activity":"shared"));
+            pools.addView(a.text(a.t("Opening allowances across items in this budget","Megnyitási keret a szabály elemeihez"),14,MainActivity.TEXT));
+            pools.addView(a.spinner(new String[]{a.t("One allowance for all items","Közös minden elemhez"),a.t("Separate per app or site","Külön apponként vagy webhelyenként")},allocation[0].equals("activity")?1:0,n->allocation[0]=n==1?"activity":"shared"));
         }
         record OptionEntry(String id,LinearLayout row,EditText label,EditText limit,CheckBox counted,Button remove){}
         List<OptionEntry> entries=new ArrayList<>();LinearLayout options=a.column();form.addView(options);
         Button addAnswer=a.addButton(a.t("Add answer","Válasz hozzáadása"),()->{});
-        Runnable updateButtons=()->{for(var entry:entries)entry.remove().setVisibility(entries.size()>2?View.VISIBLE:View.GONE);addAnswer.setVisibility(entries.size()<8?View.VISIBLE:View.GONE);};
+        Runnable updatePool=()->{
+            boolean limited=false;
+            for(var entry:entries)if(entry.limit().length()>0){limited=true;break;}
+            pools.setVisibility(!singleLocal&&limited?View.VISIBLE:View.GONE);
+        };
+        Runnable updateButtons=()->{updatePool.run();for(var entry:entries)entry.remove().setVisibility(entries.size()>2?View.VISIBLE:View.GONE);addAnswer.setVisibility(entries.size()<8?View.VISIBLE:View.GONE);};
         java.util.function.Consumer<JSONObject> add=data->{
             LinearLayout row=a.column();options.addView(row);
             EditText label=new EditText(a);label.setText(data.optString("label"));label.setHint(a.t("Answer","Válasz"));
@@ -159,6 +173,7 @@ final class PhoneEditor {
             EditText limit=new EditText(a);limit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             limit.setHint(a.t("Daily openings (blank = unlimited)","Napi megnyitások (üres = korlátlan)"));
             if(!data.isNull("limit"))limit.setText(data.optString("limit"));row.addView(limit);
+            limit.addTextChangedListener(watcher(text->updatePool.run()));
             CheckBox counted=new CheckBox(a);counted.setText(a.t("Count usage toward the time limit","Használat beszámítása a keretbe"));
             counted.setChecked(data.optBoolean("count_time",true));row.addView(counted);
             Button remove=a.button(a.t("Remove answer","Válasz törlése"),()->{});
@@ -167,7 +182,7 @@ final class PhoneEditor {
             row.addView(remove);updateButtons.run();
         };
         JSONArray rows=spec.optJSONArray("options");for(int i=0;i<rows.length();i++)add.accept(rows.optJSONObject(i));
-        addAnswer.setOnClickListener(v->{if(entries.size()<8)add.accept(new JSONObject());});form.addView(addAnswer);
+        addAnswer.setOnClickListener(v->{if(entries.size()<8)add.accept(new JSONObject());});form.addView(addAnswer);form.addView(pools);
         ScrollView scroll=new ScrollView(a);scroll.addView(form);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(a.t("Opening question","Nyitáskori kérdés")).setView(scroll)
                 .setPositiveButton(R.string.save,null).setNegativeButton(R.string.cancel,null)

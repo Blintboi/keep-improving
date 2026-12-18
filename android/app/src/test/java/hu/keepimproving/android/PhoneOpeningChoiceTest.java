@@ -39,6 +39,98 @@ public class PhoneOpeningChoiceTest {
         PhoneOpeningChoice.consider(s,b,pkg,false,host,DAY,now,duringBreak);
         return PhoneOpeningChoice.pending();
     }
+    @Test public void unlockUseIsIndependentOfTheDailyAllowanceAndPairsTheSameService()throws Exception{
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
+            String pkg="com.facebook.katana",shared=PhoneSharedTest.RULE;
+            s.put("shared_connection",PhoneShared.connection(PhoneSharedTest.CODE));
+            JSONObject gate=BudgetUnlockTest.gate().put("mode","any").put("repeat","choice:why:checking");
+            JSONObject b=budget(plan("activity",0)).put("renewal",0).put("unlock",gate)
+                .put("_shared",shared).put("devices",PhoneSharedTest.scope("all",null))
+                .put("apps",new JSONArray().put(pkg)).put("_braveSites",new JSONArray().put("facebook.com").put("search.google.com"));
+            JSONObject spec=b.getJSONArray("steps").getJSONObject(0).getJSONObject("session_choice");
+            spec.getJSONArray("options").getJSONObject(1).put("limit",4);
+            var db=s.getWritableDatabase();
+            db.execSQL("INSERT INTO focus_rounds VALUES (?,?,?,?)",new Object[]{DAY,"round",1,NOW-1000});
+            assertTrue(PhoneOpeningChoice.accept(s,opening(s,b,pkg,"",NOW,false),"checking",NOW));
+            var paired=opening(s,b,BraveSiteTracker.PACKAGE,"m.facebook.com",NOW+1,false);
+            assertFalse(paired.options().get(1).allowed());
+            var search=opening(s,b,BraveSiteTracker.PACKAGE,"search.google.com",NOW+2,false);
+            assertTrue(search.options().get(1).allowed());
+            gate.put("consumption","shared");
+            assertFalse(PhoneOpeningChoice.accept(s,search,"checking",NOW+3));
+            assertFalse(opening(s,b,BraveSiteTracker.PACKAGE,"search.google.com",NOW+4,false).options().get(1).allowed());
+            gate.put("consumption","activity");spec.put("allocation","shared");
+            search=opening(s,b,BraveSiteTracker.PACKAGE,"search.google.com",NOW+5,false);
+            assertEquals(3,remaining(search,"checking"));
+            assertTrue(PhoneOpeningChoice.accept(s,search,"checking",NOW+5));
+            PhoneOpeningChoice.begin("","",false);
+            assertFalse(opening(s,b,pkg,"",NOW+6,false).options().get(1).allowed());
+        }
+    }
+
+    @Test public void separateAnswerExchangesOnlyLocalReceiptsAndCutoffTotals()throws Exception{
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
+            String id=PhoneSharedTest.RULE,code=PhoneSharedTest.CODE;
+            long now=System.currentTimeMillis();String day=PhoneRules.day(now,0,ZoneId.systemDefault());
+            JSONObject budget=PhoneSharedTest.budget(PhoneSharedTest.scope("all",null)).put("plan",plan("shared",0))
+                .put("members",new JSONArray().put(BudgetMembers.member("site","studio.youtube.com")).put(BudgetMembers.member("site","search.google.com")));
+            JSONObject record=PhoneSharedTest.record("budget",budget,10);
+            JSONObject snapshot=PhoneSharedTest.incoming(s,new JSONObject().put(id,record),new JSONArray());
+            snapshot.put("scoped_rules_v2",snapshot.getJSONObject("scoped_rules"));
+            snapshot.put(UnlockSync.FIELD,new JSONObject().put(id,BudgetUnlockTest.gate().put("mode","any")));
+            snapshot.put(UnlockSync.REPEATS,new JSONObject().put(id,"choice:why:checking"));
+            snapshot.put(UnlockSync.CONSUMPTION,new JSONObject().put(id,"activity"));
+            snapshot.put(UnlockSync.CYCLES,new JSONArray().put(new JSONArray().put(id).put(day).put(0).put(now-1000)));
+            String studio=SharedOpeningCounts.subjectKey("site:studio.youtube.com");
+            String cid="a".repeat(32);
+            JSONArray totals=new JSONArray().put(new JSONArray().put(0).put(new JSONObject().put(cid,1)));
+            JSONArray row=new JSONArray().put(id).put(day).put(0).put(new JSONObject().put(studio,now-1000)).put(totals);
+            snapshot.put(UnlockSync.MEMBERS,new JSONArray().put(row));
+            PhoneShared.merge(s,snapshot,code);
+            JSONObject b=s.rules("budget").getJSONObject(0);
+            assertEquals("activity",b.getJSONObject("unlock").getString("consumption"));
+            assertEquals(0d,BudgetUnlock.progress(s,b,now,true,"site:studio.youtube.com").get(cid),0);
+            assertEquals(1d,BudgetUnlock.progress(s,b,now,true,"site:search.google.com").get(cid),0);
+            s.getWritableDatabase().execSQL("INSERT INTO focus_rounds VALUES (?,?,?,?)",new Object[]{day,"phone",1,now-500});
+            PhoneOpeningChoice.begin(BraveSiteTracker.PACKAGE,"search.google.com",false);
+            PhoneOpeningChoice.consider(s,b,BraveSiteTracker.PACKAGE,false,"search.google.com",day,now,false);
+            assertTrue(PhoneOpeningChoice.accept(s,PhoneOpeningChoice.pending(),"checking",now));
+            JSONObject out=s.snapshot(code);
+            assertFalse(out.getJSONObject(UnlockSync.FIELD).getJSONObject(id).has("consumption"));
+            JSONObject spent=out.getJSONArray(UnlockSync.MEMBERS).getJSONArray(0).getJSONObject(3);
+            assertEquals(1,spent.length());assertEquals(now,spent.getLong(SharedOpeningCounts.subjectKey("site:search.google.com")));
+            java.nio.file.Files.write(new java.io.File(System.getProperty("keepImprovingReports","build"),
+                "unlock-members-phone.json").toPath(),out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            snapshot.getJSONArray(UnlockSync.MEMBERS).put(row);
+            assertThrows(IllegalArgumentException.class,()->PhoneShared.merge(s,snapshot,code));
+        }
+    }
+
+    @Test public void onlyOneAnswerSpendsTheUnlockAndRecallCannotReuseIt()throws Exception{
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
+            JSONObject b=budget(plan("shared",60)).put("renewal",0);
+            JSONObject gate=BudgetUnlockTest.gate().put("mode","any").put("repeat","choice:why:checking");
+            b.put("unlock",gate);
+            var first=opening(s,b,APP,"",NOW,false);
+            assertTrue(first.options().get(0).allowed());
+            assertFalse(first.options().get(1).allowed());
+            assertFalse(PhoneOpeningChoice.accept(s,first,"checking",NOW));
+            var db=s.getWritableDatabase();
+            db.execSQL("INSERT INTO focus_rounds VALUES (?,?,?,?)",new Object[]{DAY,"p",1,NOW+1});
+            var ready=opening(s,b,APP,"",NOW+3,false);
+            assertTrue(ready.options().get(1).allowed());
+            assertTrue(PhoneOpeningChoice.accept(s,ready,"checking",NOW+4));
+            assertNull(opening(s,b,APP,"",NOW+5,false));
+            PhoneOpeningChoice.begin("","",false);
+            var next=opening(s,b,APP,"",NOW+6,false);
+            assertFalse(next.options().get(1).pending().isEmpty());
+            assertTrue(next.options().get(0).allowed());
+            assertTrue(PhoneOpeningChoice.accept(s,next,"work",NOW+7));
+            assertEquals(1,s.rounds(DAY));
+            assertEquals(0d,BudgetUnlock.progress(s,b,NOW+8,true).get("a".repeat(32)),0.001);
+        }
+    }
+
     @Before @After public void reset(){PhoneOpeningChoice.begin("","",false);}
     @Test public void returnBeforeWorkerRunsExpiresOnlyAnUnrememberedOrExpiredAnswer()throws Exception{
         try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
@@ -145,6 +237,30 @@ public class PhoneOpeningChoiceTest {
             assertEquals(3,checking.remaining());assertTrue(checking.timeUsed());assertFalse(checking.allowed());
             assertTrue(PhoneOpeningChoice.accept(s,question,"work",now));
             assertFalse(PhoneRuntime.refresh(context,false).decision().blocked());
+        }
+    }
+
+    @Test @Config(shadows={NativeForeground.class,PhoneSharedTest.Usage.class})
+    public void dailyMinutesWithoutAVisitCapLockOnlyCountingAnswers()throws Exception{
+        Context context=RuntimeEnvironment.getApplication();long now=System.currentTimeMillis();
+        JSONObject step=PhoneRules.step().put("kind","block").put("mode","sessions").put("sessions",1)
+                .put("session_choice",PhoneOpeningChoice.defaults(context));
+        JSONObject rule=PhoneRules.budget().put("name","Independent").put("minutes",1)
+                .put("apps",new JSONArray().put(APP)).put("steps",new JSONArray().put(step));
+        assertFalse(PhoneRules.sessionSteps(rule));
+        try(PhoneStore s=new PhoneStore(context)){
+            s.put("enabled","true");s.saveRule("budget",rule);
+            s.add(new UsageLedger.Slice(PhoneRuntime.day(s,now),APP,65000),"Reader",false);
+            PhoneOpeningChoice.begin("","",false);
+            assertFalse(PhoneRuntime.refresh(context,false).decision().blocked());
+            var q=PhoneOpeningChoice.pending();assertNotNull(q);
+            assertTrue(q.options().get(0).allowed());assertEquals(-1,q.options().get(0).remaining());
+            assertFalse(q.options().get(1).allowed());assertTrue(q.options().get(1).timeUsed());
+            assertFalse(PhoneOpeningChoice.accept(s,q,q.options().get(1).id(),now));
+            assertTrue(PhoneOpeningChoice.accept(s,q,q.options().get(0).id(),now));
+            assertFalse(PhoneRuntime.refresh(context,false).decision().blocked());
+            rule.put("minutes",0);s.saveRule("budget",rule);
+            assertTrue(PhoneRuntime.refresh(context,false).decision().blocked());
         }
     }
 

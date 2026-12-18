@@ -317,7 +317,7 @@ public final class ShieldService extends AccessibilityService {
                 option.remaining()<0?PhoneLocale.text(c,"Unlimited openings","Korlátlan megnyitás"):
                 PhoneLocale.text(c,option.remaining()+" of "+option.limit()+" visits left today","Ma még "+option.remaining()+" / "+option.limit()+" alkalom");
             String reason=option.timeUsed()?PhoneLocale.text(c,"Daily time used up","Mára elfogyott az időkeret"):
-                    option.locked()?PhoneLocale.text(c,"Paused during break","Szünet alatt nem választható"):"";
+                    option.locked()?PhoneLocale.text(c,"Paused during break","Szünet alatt nem választható"):option.pending();
             String detail=reason.isEmpty()?balance:option.remaining()<0?reason:balance+" · "+reason;
             Button b=new Button(c);b.setAllCaps(false);b.setEnabled(option.allowed());
             android.text.SpannableString label=new android.text.SpannableString(option.label()+"\n"+detail);

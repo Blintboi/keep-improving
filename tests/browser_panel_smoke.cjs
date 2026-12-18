@@ -503,6 +503,11 @@ async function until(fn, label, timeout = 25000) {
     await click("Tag hozzáadása");
     await fill("Domain vagy webcím", "https://example.com/path");
     await click("Hozzáadás");
+    for (const site of ['studio.youtube.com','chess.com']) {
+      await click("Tag hozzáadása");
+      await fill("Domain vagy webcím", site);
+      await click("Hozzáadás");
+    }
     await click("Figyelmeztetés");
     await fill("Mikor", "usage", "select");
     await fill("Használat után (perc)", "10");
@@ -510,7 +515,12 @@ async function until(fn, label, timeout = 25000) {
     await fill("Engedélyezett munkamenetek", "5");
     assert.equal(await page.evaluate("document.querySelector('form').textContent.includes('megújulásakor nullázódik')"),true);
     await shot("budget-editor-hu-1280");
-    await page.evaluate("[...document.querySelectorAll('label.check')].find(n=>n.textContent==='Kérdezze meg a megnyitás célját').querySelector('input').click()");
+    await fill("Mikor","usage","select");
+    assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Használat után (perc)').querySelector('input').value"),'10');
+    await click("Megnyitás célja");
+    assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].filter(n=>n.firstChild.textContent==='Mikor').length"),1);
+    assert.deepEqual(await page.evaluate("[...document.querySelectorAll('label.check')].filter(n=>n.textContent==='Az idő beleszámít a keretbe').map(n=>n.querySelector('input').checked)"),[false,true]);
+    assert.deepEqual(await page.evaluate("[...document.querySelectorAll('label.check')].filter(n=>n.textContent==='Korlátlan számú megnyitás').map(n=>n.querySelector('input').checked)"),[true,true]);
     await fill('Kérdés','Miért nézed meg a statisztikát?');
     const fieldShown = name => page.evaluate(`[...document.querySelectorAll('form label')].some(n=>n.firstChild.textContent===${JSON.stringify(name)} && n.getClientRects().length>0)`);
     assert.equal(await fieldShown('Munkamenetkeret'),false,'a single site has one implied pool');
@@ -520,14 +530,31 @@ async function until(fn, label, timeout = 25000) {
     await click("Tag hozzáadása");
     await fill("Domain vagy webcím", "example.org");
     await click("Hozzáadás");
-    assert.equal(await fieldShown('Munkamenetkeret'),true,'adding a second site reveals the allocation choice');
+    assert.equal(await fieldShown('Munkamenetkeret'),false,'no allocation control without a counted answer');
+    const toggleCount = () => page.evaluate("[...document.querySelectorAll('label.check')].filter(n=>n.textContent==='Korlátlan számú megnyitás')[1].querySelector('input').click()");
+    await toggleCount();
+    assert.equal(await fieldShown('Munkamenetkeret'),true,'limited openings across two members can use separate pools');
     await fill('Munkamenetkeret','activity','select');
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].some(n=>n.firstChild.textContent==='Engedélyezett munkamenetek')"),false);
     assert.equal(await page.evaluate("[...document.querySelectorAll('label.field input')].some(n=>n.value==='Munka miatt')"),true);
-    await fill('Napi alkalmak','2');
+    await fill('Napi alkalmak','7');
+    await toggleCount();await toggleCount();
+    assert.equal(await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Napi alkalmak').querySelector('input').value"),'7');
     await click("Szünet");
     await page.evaluate("[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Kérdés').scrollIntoView({block:'start'})");
     await shot('opening-choices-hu-1280');
+    await click('+ Pomodoro-kör');
+    const frequency="[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Mikor kell teljesíteni?')?.querySelector('select')";
+    const repeatKey=await page.evaluate("("+frequency+").options[3].value");
+    assert.ok(repeatKey.startsWith('choice:'));
+    await fill('Mikor kell teljesíteni?', 'break', 'select');
+    assert.ok(await page.evaluate("document.querySelector('.unlock-conditions').textContent.includes('szünet végét')"));
+    await fill('Mikor kell teljesíteni?', repeatKey, 'select');
+    const useScope="[...document.querySelectorAll('label.field')].find(n=>n.firstChild.textContent==='Egy feloldás felhasználása')?.querySelector('select')";
+    assert.equal(await page.evaluate("("+useScope+")?.value"),'');
+    await fill('Egy feloldás felhasználása','activity','select');
+    await page.evaluate("("+frequency+").scrollIntoView({block:'center'})");
+    await shot('repeat-choice-hu-1280');
     await click("Módosítások mentése");
     await until(
       () =>
@@ -543,6 +570,28 @@ async function until(fn, label, timeout = 25000) {
       await page.call("Page.reload");
       await until(()=>page.evaluate("("+switchForBudget+")?.checked==="+enabled),"saved budget switch after reload");
     }
+    await page.evaluate("[...[...document.querySelectorAll('.budget-row')].find(row=>row.querySelector('h3')?.textContent==='Böngészős keret').querySelectorAll('button')].find(b=>b.textContent==='Szerkesztés').click()");
+    await until(()=>page.evaluate("("+frequency+")?.value==="+JSON.stringify(repeatKey)), "opening condition persisted after refresh");
+    assert.equal(await page.evaluate("("+useScope+")?.value"),"activity");
+    await click("Módosítások mentése");
+    await until(()=>page.evaluate("!document.querySelector('form')"),"opening condition saved again");
+    const quickSite = async host => {
+      await page.evaluate("chrome.storage.session.set({panelQuickMember:{kind:'site',value:"+JSON.stringify(host)+"}})");
+      await page.call("Page.reload");
+      await until(()=>page.evaluate("document.querySelector('.unlock-conditions,dialog[open] .quick-budget-picker')"),"current website budget");
+    };
+    const savedAnswer = "("+frequency+")?.value==="+JSON.stringify(repeatKey);
+    await quickSite("studio.youtube.com");
+    await until(()=>page.evaluate(savedAnswer),"specific site opens its saved rule without parent-domain ambiguity");
+    await quickSite("chess.com");
+    const picks = "[...document.querySelectorAll('dialog[open] .quick-budget-picker button')]";
+    await until(()=>page.evaluate(picks+".length===2"),"both actual groups offered instead of an empty new budget");
+    assert.equal(await page.evaluate("!!document.querySelector('.editor-form')"),false);
+    assert.deepEqual(await page.evaluate(picks+".map(b=>b.querySelector('strong').textContent)"),["Szabadidő","Böngészős keret"]);
+    assert.ok(await page.evaluate(picks+"[1].textContent.includes('1 Pomodoro')"));
+    await shot("existing-budget-picker-hu");
+    await page.evaluate(picks+"[1].click()");
+    await until(()=>page.evaluate(savedAnswer),"selecting the group shows the saved answer condition");
     await click("Értesítések");
     await click("Új hozzáadása");
     await fill("Cím", "Megmaradó piszkozat");

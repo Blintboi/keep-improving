@@ -106,7 +106,7 @@ async function until(fn,label,timeout=30000) {const end=Date.now()+timeout;while
           const state=await activeState();assert.ok(state.options.some(o=>o.id==='checking' && o.locked_until<0));
           assert.equal(await page.evaluate('window.originalDocument'),'kept');
         } else {
-          assert.deepEqual(await readChoice(),[['For work',false,'Unlimited'],['Just checking',true,'2 of 2 visits left today · Daily time used up']]);
+          assert.deepEqual(await readChoice(),[['For work',false,'Unlimited openings'],['Just checking',true,'2 of 2 visits left today · Daily time used up']]);
           await page.evaluate("document.querySelectorAll('#opening-choices button')[1].click()");
           assert.equal(await page.evaluate("document.querySelector('#extra').hidden"),true);
         }

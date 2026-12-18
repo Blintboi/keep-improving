@@ -63,6 +63,16 @@ class RestrictionRuntime:
         self.session_counts = Counter(app)
         from .qt_choice_runtime import ChoiceRuntime
         self.choices = ChoiceRuntime(self)
+        self.state.on_break=self.restart_condition
+
+    def restart_condition(self,key,stamp):
+        if self.app.settings.budget_unlocks.get(key,{}).get('repeat')!='break':return
+        from .unlock_cycle import reset
+        from .budget_unlock import locked
+        reset(self.app.store.db,self.app.settings,key,self.state.days[key],'break',int(stamp*1000))
+        pending=locked(self.app,key,getattr(self,'timer_wall',None) or datetime.now().astimezone())
+        self.state.budgets[key]=replace(self.state.budgets[key],locked=pending)
+        if key in self.app.settings.budget_devices:self.app.schedule_statistics_event()
 
     def budgets(self, wall):
         app = self.app; totals = app.tracker.quota_totals(wall); result = []
@@ -129,6 +139,7 @@ class RestrictionRuntime:
         if app.focus.restricting and (app.focus_application_blocked(atom[1],atom[0]) or
                 app.focus.settings.site_blocked(atom[2],app.settings.wellbeing_rules)):
             return True
+        from .session_choices import purpose_limit
         if atom[0]:
             from .restriction_policy import legacy_restriction_active
             wall=datetime.now().astimezone(); plan=quota_plan(app.settings,wall); game=app.catalog.resolve(atom[1])
@@ -139,8 +150,10 @@ class RestrictionRuntime:
             key='game:'+atom[0]; cap=app.settings.game_limits.get(atom[0])
             if (key not in permitted and game and app.catalog.enabled(game) and cap is not None
                     and budget_access.active(plan,key,wall) and budget_access.usage_enabled(plan,key) and legacy_restriction_active(plan.restriction_plans,key)
-                    and app.tracker.game_quota_total(wall,atom[0])>=cap): return True
+                    and app.tracker.game_quota_total(wall,atom[0])>=cap and not purpose_limit(plan.restriction_plans,key,cap,'app')): return True
         return any(s.rule['id'] not in permitted and budget_access.usage_enabled(app.settings,s.rule['id']) and legacy_active(app.settings.restriction_plans,s.rule['id']) and s.rule['enforce'] and s.used>=s.rule['seconds']
+                   and not purpose_limit(app.settings.restriction_plans,s.rule['id'],s.rule['seconds'],
+                       'site' if atom[2] and applies([m for m in s.rule['members'] if m['kind']=='site' or m=={'kind':'category','value':'sites'}],atom,boundaries=app.settings.budget_site_boundaries) else 'app')
                    for s in app.wellbeing.states(datetime.now().astimezone(), atom))
 
     def extend(self, keys, subject):
@@ -323,6 +336,8 @@ class RestrictionRuntime:
         pending=[self.state.budgets[k].locked for k in keys if self.state.budgets[k].locked]
         if pending:
             screen.heading.setText(app.t('Unlock conditions'))
+            left=math.ceil(max((self.state.break_remaining(k,subject) for k in keys),default=0))
+            if left:pending.append(app.t('Break remaining: {time}',time=f'{left//60}:{left%60:02d}'))
             screen.status.setText('\n'.join(pending))
         elif any(self.state.zero_budget(k) for k in keys):
             screen.status.setText(app.t('Access is blocked because the daily budget is 0.'))

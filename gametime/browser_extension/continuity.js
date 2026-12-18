@@ -24,7 +24,7 @@ function browserMember(members, path, host, boundaries) {
     m.kind === 'category' && (m.value === 'sites' && !!host || m.value === 'apps' && !!app));
 }
 function unlockPending(b,lang) {
-  if (!b.unlock) return '';
+  if (!b.unlock || b.unlock.repeat?.startsWith('choice:')) return '';
   const pending=[];
   for(const c of b.unlock.conditions) {
     const done=Math.floor((b.progress[c.id]||0)/(c.kind==='time'?60:1));
@@ -94,6 +94,7 @@ function updateBudget(budget, now, notices) {
   else if (row.expired==null) row.expired=now;
   for (const step of budget.steps.filter(s=>s.kind==='break' && !s.session_choice)) {
     const state=row.breaks[step.id] ||= {next_at:step.offset,until:null};
+    const previous=state.until;
     if (step.time_mode==='clock') {
       const deadline=localClock(budget.day,step.clock_minute,budget.renewal);
       if (state.until!=null && now>=state.until) state.until=null;
@@ -107,6 +108,10 @@ function updateBudget(budget, now, notices) {
       if (state.until!=null && now>=state.until) {state.until=null;state.next_at=measured+step.offset;}
       if (state.until==null && (sessions?measured>state.next_at:state.next_at<limit && state.next_at<=measured) && budget.used<limit)
         state.until=now+step.break_minutes*60;
+    }
+    if(budget.unlock?.repeat==='break' && state.until>now && state.until!==previous){
+      budget.progress={};
+      row.restarted=state.until-step.break_minutes*60;
     }
   }
   for (const step of dueBudget(budget,now).filter(s=>s.kind==='notify' && !row.delivered.includes(s.id))) {
@@ -206,7 +211,7 @@ class BrowserJournal {
         cursor=end;
       }
       updateBudget(b,record.end,this.value.notices);
-      if (b.unlock) for (const at of completed) if(localDay(at,b.renewal)===b.day) {
+      if (b.unlock) for (const at of completed) if(localDay(at,b.renewal)===b.day && at>(b.runtime.restarted||0)) {
         for(const c of b.unlock.conditions) if(c.kind==='rounds') b.progress[c.id]=(b.progress[c.id]||0)+1;
       }
       if (before!==JSON.stringify(b.runtime) && !this.value.dirtyBudgets.includes(b.id)) this.value.dirtyBudgets.push(b.id);
@@ -231,6 +236,7 @@ class BrowserJournal {
       }));
       this.append({kind:'budget.state',at:stamp,key,day:b.day,fingerprint:b.fingerprint,
         state:{expired:row.expired??null,used_extension:!!row.used_extension,grant:row.grant || null,
+          ...(row.restarted?{restarted:row.restarted}:{}),
           delivered:(row.delivered || []).filter(id=>b.steps.some(s=>s.id===id && s.kind==='notify')),breaks}});
     }
     v.dirtyBudgets=[];

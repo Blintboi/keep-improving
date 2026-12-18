@@ -9,8 +9,8 @@ android {
         applicationId 'hu.keepimproving.android'
         minSdk 26
         targetSdk 36
-        versionCode 63
-        versionName '0.7.48'
+        versionCode 66
+        versionName '0.7.51'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
     }
     signingConfigs {

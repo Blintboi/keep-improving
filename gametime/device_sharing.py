@@ -221,7 +221,7 @@ def observe(store,s):
         for id,(kind,native,v) in aliases.items():store.db.execute('''INSERT INTO device_rule_alias VALUES (?,?,?,?,?) ON CONFLICT(connection,id) DO UPDATE SET kind=excluded.kind,native=excluded.native,baseline=excluded.baseline WHERE kind!=excluded.kind OR native!=excluded.native OR baseline!=excluded.baseline''',(connection,id,kind,native,json.dumps(v,ensure_ascii=False)))
 
 
-def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=False):
+def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=False,legacy_repeat=False,legacy_consumption=False):
     validate(payload);connection=scopes.connection(code);records=state(store,connection)
     for id,r in payload['records'].items():
         old=records.get(id)
@@ -230,6 +230,13 @@ def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=Fal
         if (old and (r['clock'],r['device'])==(old['clock'],old['device']) and r['kind']=='budget'
                 and (r['value'] or {}).get('unlock') and old['value'] and 'unlock' not in old['value']):
             old['value']['unlock']=deepcopy(r['value']['unlock'])
+        if (old and (r['clock'],r['device'])==(old['clock'],old['device']) and
+                (r['value'] or {}).get('unlock',{}).get('repeat') and (old['value'] or {}).get('unlock')):
+            if old['value']['unlock'].get('repeat')!=r['value']['unlock']['repeat']:
+                old['value']['unlock'].pop('consumption',None)
+            old['value']['unlock']['repeat']=r['value']['unlock']['repeat']
+            if 'consumption' in r['value']['unlock']:
+                old['value']['unlock']['consumption']=r['value']['unlock']['consumption']
         if not old or (r['clock'],r['device'])>(old['clock'],old['device']):
             previous=(old or {}).get('value')
             incoming=r['value']
@@ -242,6 +249,14 @@ def merge(store,code,device,payload,*,legacy_choice_time=False,legacy_unlock=Fal
             if legacy_unlock and (previous or {}).get('unlock') and incoming is not None:
                 r=deepcopy(r)
                 r['value']['unlock']=deepcopy(previous['unlock'])
+            if legacy_repeat and (previous or {}).get('unlock',{}).get('repeat') and (incoming or {}).get('unlock'):
+                r=deepcopy(r)
+                r['value']['unlock']['repeat']=previous['unlock']['repeat']
+            prior=(previous or {}).get('unlock',{})
+            if (legacy_consumption and prior.get('consumption')
+                    and (r['value'] or {}).get('unlock',{}).get('repeat')==prior.get('repeat')):
+                r=deepcopy(r)
+                r['value']['unlock']['consumption']=prior['consumption']
             if old and legacy_choice_time:
                 exempt={(step,o['id']) for step,o in choice_options(old) if not o.get('count_time',True)}
                 r=deepcopy(r)
@@ -324,6 +339,10 @@ def apply(store):
                     proposed.notification_overrides[builtin]=v
                     if builtin not in proposed.removed_notifications:proposed.removed_notifications.append(builtin)
             elif v is not None:proposed.scheduled_notifications.append(v)
+    # Shared records arrive in peer order. Keep the local positions of existing
+    # budgets, including those that are not shared with that peer.
+    order={r['id']:i for i,r in enumerate(s.wellbeing_rules)}
+    proposed.wellbeing_rules.sort(key=lambda r:order.get(r['id'],len(order)))
     proposed.validate();changed=proposed!=s
     store._sharing_apply=True
     try:

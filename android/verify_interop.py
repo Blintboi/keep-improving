@@ -111,6 +111,47 @@ def main():
         phone=unseal(value['entry'],value['code'])
         from dataclasses import replace
         from gametime import device_sharing
+        cycle=json.loads((args.build_dir/'unlock-cycle-phone.json').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'cycles.sqlite3')
+            try:
+                group=cycle['group']
+                store.save_settings(replace(store.settings(),statistics_sync_enabled=True,statistics_sync_group=group))
+                data=StatisticsData(store)
+                assert data.ingest(cycle,group)
+                device_sharing.apply(store)
+                echoed=data.snapshot(group,'Desktop')
+                assert echoed['unlock_repeats']==cycle['unlock_repeats']=={'c'*32:'break'}
+                assert echoed['unlock_cycles']==cycle['unlock_cycles']
+                assert 'repeat' not in echoed['budget_unlocks']['c'*32]
+                assert not echoed.get('unlock_progress')
+            finally:store.close()
+        print('Desktop preserved the Android reset boundary and did not recount prior progress')
+        members=json.loads((args.build_dir/'unlock-members-phone.json').read_text(encoding='utf-8'))
+        from datetime import datetime
+        from types import SimpleNamespace
+        from gametime import budget_unlock
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory)/'members.sqlite3')
+            try:
+                group=members['group']
+                store.save_settings(replace(store.settings(),statistics_sync_enabled=True,statistics_sync_group=group))
+                data=StatisticsData(store)
+                assert data.ingest(members,group)
+                device_sharing.apply(store)
+                s=store.settings()
+                key,rule=next(iter(s.budget_unlocks.items()))
+                assert rule['consumption']=='activity'
+                app=SimpleNamespace(store=store,settings=s,focus=None,tracker=None)
+                now=datetime.fromtimestamp(members['unlock_cycles'][0][3]/1000).astimezone()
+                for site,rounds in (('search.google.com',0),('studio.youtube.com',1)):
+                    assert budget_unlock.progress(app,key,rule,now,activity='site:'+site)['a'*32]==rounds
+                echoed=data.snapshot(group,'Desktop')
+                assert echoed['unlock_consumption']==members['unlock_consumption']
+                assert not echoed['unlock_members'][0][3]
+                assert not echoed['unlock_members'][0][4]
+            finally:store.close()
+        print('Desktop kept Android unlocks separate without echoing receipts or progress')
         phone_timing=json.loads((args.build_dir/'choice-time-phone.json').read_text(encoding='utf-8'))
         code=phone_timing['group']
         with tempfile.TemporaryDirectory() as directory:

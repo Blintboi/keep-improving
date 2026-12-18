@@ -769,7 +769,7 @@ export function activitiesView(ctx) {
         ),
       );
     box.append(
-      action("Set budget", () => ctx.newBudget([v.member])),
+      action("Set budget", () => ctx.openActivityBudget(v.member)),
       action("Countdown", () => appearanceEditor(ctx, v.member)),
     );
     if (v.game)
@@ -919,7 +919,7 @@ export function budgetsView(ctx) {
             timeText(b.values.bedtime_resume_minute)
           : b.usage
             ? `${b.seconds / 60} ${t("min / day")}`
-            : b.unlock ? t("Unlock conditions") : t("At a time of day");
+            : t("No daily minute limit");
     list.append(
       el(
         "article",
@@ -928,6 +928,7 @@ export function budgetsView(ctx) {
           "div",
           { class: "grow" },
           el("h3", {}, b.name),
+          b.unlock ? el("div", {class:"budget-condition"}, b.unlock_summary || t("Unlock conditions")) : null,
           b.unlock && b.locked ? el("div", {class:"muted"}, b.locked) : null,
           el("div", { class: "budget-members muted" }, b.kind === "computer" ? members : effectiveMembers(b.members).map(m =>
             el("span", { class: "activity-caption" }, activityImage(m, memberName(ctx, m), 24), memberName(ctx, m)))),
@@ -986,12 +987,15 @@ export function notificationsView(ctx) {
     note("Create reminders with your own triggers and actions."),
   );
   ctx.savedDrafts("notification", (v) => notificationEditor(ctx, v));
+  const countdowns = new Map();
   const list = el("div", { class: "list notification-list" });
   for (const n of ctx.state.notifications) {
     let when =
       ctx.state.triggers.find((v) => v.id === n.value.trigger)?.name || "";
     if (n.value.trigger === "time")
       when = t("Daily at") + " " + timeText(n.value.minute);
+    if (n.value.trigger === "active_pc" && n.value.enabled)
+      countdowns.set(n.key, el("strong", { class: "reminder-countdown", hidden: true }));
     if (n.value.trigger === "active_pc")
       when = t(n.value.repeat ? "Every {minutes} minutes of continuous PC use" :
         "After {minutes} minutes of continuous PC use, once a day").replace("{minutes}", n.value.active_minutes);
@@ -1012,6 +1016,7 @@ export function notificationsView(ctx) {
           "div",
           { class: "grow" },
           el("h3", {}, n.title),
+          countdowns.get(n.key),
           el(
             "p",
             { class: "muted" },
@@ -1030,6 +1035,20 @@ export function notificationsView(ctx) {
   ctx.content.append(
     list.childElementCount ? list : card(note("No notifications yet.")),
   );
+  if (countdowns.size) {
+    ctx.refresh = () => {
+      const current = new Map((ctx.live?.timers || [])
+        .filter(timer => timer.event === "reminder")
+        .map(timer => [timer.key, timer]));
+      for (const [key, node] of countdowns) {
+        const timer = current.get(key);
+        const text = timer ? timer.label + " " + clock(timer.seconds) : "";
+        if (node.textContent !== text) node.textContent = text;
+        node.hidden = !timer;
+      }
+    };
+    ctx.refresh();
+  }
 }
 
 let focusTab = "site",

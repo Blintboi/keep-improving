@@ -216,7 +216,7 @@ class BrowserContinuity:
         plan=settings.restriction_plans.get(key,new_plan())
         if self.fingerprint(plan)!=r['fingerprint']: return False
         incoming=r['state'];steps={s['id']:s for s in target_steps(plan,'site:')}
-        if set(incoming)-{'expired','used_extension','grant','delivered','breaks'}: raise ValueError('Invalid browser budget state.')
+        if set(incoming)-{'expired','used_extension','grant','delivered','breaks','restarted'}: raise ValueError('Invalid browser budget state.')
         if type(incoming.get('used_extension')) is not bool or not isinstance(incoming.get('delivered'),list) or len(incoming['delivered'])>44: raise ValueError('Invalid browser budget state.')
         if any(key not in steps or steps[key]['kind']!='notify' for key in incoming['delivered']): raise ValueError('Invalid browser warning receipt.')
         raw=self.db.execute('SELECT value FROM restriction_state WHERE day=? AND budget=?',(r['day'],key)).fetchone()
@@ -248,6 +248,12 @@ class BrowserContinuity:
             minutes=max((s.get('extension_minutes',plan['extension_minutes']) for s in steps.values()),default=0)
             if not instant(grant.get('until')) or grant['until']>r['at']+minutes*60+1: raise ValueError('Invalid browser allowance deadline.')
             if incoming['used_extension'] and not row['used_extension']: row['grant']={'subject':grant['subject'],'until':grant['until']}
+        if 'restarted' in incoming:
+            stamp=incoming['restarted']
+            if not instant(stamp) or stamp>r['at']+0.001 or not any(s['kind']=='break' for s in steps.values()):
+                raise ValueError('Invalid browser break.')
+            from .unlock_cycle import reset
+            reset(self.db,settings,key,r['day'],'break',int(stamp*1000))
         row['used_extension'] |= incoming['used_extension']
         self.db.execute('INSERT OR REPLACE INTO restriction_state VALUES (?,?,?)',(r['day'],key,json.dumps(row,separators=(',',':'))))
         return True

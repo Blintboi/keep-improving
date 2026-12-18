@@ -27,10 +27,10 @@
     dialog.setAttribute('aria-labelledby','question');dialog.setAttribute('lang',hu?'hu':'en');
     const controls=[];
     for(const option of value.options) {
-      const pick=node('button',option.label);pick.type='button';pick.disabled=option.remaining===0 || !!option.locked_until;
-      const balance=option.remaining==null?(hu?'Korlátlan':'Unlimited'):option.remaining===0?(hu?'Elfogytak a mai megnyitások':'No visits left today'):
+      const pick=node('button',option.label);pick.type='button';pick.disabled=option.remaining===0 || !!option.locked_until || !!option.pending;
+      const balance=option.remaining==null?(hu?'Korlátlan számú megnyitás':'Unlimited openings'):option.remaining===0?(hu?'Elfogytak a mai megnyitások':'No visits left today'):
         hu?`Ma még ${option.remaining} / ${option.limit} alkalom`:`${option.remaining} of ${option.limit} visits left today`;
-      let reason='';
+      let reason=option.pending||'';
       if(option.locked_until<0) reason=hu?'Mára elfogyott az időkeret':'Daily time used up';
       if(option.locked_until>0) {
         const time=new Date(option.locked_until*1000).toLocaleTimeString(hu?'hu-HU':'en');
@@ -44,7 +44,7 @@
           const result=await chrome.runtime.sendMessage({action:'choice.accept',visit:value.visit,budget:value.budget,step:value.step,choice:option.id,language:value.language});
           if(!result?.ok) throw Error();
         } catch {error.textContent=hu?'Nem sikerült menteni a választ. Próbáld újra.':'Could not save your choice. Try again.';}
-        finally {busy=false;controls.forEach((b,i)=>b.disabled=value.options[i].remaining===0 || !!value.options[i].locked_until);}
+        finally {busy=false;controls.forEach((b,i)=>b.disabled=value.options[i].remaining===0 || !!value.options[i].locked_until || !!value.options[i].pending);}
       });main.append(pick);
     }
     if(value.offline) main.append(node('p',hu?'A munkamenetkeret ellenőrzéséhez a Keep Improving alkalmazásnak futnia kell. A kapcsolat helyreállásakor itt folytathatod, az oldal újratöltése nélkül.':'Keep Improving needs to be running to check this visit’s allowance. You can continue here when it reconnects, without reloading the page.'));

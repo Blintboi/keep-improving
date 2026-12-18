@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime
 import ntpath
 import uuid
-from PySide6.QtCore import Qt,QSize,QTime
+from PySide6.QtCore import Qt,QPoint,QSize,QTime
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QStackedLayout,QListWidget,QListWidgetItem,QFileDialog,QSizePolicy,QLayout,QAbstractSpinBox
 from .qt_translation import QDialog,QLineEdit,QCheckBox
 from .qt_widgets import label,button,back_button,panel,glyph,NoWheelComboBox,NoWheelDoubleSpinBox,NoWheelTimeEdit,duration
@@ -147,6 +147,37 @@ class TimeBudgets(QWidget):
     def show_shared_appearance(self):
         self.edit_countdown('shared-games')
 
+    def attach_heading(self,heading):
+        # The editable name and conditions can scroll out of sight independently.
+        self.heading_name=label('','section')
+        self.heading_name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        heading.addSpacing(8);heading.addWidget(self.heading_name,1)
+        self.unlock_link=button('',self.show_unlock)
+        self.unlock_link.setIcon(glyph('clock'))
+        heading.addWidget(self.unlock_link)
+        self.views.layout().currentChanged.connect(self.refresh_heading)
+        self.selector.currentTextChanged.connect(self.refresh_heading)
+        self.refresh_heading()
+
+    def refresh_heading(self,*args):
+        if self.loading or not hasattr(self,'heading_name'):return
+        key=self.current if self.views.currentIndex()==1 else None
+        name=self.selector.currentText() if key else ''
+        self.heading_name.setText('›  '+self.heading_name.fontMetrics().elidedText(name,Qt.ElideMiddle,225) if name else '')
+        self.heading_name.setToolTip(name)
+        self.unlock_link.setVisible(key in self.access.unlocks)
+        if key in self.access.unlocks:
+            detail=self.unlock_summary(key)
+            compact=self.unlock_summary(key,compact=True)
+            self.unlock_link.setText(self.unlock_link.fontMetrics().elidedText(compact,Qt.ElideMiddle,290).replace('&','&&'))
+            self.unlock_link.setToolTip(str(self.app.t('Unlock conditions'))+' · '+detail)
+            self.unlock_link.setAccessibleName(self.unlock_link.toolTip())
+
+    def show_unlock(self):
+        if self.current and self.current==self.unlock.key:
+            area=self.app.budget_scroll
+            restore(area,max(0,self.unlock.widget.mapTo(area.widget(),QPoint()).y()-8))
+
     def show_editor(self,key=None):
         if self.views.currentIndex()==0 and hasattr(self.app,'budget_scroll'):self._list_scroll=position(self.app.budget_scroll)
         self.collect()
@@ -265,8 +296,6 @@ class TimeBudgets(QWidget):
             from .qt_schedule import DAY_SHORT
             day_summary=t('Every day') if len(days)==7 else ', '.join(str(t(DAY_SHORT[day])) for day in days) if days else t('No active days')
             amount=str(amount)+' · '+str(day_summary)
-            if key in self.access.unlocks:
-                members=str(members)+' · '+str(t('Unlock conditions'))
             adjusted.append((key,name,members,amount,enabled and self.access.switches.get(key,True),overlay))
         return adjusted
 
@@ -274,7 +303,9 @@ class TimeBudgets(QWidget):
     def refresh_rows(self):
         if hasattr(self,'drafts'): self.drafts.queue()
         self.add_computer.show()
-        rows=self.list_rows(); signature=tuple(tuple(map(str,row)) for row in rows)
+        rows=self.list_rows()
+        details={key:self.unlock_summary(key) for key in self.access.unlocks}
+        signature=(tuple(tuple(map(str,row)) for row in rows),details)
         if signature==self._rows_signature:
             self.refresh_breaks();return
         self._rows_signature=signature; self.row_keys=[row[0] for row in rows]
@@ -283,9 +314,13 @@ class TimeBudgets(QWidget):
             item=self.rows_layout.takeAt(0); item.widget().hide(); item.widget().deleteLater()
         for key,name,members,amount,enabled,shown in rows:
             card=panel(); card.setProperty('budgetKey',key); card.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Maximum)
-            row=QHBoxLayout(card); row.setContentsMargins(20,16,20,16); row.setSpacing(18)
-            text=QVBoxLayout(); title=label(name,'section'); title.setWordWrap(True); text.addWidget(title)
-            description=label(members,'muted'); description.setWordWrap(True); text.addWidget(description); row.addLayout(text,1)
+            layout=QVBoxLayout(card); layout.setContentsMargins(20,14,20,14); layout.setSpacing(6)
+            row=QHBoxLayout(); row.setSpacing(18);layout.addLayout(row)
+            title=label(name,'section'); title.setWordWrap(True); row.addWidget(title,1)
+            if key in details:
+                condition=label(details[key]);condition.setStyleSheet('color: #87ddbe')
+                condition.setWordWrap(True);layout.addWidget(condition)
+            description=label(members,'muted');description.setWordWrap(True);layout.addWidget(description)
             summary=label(amount); summary.setWordWrap(True)
             summary.setMinimumWidth(min(200,summary.fontMetrics().horizontalAdvance(amount)+2))
             summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -439,6 +474,7 @@ class TimeBudgets(QWidget):
         self.periods.place_days()
         self.loading=False; self.steps.set_budget(None if self.periods.is_computer(self.current) else self.current); self.controls(); self.error.hide()
         if hasattr(self,'drafts'): self.drafts.apply_raw()
+        self.refresh_heading()
 
     def controls(self,*args):
         usage=self.access.usage_limits.get(self.current,True) if hasattr(self,'access') else True
@@ -565,6 +601,62 @@ class TimeBudgets(QWidget):
             else: counters.pop(key,None)
         return replace(base,game_overlays=overlays,activity_overlays=activities,counter_overlays=counters,**self.shared_overlay)
 
+    def unlock_summary(self,key,*,compact=False):
+        from .budget_unlock import summary
+        return summary(self.access.unlocks[key], self.restriction_plans.get(key), self.app.t,compact=compact)
+
+    def open_for_activity(self,member):
+        """Shortcuts edit an existing group. Explicit Add still creates a budget."""
+        from .wellbeing import applies
+        from .website_identity import budget_site_boundaries
+        from .qt_ui import dark_window
+        from PySide6.QtWidgets import QScrollArea
+        if member['kind'] not in ('app','site'):
+            self.app.open_budget(member=member)
+            return
+        boundaries=budget_site_boundaries(self.rules)
+        atom=('',member['value'],'') if member['kind']=='app' else ('','',member['value'])
+        matches=[r for r in self.rules if applies(r['members'],atom,boundaries=boundaries)]
+        if not matches:
+            self.app.open_budget(member=member)
+            return
+        def edit(key):
+            self.app.open_budget()
+            self.show_editor(key)
+        if len(matches)==1:
+            edit(matches[0]['id'])
+            return
+        t=self.app.t
+        title=t('Which budget do you want to edit?')
+        dialog=self.app._dialog(title,560)
+        layout=QVBoxLayout(dialog);layout.setContentsMargins(22,20,22,18);layout.setSpacing(12)
+        layout.addWidget(label(title,'section'))
+        name=label(self.member_name(member),'muted');name.setWordWrap(True);layout.addWidget(name)
+        scroll=QScrollArea();scroll.setWidgetResizable(True)
+        body=QWidget();rows=QVBoxLayout(body);rows.setContentsMargins(0,0,6,0)
+        def select(key):
+            dialog.accept()
+            if key:edit(key)
+            else:self.app.open_budget(member=member)
+        for rule in matches:
+            key=rule['id']
+            row=QHBoxLayout()
+            text=QVBoxLayout()
+            name=label(rule['name']);name.setWordWrap(True);text.addWidget(name)
+            if key in self.access.unlocks:
+                detail=label(self.unlock_summary(key),'muted');detail.setWordWrap(True);text.addWidget(detail)
+            row.addLayout(text,1)
+            choose=button(t('Edit'),lambda checked=False,k=key:select(k))
+            choose.setProperty('budgetKey',key);choose.setAccessibleName(t('Edit {name}',name=rule['name']))
+            row.addWidget(choose);rows.addLayout(row)
+        rows.addStretch();scroll.setWidget(body);layout.addWidget(scroll,1)
+        footer=QHBoxLayout()
+        if not any(len(r['members'])==1 and activity_key(r['members'][0])==activity_key(member) for r in matches):
+            footer.addWidget(button(t('New budget'),lambda:select(None),'quiet'))
+        footer.addStretch();footer.addWidget(button(t('Cancel'),dialog.reject));layout.addLayout(footer)
+        dialog.resize(560,min(530,148+57*len(matches)))
+        dialog.open();dark_window(dialog)
+
     def open_member(self,member):
         member=canonical_member(member)
         self.collect()
@@ -687,19 +779,20 @@ class TimeBudgets(QWidget):
         else: self.rules=[rule for rule in self.rules if rule['id']!=key]
         self.views.setCurrentIndex(0); self.refresh('shared-games',load_editor=False)
 
-    def pick_members(self,initial,accept,individual=False,*,unlock=False):
-        app=self.app; window=app._dialog(app.t('Choose budget members'),820); window.resize(820,650)
+    def pick_members(self,initial,accept,individual=False,*,unlock=False,away=False):
+        app=self.app; window=app._dialog(app.t('Away from the PC' if away else 'Choose budget members'),820); window.resize(820,650)
         layout=QVBoxLayout(window); layout.setContentsMargins(24,22,24,22); layout.setSpacing(12)
         layout.addWidget(back_button(app.t,window.reject),0,Qt.AlignLeft)
         prompt=('Choose one game, application or website.' if individual else
                 'Choose activities to share a budget, or choose a scheduled computer-use period.')
         if unlock:prompt='Select one or more activities. Overlapping time counts only once.'
+        if away:prompt='When any selected app or website is in front, the timer resets and waits until you switch away.'
         note=label(app.t(prompt)); note.setWordWrap(True); layout.addWidget(note)
         columns=QHBoxLayout(); columns.setSpacing(18); layout.addLayout(columns,1)
         available=QVBoxLayout(); available.setSpacing(10); columns.addLayout(available,1)
         available.addWidget(label(app.t('Available activities'),'section'))
         search=QLineEdit(); search.setPlaceholderText(app.t('Search…')); available.addWidget(search)
-        listing=QListWidget(); listing.setAccessibleName(app.t('Budget members')); available.addWidget(listing,1)
+        listing=QListWidget(); listing.setAccessibleName(app.t('Available activities' if away else 'Budget members')); available.addWidget(listing,1)
         listing.setStyleSheet('QListWidget::indicator {width:17px;height:17px;border:1px solid #607c77;border-radius:4px;background:#172227;} '
                              'QListWidget::indicator:checked {background:#7de5bf;border-color:#7de5bf;}')
         choices={}
@@ -714,7 +807,7 @@ class TimeBudgets(QWidget):
             listing.addItem(item); choices[pair]=item; return item
         computer_choice=None
         rule=self.rule(self.current)
-        if not individual:
+        if not individual and not away:
             for key in ('games','apps','sites'): add(target('category',key))
             if not unlock and rule and not rule['members']:
                 computer_choice=add({'kind':'computer','value':'period'},app.t('Computer use · scheduled period'))
@@ -730,10 +823,12 @@ class TimeBudgets(QWidget):
             item=add(target('game',game.id),game.name+' · '+str(kind))
             item.setToolTip(game.name+' · '+game.source+'\n'+game.root)
         for member,name in known_activities(app.store,app.settings,app.catalog):
+            if away and member['kind'] not in ('app','site','game'):continue
             add(member,name+' · '+str(app.t('Application' if member['kind']=='app' else 'Website')))
-        from .android_activities import items
-        self.android_names={m['value']:name for m,name in items(app.store,app.settings)}
-        for package,name in self.android_names.items():add(target('android',package),name+' · Android')
+        if not away:
+            from .android_activities import items
+            self.android_names={m['value']:name for m,name in items(app.store,app.settings)}
+            for package,name in self.android_names.items():add(target('android',package),name+' · Android')
         for member in initial: add(member)
         if unlock:
             groups=NoWheelComboBox();groups.addItem(app.t('Copy members from another budget…'),[])
@@ -772,7 +867,9 @@ class TimeBudgets(QWidget):
                     error.setText(app.t('Choose the scheduled period before adding budget actions.')); return
                 accept(members); window.accept(); return
             if individual and len(members)!=1: error.setText(app.t('Choose one game, application or website.')); return
-            if not 1<=len(members)<=200: error.setText(app.t('Choose between 1 and 200 members for a shared budget.')); return
+            if away:
+                if len(members)>200: error.setText(app.t('Choose up to 200 activities.')); return
+            elif not 1<=len(members)<=200: error.setText(app.t('Choose between 1 and 200 members for a shared budget.')); return
             accept(members); window.accept()
         actions=QHBoxLayout(); actions.addStretch(); actions.addWidget(button(app.t('Cancel'),window.reject)); actions.addWidget(button(app.t('Use selection'),finish,'primary')); layout.addLayout(actions)
         window.show()

@@ -1285,6 +1285,17 @@ nav {
 .menu-actions button {
   text-align: left;
 }
+.quick-budget-picker button {
+  display: grid;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.budget-condition {
+  color: #87ddbe;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
 .dashboard .budget-toolbar {
   margin-bottom: 14px;
 }
@@ -1327,6 +1338,10 @@ nav {
 .notification-icon .icon {
   width: 28px;
   height: 28px;
+}
+.notification-row .reminder-countdown {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
 }
 .notification-row p {
   font-size: 13px;

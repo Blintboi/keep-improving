@@ -12,7 +12,9 @@ final class BudgetUnlock {
     static void validate(JSONObject rule){
         if(!rule.has("unlock"))return;
         JSONObject gate=rule.optJSONObject("unlock");
-        require(gate!=null && gate.length()==2 && Set.of("all","any").contains(gate.optString("mode")));
+        require(gate!=null && gate.length()==(gate.has("repeat")?3:2)+(gate.has("consumption")?1:0) && Set.of("all","any").contains(gate.optString("mode")));
+        if(gate.has("consumption"))require(UnlockCycle.repeat(rule).startsWith("choice:")&&Set.of("activity","shared").contains(gate.optString("consumption")));
+        if(gate.has("repeat"))require(UnlockCycle.repeat(rule).matches("break|choice:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}"));
         JSONArray items=gate.optJSONArray("conditions");
         require(items!=null && items.length()>0 && items.length()<=MAX);
         HashSet<String> ids=new HashSet<>();
@@ -172,21 +174,37 @@ final class BudgetUnlock {
     }
 
     static Map<String,Double> progress(PhoneStore s,JSONObject rule,long now,boolean includeRemote){
-        int minute=rule.optInt("renewal",(int)s.number("day_start",0));ZoneId zone=ZoneId.systemDefault();
-        String day=PhoneRules.day(now,minute,zone);
-        long from=PhoneRules.clock(day,minute,minute,zone),to=PhoneRules.nextDay(now,minute,zone);
+        return progress(s,rule,now,includeRemote,null);
+    }
+
+    static Map<String,Double> local(PhoneStore s,JSONObject rule,long from,long to,long stamp){
         Map<String,Double> result=new LinkedHashMap<>();
         JSONArray items=items(rule);
         for(int i=0;i<items.length();i++){
             JSONObject c=items.optJSONObject(i);
-            result.put(c.optString("id"),measured(s,c,from,to));
+            result.put(c.optString("id"),measured(s,c,Math.max(from,stamp+(c.optString("kind").equals("rounds")?1:0)),to));
         }
+        return result;
+    }
+
+    static Map<String,Double> progress(PhoneStore s,JSONObject rule,long now,boolean includeRemote,String subject){
+        int minute=rule.optInt("renewal",(int)s.number("day_start",0));ZoneId zone=ZoneId.systemDefault();
+        String day=PhoneRules.day(now,minute,zone);
+        long from=PhoneRules.clock(day,minute,minute,zone),to=PhoneRules.nextDay(now,minute,zone);
+        Map<String,Long> peers=new HashMap<>();
+        long stamp=UnlockCycle.start(s,rule,now,peers);
+        if(subject!=null&&stamp>0)stamp=UnlockCycle.memberStart(s,rule,day,minute,subject);
+        Map<String,Double> result=local(s,rule,from,to,stamp);
         if(includeRemote&&shared(rule)){
             String own=s.device();
             try(Cursor rows=s.getReadableDatabase().rawQuery("SELECT device,condition,amount FROM unlock_progress WHERE id=? AND day=? AND minute=?",
                     new String[]{rule.optString("_shared"),day,Integer.toString(minute)})){
                 while(rows.moveToNext()){
                     String device=rows.getString(0),cid=rows.getString(1);
+                    if(peers.getOrDefault(device,0L)!=stamp){
+                        if(subject==null||!cid.startsWith(stamp+"#"))continue;
+                        cid=cid.substring(cid.indexOf('#')+1);
+                    }
                     if(result.containsKey(cid)&&!device.equals(own)&&PhoneShared.applies(s,rule.optJSONObject("devices"),device))
                         result.put(cid,result.get(cid)+rows.getDouble(2));
                 }

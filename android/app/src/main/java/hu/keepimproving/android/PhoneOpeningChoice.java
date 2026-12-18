@@ -9,8 +9,11 @@ import org.json.*;
 
 /** Visit and recall receipts stay local; shared rules add synchronized peer counts. */
 final class PhoneOpeningChoice {
-    record Option(String id,String label,long remaining,long limit,boolean count,boolean locked,boolean timeUsed) {
-        boolean allowed(){return remaining!=0&&!locked;}
+    record Option(String id,String label,long remaining,long limit,boolean count,boolean locked,boolean timeUsed,String pending) {
+        Option(String id,String label,long remaining,long limit,boolean count,boolean locked,boolean timeUsed){
+            this(id,label,remaining,limit,count,locked,timeUsed,"");
+        }
+        boolean allowed(){return remaining!=0&&!locked&&pending.isEmpty();}
     }
     record Question(String budget,String step,String pkg,String subject,String day,String visit,
                     String title,String text,List<Option> options) {}
@@ -50,7 +53,8 @@ final class PhoneOpeningChoice {
         PhoneRules.set(q,"question",PhoneLocale.text(c,"Why are you opening this?","Miért nyitod meg?"));
         PhoneRules.set(q,"allocation","shared");PhoneRules.set(q,"remember_minutes",0);
         PhoneRules.set(work,"id",PhoneRules.id());PhoneRules.set(work,"label",labels[0]);PhoneRules.set(work,"limit",JSONObject.NULL);
-        PhoneRules.set(browse,"id",PhoneRules.id());PhoneRules.set(browse,"label",labels[1]);PhoneRules.set(browse,"limit",2);
+        PhoneRules.set(work,"count_time",false);
+        PhoneRules.set(browse,"id",PhoneRules.id());PhoneRules.set(browse,"label",labels[1]);PhoneRules.set(browse,"limit",JSONObject.NULL);
         PhoneRules.set(q,"options",new JSONArray().put(work).put(browse));return q;
     }
     static void begin(String nextPkg,String nextHost,boolean panel){
@@ -84,6 +88,16 @@ final class PhoneOpeningChoice {
             return null;
         }
     }
+    static boolean hasUnmetered(JSONObject rule){
+        JSONArray steps=rule.optJSONArray("steps");
+        for(int i=0;steps!=null&&i<steps.length();i++){
+            JSONObject question=steps.optJSONObject(i).optJSONObject("session_choice");
+            JSONArray answers=question==null?null:question.optJSONArray("options");
+            for(int j=0;answers!=null&&j<answers.length();j++)
+                if(!answers.optJSONObject(j).optBoolean("count_time",true))return true;
+        }
+        return false;
+    }
     static boolean hasQuestion(JSONObject rule){
         JSONArray steps=rule.optJSONArray("steps");if(steps==null)return false;
         for(int i=0;i<steps.length();i++)if(steps.optJSONObject(i)!=null&&steps.optJSONObject(i).has("session_choice"))return true;
@@ -109,6 +123,7 @@ final class PhoneOpeningChoice {
             if(answer==null){
                 // During a break, a follow-up choice must not consume the old visit again.
                 answer=recent(store,budget,id,day,subject,now,spec.optLong("remember_minutes"));
+                if(answer!=null&&UnlockCycle.answer(step,answer.option()).equals(UnlockCycle.repeat(rule)))answer=null;
                 if(answer!=null)answers.put(key,answer);
             }
             JSONArray options=spec.optJSONArray("options");List<Option> rows=new ArrayList<>();boolean accepted=false,anyFree=false;
@@ -119,7 +134,9 @@ final class PhoneOpeningChoice {
                     accepted=true;
                     if(!counts){free.merge(budget,answer.since(),Math::min);exempt=true;}
                 }
-                rows.add(new Option(oid,option.optString("label"),remaining(store,rule,step,day,subject,spec,option),option.optLong("limit",-1),counts,meteredLocked&&counts,timeUsed&&counts));
+                String missing=(answer==null||meteredLocked)&&UnlockCycle.answer(step,oid).equals(UnlockCycle.repeat(rule))
+                    ?UnlockCycle.pending(store,rule,now,spec,subject):"";
+                rows.add(new Option(oid,option.optString("label"),remaining(store,rule,step,day,subject,spec,option),option.optLong("limit",-1),counts,meteredLocked&&counts,timeUsed&&counts,missing));
             }
             if(meteredLocked&&!anyFree)continue;
             if(!accepted&&pending==null){
@@ -133,7 +150,7 @@ final class PhoneOpeningChoice {
     static Question pending(){return pending;}
     static void requestSharedBalance(Context context,Question q){
         if(q==null||!q.equals(pending)||visit.equals(syncRequestedVisit)
-            ||q.options().stream().noneMatch(o->o.remaining()>=0))return;
+            ||q.options().stream().noneMatch(o->o.remaining()>=0||!o.pending().isEmpty()))return;
         try(PhoneStore s=new PhoneStore(context)){
             if(!SharedOpeningCounts.shared(s,pendingRule))return;
             syncRequestedVisit=visit;
@@ -152,7 +169,7 @@ final class PhoneOpeningChoice {
         if(q==null||!q.equals(displayed)||!q.pkg().equals(ShieldService.foregroundPackage()))return false;
         try(PhoneStore store=new PhoneStore(c)){
             boolean accepted=accept(store,q,selected,System.currentTimeMillis());
-            if(accepted&&q.options().stream().anyMatch(o->o.id().equals(selected)&&o.remaining()>=0)
+            if(accepted&&(q.options().stream().anyMatch(o->o.id().equals(selected)&&o.remaining()>=0)||UnlockCycle.answer(pendingStep,selected).equals(UnlockCycle.repeat(pendingRule)))
                &&SharedOpeningCounts.shared(store,pendingRule))
                 queueSync(c,store);
             return accepted;
@@ -169,8 +186,11 @@ final class PhoneOpeningChoice {
             JSONObject option=null;
             for(int i=0;i<options.length();i++)if(options.optJSONObject(i).optString("id").equals(selected))option=options.optJSONObject(i);
             if(option==null||remaining(store,pendingRule,pendingStep,q.day(),q.subject(),spec,option)==0)return false;
+            String reason=UnlockCycle.answer(pendingStep,selected);
+            if(reason.equals(UnlockCycle.repeat(pendingRule))&&!UnlockCycle.pending(store,pendingRule,now,spec,q.subject()).isEmpty())return false;
             db.execSQL("INSERT OR IGNORE INTO phone_opening_answers VALUES (?,?,?,?,?,?,?)",new Object[]{q.budget(),q.step(),q.day(),q.visit(),q.subject(),selected,now});
             if(android.database.DatabaseUtils.longForQuery(db,"SELECT changes()",null)!=1)return false;
+            UnlockCycle.reset(store,pendingRule,q.day(),reason,now);
             if(!option.isNull("limit")&&SharedOpeningCounts.shared(store,pendingRule))PhoneSync.dirty(store);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}

@@ -40,16 +40,18 @@ class ChoiceScreen(QDialog):
         self.setWindowTitle(t('Opening choice'))
         allocation = t('Separate allowance for this activity') if value.get('allocation')=='activity' else t('Shared allowance across this budget')
         if grouped:allocation=t('Each matching rule uses its own allowance')
+        self.note.setVisible(any(o['remaining'] is not None for o in options))
         self.note.setText(allocation + '. ' + t('Choose a reason to continue. Each accepted choice counts as one visit.'))
         self.leave_button.setText(t('Use another application'))
         for option in options:
             remaining = option['remaining']
-            detail = t('Unlimited') if remaining is None else t('No visits left today') if remaining == 0 else t('{remaining} of {limit} visits left today', remaining=remaining, limit=option['limit'])
+            detail = t('Unlimited openings') if remaining is None else t('No visits left today') if remaining == 0 else t('{remaining} of {limit} visits left today', remaining=remaining, limit=option['limit'])
             until=option.get('locked_until',0)
             if until:
                 reason=t('Daily time used up') if until<0 else t('Available after the break at {time}',time=datetime.fromtimestamp(until).strftime('%H:%M:%S'))
                 detail=detail+' · '+reason if remaining is not None else reason
-            enabled=remaining!=0 and not until
+            if option.get('pending') and not until:detail=option['pending']
+            enabled=remaining!=0 and not until and not option.get('pending')
             pick = button('', lambda checked=False, identity=option['id']: self.gate.choose(identity), 'primary' if enabled else 'quiet')
             pick.setMinimumHeight(76); pick.setEnabled(enabled)
             pick.setAccessibleName(option['label'] + ' · ' + detail)
@@ -72,7 +74,11 @@ class ChoiceRuntime:
     def __init__(self, runtime):
         self.runtime = runtime; self.app = runtime.app
         self.ledger = ChoiceLedger(self.app.store); self.visits = Visits()
+        from .device_sharing import schema
+        schema(self.app.store)
         self.ledger.settings=lambda:self.app.settings
+        from .unlock_cycle import choice_pending
+        self.ledger.condition=lambda q:choice_pending(self.app,q,getattr(self.runtime,'timer_wall',None) or datetime.now().astimezone())
         self.screen = None; self.target = None; self.atom = None; self.entries = []; self.pending = None
         self.settings = None; self.group=[]; self.enabled = False; self.return_grace = 0
         self.web_visits={}

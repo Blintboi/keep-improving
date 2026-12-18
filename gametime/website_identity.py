@@ -63,6 +63,8 @@ def policy_site_blocked(policy,host):
 
 def configured_local_sites(settings,focus,bridge_port=47853):
     members=[m['value'] for rule in settings.wellbeing_rules for m in rule['members'] if m['kind']=='site']
+    members.extend(m['value'] for rule in getattr(settings,'scheduled_notifications',())
+                   if rule.get('enabled') for m in rule.get('away',()) if m['kind']=='site')
     return sorted({value for value in [*members,*focus.block_sites] if is_local_site(value) and value!=f'127.0.0.1:{bridge_port}'})
 
 

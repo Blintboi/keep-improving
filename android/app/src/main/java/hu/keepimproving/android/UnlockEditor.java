@@ -21,7 +21,53 @@ final class UnlockEditor {
         return names;
     }
 
-    static void add(PhoneEditor parent){new UnlockEditor(parent).render();}
+    LinearLayout frequency;
+    void refreshFrequency(){
+        if(frequency==null||conditions.length()==0)return;
+        frequency.removeAllViews();
+        List<String> keys=new ArrayList<>(List.of("","break"));
+        List<String> labels=new ArrayList<>(List.of(a.t("Once per budget day","Naponta egyszer"),
+            a.t("After each break starts","Minden szünet kezdetétől újra")));
+        JSONArray steps=editor.value.optJSONArray("steps");boolean breaks=false;
+        for(int i=0;steps!=null&&i<steps.length();i++){
+            JSONObject step=steps.optJSONObject(i),question=step.optJSONObject("session_choice");
+            if(question==null){breaks|=step.optString("kind").equals("break");continue;}
+            JSONArray options=question.optJSONArray("options");
+            for(int j=0;j<options.length();j++){
+                JSONObject option=options.optJSONObject(j);
+                keys.add(UnlockCycle.answer(step,option.optString("id")));
+                labels.add(a.t("Each time","Minden alkalommal")+" · "+option.optString("label"));
+            }
+        }
+        String repeat=rule.optString("repeat");
+        int selected=keys.indexOf(repeat);
+        if(selected<0){
+            keys.add(repeat);labels.add(a.t("Answer on another device","Válasz másik eszközön"));selected=keys.size()-1;
+        }
+        frequency.addView(a.text(a.t("Require completion","Mikor kell teljesíteni?"),14,MainActivity.TEXT));
+        frequency.addView(a.spinner(labels.toArray(new String[0]),selected,n->{
+            if(n==0)rule.remove("repeat");else PhoneRules.set(rule,"repeat",keys.get(n));
+            if(!keys.get(n).startsWith("choice:"))rule.remove("consumption");
+            editor.draft();refreshFrequency();
+        }));
+        if(repeat.startsWith("choice:")){
+            frequency.addView(a.text(a.t("Use each unlock","Egy feloldás felhasználása"),14,MainActivity.TEXT));
+            String[] labelsByUse={a.t("Follow the session allowance","Az alkalmak beállítása szerint"),
+                a.t("Once per member","Tagonként egyszer"),a.t("Once for the whole budget","Egyszer a teljes keretben")};
+            List<String> uses=List.of("","activity","shared");
+            frequency.addView(a.spinner(labelsByUse,Math.max(0,uses.indexOf(rule.optString("consumption"))),n->{
+                if(n==0)rule.remove("consumption");else PhoneRules.set(rule,"consumption",uses.get(n));
+                editor.draft();
+            }));
+        }
+        String hint=repeat.isEmpty()?a.t("Access stays open until renewal. Other limits still apply.","A feloldás a keret nullázásáig tart. A többi korlát érvényben marad.")
+            :repeat.equals("break")?(breaks?a.t("Complete before first use and again from the start of each break. Wait for the break to end too.","Első használat előtt és minden szünet kezdetétől újra teljesíteni kell. A szünet végét is meg kell várni.")
+                :a.t("Add a break under actions to repeat the conditions.","Az ismétléshez adj hozzá szünetet a műveleteknél."))
+            :a.t("Only the selected answer uses an unlock.","Csak a kiválasztott válasz használja fel a feloldást.");
+        if(repeat.isEmpty()&&keys.size()==2)hint=a.t("Add an opening question to require completion for just one answer.",
+            "Ha csak egy válaszhoz kérsz teljesítést, adj hozzá nyitáskori kérdést.");
+        frequency.addView(a.text(hint,13,MainActivity.MUTED));
+    }
 
     UnlockEditor(PhoneEditor parent){
         editor=parent;a=editor.a;
@@ -120,7 +166,7 @@ final class UnlockEditor {
                 LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(a.dp(48),a.dp(48));size.setMarginStart(a.dp(8));
                 row.addView(remove,size);
             }
-            body.addView(a.text(a.t("Access stays open until renewal. Other limits still apply.","A feloldás a keret nullázásáig tart. A többi korlát érvényben marad."),13,MainActivity.MUTED));
+            frequency=a.column();body.addView(frequency);refreshFrequency();
         }
         if(conditions.length()<BudgetUnlock.MAX)body.addView(a.addButton(a.t("Add unlock condition","Feloldási feltétel hozzáadása"),this::choose));
     }

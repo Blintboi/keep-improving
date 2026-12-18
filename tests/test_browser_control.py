@@ -37,6 +37,28 @@ class BrowserControlTests(unittest.TestCase):
             self.assertEqual(desktop,[dict(path=str(self.exe),name='PC reader')])
             self.assertEqual(both,desktop+[dict(member=mobile,name='Phone reader')])
 
+    def test_edited_group_keeps_position_and_displays_the_saved_answer_condition(self):
+        from gametime.restriction_policy import step,new_plan
+        from gametime.session_choices import defaults
+        first=dict(self.budget(),name='Statok',usage=False)
+        second=dict(first,key='other',name='Facebook statok',members=[dict(kind='site',value='example.com')])
+        self.ok('budget.save',first);self.ok('budget.save',second)
+        plan=new_plan();s=step('cover',2);s.update(time_mode='sessions',session_choice=defaults(self.app.t))
+        option=s['session_choice']['options'][1];plan['steps']=[s]
+        unlock=dict(mode='all',conditions=[dict(id='a'*32,kind='rounds',amount=1,members=[])],
+                    repeat='choice:'+s['id']+':'+option['id'])
+        self.ok('budget.save',dict(first,plan=plan,unlock=unlock))
+        rows=[b for b in self.ok('state')['budgets'] if b['key'] in ('web-fixture','other')]
+        self.assertEqual([b['name'] for b in rows],['Statok','Facebook statok'])
+        self.assertEqual(rows[0]['unlock'],unlock)
+        from PySide6.QtWidgets import QLabel
+        e=self.app.budget_editor
+        card=e.rows_layout.itemAt(e.row_keys.index('web-fixture')).widget()
+        for text in (rows[0]['unlock_summary'],' '.join(label.text() for label in card.findChildren(QLabel))):
+            self.assertIn(option['label'],text);self.assertIn('1 Pomodoro',text)
+        self.assertNotIn('unlock_summary',rows[1])
+        self.assertNotIn('unlock',rows[1])
+
     def test_quick_switch_preserves_members_schedule_and_other_budgets(self):
         self.ok('budget.save',self.budget())
         before=self.store.settings()

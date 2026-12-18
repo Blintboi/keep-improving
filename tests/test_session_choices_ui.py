@@ -27,8 +27,7 @@ class ChoiceInterfaceTests(unittest.TestCase):
                 return False
         self.app.open_budget(member=target('site','example.com'));watch=Watch();self.qt.installEventFilter(watch)
         try:
-            editor=self.app.budget_editor;editor.steps.add_step.click();card=editor.steps.cards[-1]
-            card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
+            editor=self.app.budget_editor;editor.steps.add_choice.click();card=editor.steps.cards[-1]
             card.choices.add.click();self.app.save_budgets();self.pump(.02)
             self.assertEqual(seen,[])
         finally:self.qt.removeEventFilter(watch)
@@ -43,9 +42,7 @@ class ChoiceInterfaceTests(unittest.TestCase):
                 self.app.open_budget()
                 editor=self.app.budget_editor
                 editor.create_group([target('site','example.com'),target('android','com.fixture.reader')])
-                editor.steps.add_step.click(); card=editor.steps.cards[-1]
-                card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'))
-                card.choices.enabled.setChecked(True)
+                editor.steps.add_choice.click(); card=editor.steps.cards[-1]
                 self.assertEqual(set(card.targets),{'site','android'})
                 toggles={scope:fields.enabled for scope,fields in card.targets.items()}
                 self.assertCountEqual([w.text() for w in toggles.values() if not w.isHidden()],
@@ -75,10 +72,9 @@ class ChoiceInterfaceTests(unittest.TestCase):
                 self.assertTrue(pause.enabled.isHidden())
                 self.assertEqual(pause.break_action.isHidden(),scope=='android')
                 self.assertFalse(pause.break_minutes.isHidden())
-                editor.steps.add_step.click();card=editor.steps.cards[-1]
-                card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'))
+                editor.steps.add_choice.click();card=editor.steps.cards[-1]
                 self.assertFalse(card.choices.isHidden())
-                card.choices.enabled.click()
+                self.assertTrue(card.time_mode.isHidden())
                 fields=card.targets[scope]
                 self.assertTrue(fields.enabled.isHidden())
                 self.assertTrue(card.choices.allocation.isHidden())
@@ -138,6 +134,80 @@ class ChoiceInterfaceTests(unittest.TestCase):
         hard=deepcopy(b);hard=replace(hard,key='hard',limit=0)
         st.update(b.day,1001,[b,hard],{'choice':plan,'hard':new_plan()})
         self.assertTrue(request(self.app,data)['blocked'])
+
+    def test_round_for_studio_does_not_consume_search_console_unless_shared(self):
+        from gametime.browser_choices import request
+        from gametime.quota import budget_day
+        gate,s,_=self.configure_gate(site=True)
+        runtime=self.app.restrictions
+        wall=datetime(2026,12,16,12).astimezone();runtime.timer_wall=wall
+        day=str(budget_day(self.app.settings,'choice',wall))
+        spec=s['session_choice'];spec.update(allocation='activity',remember_minutes=2)
+        work,casual=spec['options'];casual['limit']=4
+        rule=dict(mode='all',conditions=[dict(id='a'*32,kind='rounds',amount=1,members=[])],
+                  repeat='choice:'+s['id']+':'+casual['id'])
+        self.app.settings=replace(self.app.settings,budget_unlocks={'choice':rule})
+        members=tuple(target('site',x) for x in ('studio.youtube.com','search.google.com','third.example'))
+        b=replace(runtime.state.budgets['choice'],day=day,members=members)
+        runtime.state.update(day,wall.timestamp(),[b],self.app.settings.restriction_plans)
+        data=dict(browser='brave',domain='studio.youtube.com',visit='1'*32)
+        def pick(option):return request(self.app,dict(data,budget='choice',step=s['id'],choice=option['id']),True)['accepted']
+        def current():return request(self.app,data)['choice']['options'][1]
+        with self.store.db:self.store.db.execute('INSERT INTO focus_finished VALUES (?)',(wall.timestamp()-60,))
+        self.assertTrue(pick(casual));self.assertTrue(pick(casual))
+        data.update(domain='search.google.com',visit='2'*32)
+        self.assertEqual(current()['remaining'],4)
+        self.assertNotIn('pending',current())
+        rule['consumption']='shared'
+        self.assertIn('pending',current());self.assertFalse(pick(casual))
+        self.assertTrue(pick(work))
+        data['visit']='3'*32
+        spec.update(remember_minutes=0,allocation='shared')
+        rule['consumption']='activity'
+        self.assertEqual(current()['remaining'],3)
+        self.assertNotIn('pending',current());self.assertTrue(pick(casual))
+        data.update(domain='sub.studio.youtube.com',visit='4'*32)
+        self.assertIn('pending',current());self.assertFalse(pick(casual))
+        data.update(domain='third.example',visit='5'*32)
+        self.assertNotIn('pending',current())
+        with self.store.db:self.store.db.execute('INSERT INTO focus_finished VALUES (?)',(wall.timestamp()+60,))
+        data.update(domain='studio.youtube.com',visit='6'*32)
+        runtime.state.now+=120
+        self.assertTrue(pick(casual))
+        data.update(domain='search.google.com',visit='7'*32)
+        self.assertNotIn('pending',current())
+
+    def test_each_casual_visit_requires_a_new_round_even_with_recall(self):
+        from gametime.browser_choices import request
+        from gametime.budget_unlock import locked
+        from gametime.quota import budget_day
+        gate,s,_=self.configure_gate(site=True)
+        runtime=self.app.restrictions
+        wall=datetime(2026,12,16,12).astimezone();runtime.timer_wall=wall
+        day=str(budget_day(self.app.settings,'choice',wall))
+        now=wall.timestamp();s['session_choice']['remember_minutes']=60
+        work,casual=s['session_choice']['options'];work['count_time']=False;casual['limit']=None
+        rule=dict(mode='all',conditions=[dict(id='a'*32,kind='rounds',amount=1,members=[])],
+                  repeat='choice:'+s['id']+':'+casual['id'])
+        self.app.settings=replace(self.app.settings,budget_unlocks={'choice':rule})
+        self.assertFalse(locked(self.app,'choice',wall))
+        b=replace(runtime.state.budgets['choice'],day=day)
+        runtime.state.update(day,now,[b],self.app.settings.restriction_plans)
+        data=dict(browser='brave',domain='example.com',visit='1'*32)
+        def pick(option):return request(self.app,dict(data,budget='choice',step=s['id'],choice=option['id']),True)
+        options=request(self.app,data)['choice']['options']
+        self.assertNotIn('pending',options[0]);self.assertIn('Pomodoro',options[1]['pending'])
+        self.assertFalse(pick(casual)['accepted'])
+        with self.store.db:self.store.db.execute('INSERT INTO focus_finished VALUES (?)',(now-1,))
+        self.assertTrue(pick(casual)['accepted']);self.assertTrue(pick(casual)['accepted'])
+        self.assertIsNone(request(self.app,data)['choice'])
+        data['visit']='2'*32
+        self.assertFalse(pick(casual)['accepted'])
+        self.assertTrue(pick(work)['accepted'])
+        with self.store.db:self.store.db.execute('INSERT INTO focus_finished VALUES (?)',(now+10,))
+        runtime.state.now=now+4000;data['visit']='3'*32
+        self.assertTrue(pick(casual)['accepted'])
+        self.assertEqual(gate.ledger.counts('choice',s['id'],day),{work['id']:1,casual['id']:2})
 
     def overlapping_questions(self,site):
         from gametime.session_choices import defaults
@@ -271,18 +341,20 @@ class ChoiceInterfaceTests(unittest.TestCase):
             self.app.set_language(language)
             self.app.open_budget();editor=self.app.budget_editor
             editor.create_group([target('site','example.com'),target('site','example.org')])
-            editor.steps.add_step.click();card=editor.steps.cards[-1]
-            card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
-            self.assertFalse(card.choices.allocation.isHidden())
+            editor.steps.add_choice.click();card=editor.steps.cards[-1]
+            self.assertTrue(card.choices.allocation.isHidden())
             self.assertTrue(card.targets['site'].enabled.isHidden())
             self.assertTrue(card.kind.isHidden());self.assertTrue(card.session_limit.isHidden());self.assertTrue(card.consent.isHidden())
             card.choices.remember_minutes.setValue(15)
             metered=next(w for w in card.choices.rows_box.itemAt(0).widget().findChildren(QCheckBox)
                          if w.text()==self.app.t('Count time toward this budget'))
-            self.assertTrue(metered.isChecked());metered.click()
+            self.assertFalse(metered.isChecked());metered.click()
+            self.assertTrue(card.value['session_choice']['options'][0].get('count_time',True));metered.click()
+            card.choices.option_widgets[1][1].click()
+            self.assertFalse(card.choices.allocation.isHidden())
             card.choices.question.setText('Miért?');card.choices.option_widgets[1][0].setText('Csak úgy')
             card.choices.allocation.setCurrentIndex(card.choices.allocation.findData('activity'))
-            card.choices.option_widgets[1][2].setValue(2)
+            card.choices.option_widgets[1][2].setValue(7)
             expected=deepcopy(card.value['session_choice']);key=editor.current
             self.app.save_budgets();self.assertFalse(self.app.budget_error.text())
             self.assertEqual(self.store.settings().restriction_plans[key]['steps'][-1]['session_choice'],expected)
@@ -292,9 +364,14 @@ class ChoiceInterfaceTests(unittest.TestCase):
             self.assertEqual(card.choices.remember_minutes.value(),15)
             card.choices.add.click();self.assertEqual(len(card.value['session_choice']['options']),3)
             card.choices.option_widgets[-1][3].click();self.assertEqual(card.value['session_choice'],expected)
-            card.choices.enabled.setChecked(False);self.assertNotIn('session_choice',card.value)
-            card.choices.enabled.setChecked(True);self.assertEqual(card.value['session_choice'],expected)
-            card.time_mode.setCurrentIndex(card.time_mode.findData('clock'));self.assertNotIn('session_choice',card.value)
+            self.assertEqual(expected['options'][1]['limit'],7)
+            card.choices.option_widgets[1][1].click();self.assertIsNone(card.value['session_choice']['options'][1]['limit'])
+            card.choices.option_widgets[1][1].click();self.assertEqual(card.value['session_choice'],expected)
+            editor.steps.add_step.click();other=editor.steps.cards[-1]
+            other.time_mode.setCurrentIndex(other.time_mode.findData('clock'))
+            self.assertNotIn('session_choice',other.value)
+            self.assertEqual(card.value['session_choice'],expected)
+            card.remove.click();self.assertFalse(any(c.value.get('session_choice') for c in editor.steps.cards))
 
     def configure_gate(self,site=False):
         runtime=self.app.restrictions;gate=runtime.choices;p=new_plan();s=step('notify',2,popup=True)
@@ -334,6 +411,69 @@ class ChoiceInterfaceTests(unittest.TestCase):
         self.assertEqual(gate.screen.leave_button.text(),'Use another application')
         self.assertFalse(gate.choose(casual));self.assertTrue(gate.choose(work))
         self.assertEqual(gate.ledger.counts('choice',s['id'],'2026-11-11'),{casual:2,work:1})
+
+    def test_standalone_question_preserves_minutes_clock_and_session_steps(self):
+        for language in ('hu','en'):
+            self.app.set_language(language)
+            self.app.open_budget(); editor=self.app.budget_editor
+            editor.create_group([target('app',str(self.exe)),target('site','example.com')])
+            key=editor.current; editor.usage_limit.setChecked(False)
+            editor.steps.add_restriction.click()
+            cover=editor.steps.cards[0];cover.minutes.setValue(12)
+            self.assertEqual(cover.value['offset'],720)
+            self.assertFalse(editor.steps.add_choice.isHidden())
+            editor.steps.add_choice.click()
+            question=editor.steps.cards[-1]; spec=question.value['session_choice']
+            self.assertTrue(question.time_mode.isHidden());self.assertTrue(question.session_limit.isHidden())
+            self.assertFalse(question.choices.isHidden())
+            self.assertEqual([o['limit'] for o in spec['options']],[None,None])
+            self.assertEqual([o.get('count_time',True) for o in spec['options']],[False,True])
+            question.choices.question.setText('Which purpose?')
+            saved=deepcopy(question.value)
+            editor.steps.add_step.click(); warning=editor.steps.cards[-1]
+            warning.time_mode.setCurrentIndex(warning.time_mode.findData('clock'))
+            editor.steps.add_break.click();pause=editor.steps.cards[-1]
+            pause.time_mode.setCurrentIndex(pause.time_mode.findData('sessions'));pause.session_limit.setValue(3)
+            editor.usage_limit.setChecked(True);editor.minutes.setValue(45)
+            self.assertTrue(self.app.save_budgets())
+            editor.show_editor(key)
+            self.assertEqual([c.value['offset'] for c in editor.steps.cards[::3]],[720,3])
+            self.assertEqual(editor.steps.cards[2].value['time_mode'],'clock')
+            self.assertEqual(editor.steps.cards[1].value,saved)
+            self.assertEqual(editor.minutes.value(),45)
+            editor.steps.cards[1].remove.click();editor.cancel_edit();editor.show_editor(key)
+            self.assertEqual(editor.steps.cards[1].value,saved)
+            editor.steps.cards[-1].remove.click();editor.usage_limit.setChecked(False)
+            self.assertTrue(self.app.save_budgets())
+            actual=self.store.settings()
+            self.assertFalse(actual.budget_usage_limits[key])
+            steps=actual.restriction_plans[key]['steps']
+            self.assertEqual(steps[1],saved)
+            self.assertFalse(any(s.get('time_mode')=='sessions' and not s.get('session_choice') for s in steps))
+
+    def test_native_usage_cap_switches_purpose_and_keeps_other_restrictions(self):
+        gate,question,current=self.configure_gate()
+        work,casual=question['session_choice']['options'];work['count_time']=False;casual['limit']=None
+        runtime=self.app.restrictions; state=runtime.state;b=state.budgets['choice'];plan=state.plans['choice']
+        plan['steps'].append(step('cover',60,usage=True))
+        state.update(b.day,1000,[b],{'choice':plan})
+        self.assertTrue(gate.tick(current,''));self.assertTrue(gate.choose(casual['id']))
+        b=replace(b,used=60)
+        state.update(b.day,1060,[b],{'choice':plan})
+        with patch.object(runtime.audio,'update'),patch.object(runtime,'present') as present:
+            self.assertTrue(runtime.tick(current))
+            present.assert_not_called()
+            self.assertTrue(gate.screen.isVisible())
+            self.assertFalse(gate.screen.choice_buttons[casual['id']].isEnabled())
+            self.assertFalse(gate.choose(casual['id']))
+            self.assertTrue(gate.choose(work['id']))
+            self.assertFalse(runtime.tick(current))
+            self.assertEqual(gate.exemptions(current,''),('choice',))
+            hard=replace(b,key='other',limit=0)
+            state.update(b.day,1061,[b,hard],{'choice':plan,'other':new_plan()})
+            self.assertTrue(runtime.tick(current))
+            present.assert_called_once()
+            self.assertFalse(gate.screen.isVisible())
 
     def test_native_active_metered_session_returns_to_chooser_for_break(self):
         gate,s,current=self.configure_gate()

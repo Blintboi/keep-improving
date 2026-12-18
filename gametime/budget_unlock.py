@@ -12,7 +12,11 @@ def validate_rule(rule):
     def require(ok):
         if not ok:
             raise ValueError('Invalid unlock condition.')
-    require(isinstance(rule,dict) and set(rule)=={'mode','conditions'} and rule['mode'] in ('all','any'))
+    from .unlock_cycle import valid
+    require(isinstance(rule,dict) and set(rule)-{'repeat','consumption'}=={'mode','conditions'} and rule['mode'] in ('all','any'))
+    require('repeat' not in rule or valid(rule['repeat']))
+    if 'consumption' in rule:
+        require(rule.get('repeat','').startswith('choice:') and rule['consumption'] in ('activity','shared'))
     items=rule['conditions']
     require(isinstance(items,list) and 1<=len(items)<=MAX_CONDITIONS)
     seen=set()
@@ -56,6 +60,32 @@ def member_label(app,member):
     return ntpath.basename(value) if kind=='app' else value
 
 
+def summary(rule,plan,t,*,compact=False):
+    """Describe the configured target even when it is already unlocked."""
+    from .unlock_cycle import target,separate
+    repeat=rule.get('repeat','')
+    detail=t('Once per budget day')
+    if repeat=='break':
+        detail=t('After each break')
+    elif repeat:
+        detail=t('Before each selection')
+        for step in (plan or {}).get('steps',()):
+            identity=target(rule,step['id'])
+            for option in step.get('session_choice',{}).get('options',()):
+                if identity and option['id']==identity:
+                    detail=option['label'] if compact else str(t('Before each selection'))+' · '+option['label']
+                    if not compact:
+                        detail+=' · '+str(t('Once per member' if separate(rule,step['session_choice']) else 'Once for the whole budget'))
+    items=rule['conditions']
+    if len(items)!=1:
+        amount=t('All conditions' if rule['mode']=='all' else 'Any condition')
+    else:
+        c=items[0]
+        unit='{count} Pomodoro' if c['amount']==1 else '{count} Pomodoros'
+        amount=t(unit if c['kind']=='rounds' else '{count} min',count=c['amount'])
+    return str(amount)+' · '+str(detail)
+
+
 def caption(c,hu,name=None):
     if c['kind']=='rounds':
         return 'Pomodoro'
@@ -72,7 +102,7 @@ def message(rule,values,hu,name=None):
     for c in rule['conditions']:
         value=values.get(c['id'],0)
         if value>=needed(c):continue
-        unit=('perc' if hu else 'min') if c['kind']=='time' else ('kör' if hu else 'rounds')
+        unit=('perc' if hu else 'min') if c['kind']=='time' else ('kör' if hu else 'round' if c['amount']==1 else 'rounds')
         done=int(value//60 if c['kind']=='time' else value)
         pending.append(f"{caption(c,hu,name)} · {done}/{c['amount']} {unit}")
     return ((' vagy ' if hu else ' or ') if rule['mode']=='any' else ' + ').join(pending)
@@ -96,15 +126,16 @@ def union_seconds(intervals,start):
     return total
 
 
-def local(store,settings,key,rule,wall,pending=(),catalog=None):
+def local(store,settings,key,rule,wall,pending=(),catalog=None,*,stamp=0):
     day=budget_day(settings,key,wall);minute=budget_minute(settings,key)
     start=reset_at(day,minute,wall).timestamp()
     end=reset_at(day+timedelta(days=1),minute,wall).timestamp()
+    if stamp:start=max(start,stamp/1000)
     db=store.db
     rounds=0;values={}
     if any(c['kind']=='rounds' for c in rule['conditions']):
-        rounds=db.execute('SELECT count(*) FROM focus_finished WHERE at>=? AND at<?',(start,end)).fetchone()[0]
-        if minute==settings.budget_reset_minute:
+        rounds=db.execute('SELECT count(*) FROM focus_finished WHERE at>=? AND at<?',(start+(.001 if stamp else 0),end)).fetchone()[0]
+        if not stamp and minute==settings.budget_reset_minute:
             # Earlier clients only kept daily totals. Never apply a whole
             # statistics day to a budget with a different renewal boundary.
             old=db.execute('SELECT rounds FROM focus_completions WHERE day=?',(str(day),)).fetchone()
@@ -145,25 +176,42 @@ def local(store,settings,key,rule,wall,pending=(),catalog=None):
     return values
 
 
-def progress(app,key,rule,wall):
+def progress(app,key,rule,wall,*,activity=None):
     from . import device_scopes as scopes
     s=app.settings;store=app.store
     pending=[row for owner in (app.focus,app.tracker) for row in getattr(getattr(owner,'sessions',None),'pending',())]
-    values=local(store,s,key,rule,wall,pending,getattr(app,"catalog",None))
+    from .unlock_cycle import start
+    stamp=start(store,s,key,rule,wall)
+    if activity and stamp and rule.get('repeat','').startswith('choice:'):
+        from .unlock_cycle import member_cycles
+        from .shared_choices import peer_subjects
+        _,cycles=member_cycles(store,s,key,rule,wall)
+        stamp=max(cycles.get(subject,0) for subject in peer_subjects(s,key,activity))
+    values=local(store,s,key,rule,wall,pending,getattr(app,"catalog",None),stamp=stamp)
     scope=s.budget_devices.get(key)
     if scope and scope.get('accounting','shared')=='shared' and s.statistics_sync_enabled and s.statistics_sync_group:
         conn=scopes.connection(s.statistics_sync_group)
         from .device_sharing import schema
         schema(store)
         args=(conn,key,str(budget_day(s,key,wall)),budget_minute(s,key))
+        if rule.get('repeat'):
+            peers=dict(store.db.execute("""SELECT p.device,p.stamp FROM unlock_peer p
+                JOIN device_rule_alias a ON p.connection=a.connection AND p.id=a.id
+                WHERE a.connection=? AND a.kind='budget' AND a.native=? AND p.day=? AND p.minute=? AND p.reason=?""",
+                (*args,rule['repeat'])))
         for device,cid,value in store.db.execute("""SELECT p.device,p.condition,p.amount FROM unlock_progress p
                 JOIN device_rule_alias a ON p.connection=a.connection AND p.id=a.id
                 WHERE a.connection=? AND a.kind='budget' AND a.native=? AND p.day=? AND p.minute=?""",args):
+            # Additional subtotals are keyed by cutoff. Use exactly one
+            # bucket per origin, never an old daily total after consumption.
+            if rule.get('repeat') and peers.get(device,0)!=stamp:
+                if not activity or not cid.startswith(str(stamp)+'#'):continue
+                cid=cid.partition('#')[2]
             if cid in values and device!=s.scope_device and scopes.applies(scope,s,device):values[cid]+=value
     return values
 
 
 def locked(app,key,wall):
     rule=app.settings.budget_unlocks.get(key)
-    if not rule:return ''
+    if not rule or rule.get('repeat','').startswith('choice:'):return ''
     return message(rule,progress(app,key,rule,wall),app.settings.language=='hu',lambda m:member_label(app,m))

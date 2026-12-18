@@ -113,7 +113,7 @@ def validate_snapshot(value, group):
         if 'opening_counts' in value:
             from .shared_choices import validate
             validate(value['opening_counts'])
-        if 'budget_unlocks' in value or 'unlock_progress' in value:
+        if any(k in value for k in ('budget_unlocks','unlock_progress','unlock_repeats','unlock_cycles','unlock_members','unlock_consumption')):
             from .unlock_sync import restore
             restore(value['scoped_rules_v2'],value)
         if 'choice_time' in value:
@@ -372,8 +372,9 @@ class StatisticsData:
                 if 'choice_time' in value:payload=join_choice_time(payload,value['choice_time'])
                 from .unlock_sync import restore,accept
                 if 'budget_unlocks' in value:payload=restore(payload,value)
-                merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value,legacy_unlock='budget_unlocks' not in value)
-                if 'budget_unlocks' in value:accept(self.store,group,value['device'],value.get('unlock_progress',[]))
+                merge(self.store,group,value['device'],payload,legacy_choice_time='choice_time' not in value,legacy_unlock='budget_unlocks' not in value,legacy_repeat='unlock_repeats' not in value,
+                      legacy_consumption='unlock_consumption' not in value)
+                if 'budget_unlocks' in value:accept(self.store,group,value['device'],value.get('unlock_progress',[]),value)
             self.store.db.execute('DELETE FROM statistics_remote WHERE group_id=? AND device_id=?', key)
             self.store.db.executemany('INSERT INTO statistics_remote VALUES (?,?,?,?,?,?,?)',
                                      [(*key, *row) for row in value['rows']])

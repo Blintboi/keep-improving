@@ -38,8 +38,7 @@ try:
                 for n in range(2):runtime.choices.ledger.choose('choice-fixture',action['id'],'2026-11-11','seed'+str(n)+action['session_choice']['options'][1]['id'],action['session_choice'],action['session_choice']['options'][1]['id'],time.time())
             if mode=='editor':
                 runtime.choices.reset();app.open_budget(member=target('site','search.google.com'))
-                editor=app.budget_editor;editor.steps.add_step.click();card=editor.steps.cards[-1]
-                card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
+                editor=app.budget_editor;editor.steps.add_choice.click();card=editor.steps.cards[-1]
                 card.choices.allocation.setCurrentIndex(card.choices.allocation.findData(value.get('allocation','shared')))
                 app.resize(value.get('width',1100),value.get('height',850));app.show()
                 case.pump(.1);app.budget_scroll.ensureWidgetVisible(card.choices)

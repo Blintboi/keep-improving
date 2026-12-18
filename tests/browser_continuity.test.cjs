@@ -12,6 +12,27 @@ function snapshot(changes={}) {return {version:1,at:stamp,language:'en',browser:
 function model(s=snapshot()) {return new BrowserJournal({snapshot:s},uuid);}
 const tab={active:true,host:'example.com',redirect:'',locked:false};
 
+test('offline break restarts the requirement once and a gated answer never blocks the entire site',()=>{
+  const s=snapshot(),b=s.budgets[0];
+  b.unlock={mode:'all',repeat:'break',conditions:[{id:'one',kind:'rounds',amount:1,members:[]}]};
+  b.progress={one:2};
+  b.steps=[{id:'pause',kind:'break',time_mode:'usage',offset:20,break_minutes:1,break_mode:'cover'}];
+  b.used=20;
+  updateBudget(b,stamp,[]);
+  assert.deepEqual(b.progress,{});assert.equal(b.runtime.restarted,stamp);
+  b.progress.one=1;
+  updateBudget(b,stamp+10,[]);
+  assert.equal(b.progress.one,1);assert.equal(offlinePolicy(s,stamp+10).restrictions.length,1);
+  updateBudget(b,stamp+61,[]);
+  assert.equal(offlinePolicy(s,stamp+61).restrictions.length,0);
+  b.used=40;updateBudget(b,stamp+90,[]);updateBudget(b,stamp+151,[]);
+  assert.equal(offlinePolicy(s,stamp+151).restrictions.length,1);
+  b.unlock.repeat='choice:ask:casual';
+  b.steps.push({id:'ask',kind:'cover',session_choice:{options:[{count_time:false}]}});
+  const p=offlinePolicy(s,stamp+151);
+  assert.equal(p.restrictions.length,0);assert.equal(p.choice_rules.length,1);
+});
+
 test('offline cover shows the game title instead of its Epic identifier',()=>{
   const s=snapshot(), b=s.budgets[0],value='epic:'+'e'.repeat(32);
   b.unlock={mode:'all',conditions:[{id:'one',kind:'time',amount:3,members:[{kind:'game',value}]}]};

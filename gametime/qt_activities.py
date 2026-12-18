@@ -150,11 +150,7 @@ class ActivityList(QWidget):
     def edit_budget(self):
         member=self.selected()
         if not member: return
-        rules=matching_rules(self.app.settings,member)
-        if len(rules)==1:
-            self.app.open_budget(); self.app.budget_editor.show_editor(rules[0]['id'])
-        elif rules: self.app.open_budget()
-        else: self.app.open_budget(member=member)
+        self.app.budget_editor.open_for_activity(member)
 
     def add(self):
         if self.kind=='app':

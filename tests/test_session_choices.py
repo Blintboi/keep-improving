@@ -103,7 +103,37 @@ class ChoiceTests(unittest.TestCase):
             state.update('2026-11-11',1001,[b],{'web':p})
             self.assertEqual(state.action('web','site:example.com'),'cover')
 
-    def test_choices_require_session_timing(self):
+    def test_time_only_purpose_switch_does_not_override_an_independent_block(self):
+        from dataclasses import replace
+        from gametime.session_choices import purpose_limit
+        state=RestrictionState(self.store)
+        question=defaults(by_time=True)
+        ask=dict(step('cover',1),time_mode='sessions',session_choice=question)
+        b=Budget('web','Web',600,600,(),day='2026-11-11',sessions=999,clock_deadlines={600:99})
+        for i,cover in enumerate((step('cover',600,usage=True),step('cover',0))):
+            plan=dict(new_plan(legacy=True),steps=[ask,cover])
+            state.update(b.day,100+i,[b],{'web':plan})
+            self.assertTrue(purpose_limit(state.plans,'web',600,'site'))
+            self.assertFalse(purpose_limit(state.plans,'web',0,'site'))
+            self.assertFalse(state.action('web','app:test'))
+            self.assertEqual('cover',state.action('web','site:test'))
+            self.assertTrue(state.usage_choice_cover('web','site:test'))
+            self.assertEqual(-1,state.choice_lock('web','app:test',question))
+            for independent in (step('cover',0,usage=True),dict(step('cover',0),time_mode='clock',clock_minute=600),
+                                dict(step('cover',1),time_mode='sessions'),step('close',600,usage=True)):
+                plan['steps'].append(independent)
+                self.assertNotEqual('',state.action('web','app:test'))
+                self.assertFalse(state.usage_choice_cover('web','site:test'))
+                plan['steps'].pop()
+            for hard in (replace(b,limit=0),replace(b,locked='Pending')):
+                state.update(b.day,100+i,[hard],{'web':plan})
+                self.assertEqual('cover',state.action('web','app:test'))
+                self.assertFalse(state.usage_choice_cover('web','site:test'))
+        ask['targets']={'app':{'enabled':False}}
+        self.assertFalse(purpose_limit(state.plans,'web',600,'app'))
+        self.assertTrue(purpose_limit(state.plans,'web',600,'site'))
+
+    def test_legacy_wire_format_rejects_combining_a_timed_action_and_a_question_in_one_record(self):
         p=new_plan();s=step('notify',60,popup=True,usage=True);s['session_choice']=self.value;p['steps']=[s]
         with self.assertRaises(ValueError):validate_plans({'web':p})
 

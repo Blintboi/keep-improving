@@ -17,14 +17,14 @@ function showChoice(value) {
     const button=document.createElement('button'),detail=document.createElement('small');
     button.type='button';
     button.textContent=option.label;
-    const balance=option.remaining==null ? (text===hu?'Korlátlan':'Unlimited')
+    const balance=option.remaining==null ? (text===hu?'Korlátlan számú megnyitás':'Unlimited openings')
       : option.remaining===0 ? (text===hu?'Elfogytak a mai megnyitások':'No visits left today')
       : (text===hu?`Ma még ${option.remaining} / ${option.limit} alkalom`:`${option.remaining} of ${option.limit} visits left today`);
     const reason=option.locked_until<0 ? (text===hu?'Mára elfogyott az időkeret':'Daily time used up')
-      : option.locked_until>0 ? (text===hu?'A szünet után választható':'Available after the break') : '';
+      : option.locked_until>0 ? (text===hu?'A szünet után választható':'Available after the break') : option.pending||'';
     detail.textContent=reason && option.remaining!=null ? balance+' · '+reason : reason||balance;
     button.append(detail);
-    button.disabled=!!option.locked_until||option.remaining===0;
+    button.disabled=!!option.locked_until||!!option.pending||option.remaining===0;
     button.addEventListener('click',async()=>{
       if(choosing||button.disabled||!button.isConnected)return;
       choosing=true;

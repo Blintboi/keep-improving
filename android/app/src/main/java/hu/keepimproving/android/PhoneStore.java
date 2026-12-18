@@ -12,7 +12,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 final class PhoneStore implements AutoCloseable {
-    private final Context context;
+    final Context context;
     // SQLite serializes writers within one pool. Independent helpers for the
     // service, synchronization and widget otherwise contend for the WAL lock.
     private static Database shared;
@@ -41,7 +41,7 @@ final class PhoneStore implements AutoCloseable {
     private static final class Database extends SQLiteOpenHelper {
         int clients;
         Database(Context context){
-            super(context,"usage.sqlite3",null,12);
+            super(context,"usage.sqlite3",null,13);
             setWriteAheadLoggingEnabled(true);
         }
         @Override public void onCreate(SQLiteDatabase db){create(db);}

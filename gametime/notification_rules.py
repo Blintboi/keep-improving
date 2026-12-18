@@ -67,7 +67,21 @@ def validate_item(item, *, draft=False):
     required={'id','title','text','icon','minute','enabled'}
     allowed={'trigger','count','action','timeout','template','devices','days'}
     if isinstance(item,dict) and item.get('trigger')=='active_pc':
-        allowed.update(('active_minutes','repeat'))
+        allowed.update(('active_minutes','repeat','away'))
+        away=item.get('away',[])
+        if not isinstance(away,list) or len(away)>200:raise ValueError('Choose up to 200 activities.')
+        if away:
+            from .activity_identity import activity_key
+            from .wellbeing import target
+            seen=set()
+            for member in away:
+                if (not isinstance(member,dict) or set(member)!={'kind','value'}
+                        or member['kind'] not in ('app','site','game')):
+                    raise ValueError('Choose a valid activity.')
+                normalized_member=target(member['kind'],member['value'])
+                key=activity_key(normalized_member)
+                if member!=normalized_member or key in seen:raise ValueError('Choose distinct, valid budget members.')
+                seen.add(key)
         if type(item.get('active_minutes')) is not int or not 1<=item['active_minutes']<=1440:
             raise ValueError('Choose a duration from 1 to 1440 minutes.')
         if type(item.get('repeat')) is not bool or item.get('devices') or item.get('template') or item.get('additional_minutes'):

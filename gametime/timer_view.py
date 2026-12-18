@@ -6,8 +6,8 @@ from .restriction_policy import target_steps
 
 LABELS={'break':'Break in','break_active':'Break remaining','limit':'Restriction in',
         'clock_limit':'Daily closing in','quota':'Budget remaining','warning':'Warning in',
-        'save':'Save time remaining','focus':'Focus remaining'}
-PRIORITY={'save':-1,'limit':0,'clock_limit':0,'quota':1,'break_active':2,'break':3,'warning':4,'focus':5}
+        'save':'Save time remaining','focus':'Focus remaining','reminder':'Reminder in'}
+PRIORITY={'save':-1,'limit':0,'clock_limit':0,'quota':1,'break_active':2,'break':3,'warning':4,'focus':5,'reminder':6}
 
 
 @dataclass(frozen=True)
@@ -114,6 +114,10 @@ def tooltip(events,t,limit=127):
     if main:
         lines.append(f'{main.name[:24]} · {main.label(t)} {clock(main.seconds)}')
         if main.secondary(t): lines.append(main.secondary(t))
+        if main.event!='reminder':
+            reminder=next((event for event in events if event.event=='reminder'),None)
+            if reminder and not rest:
+                lines.append(f'{reminder.name[:24]} · {reminder.label(t)} {clock(reminder.seconds)}')
         if rest: lines.append(f'{rest[0].name[:20]} · {t("Break remaining")} {clock(rest[0].seconds)}')
         if len(rest)>1: lines.append(t('+{count} more timers',count=len(rest)-1))
     else: lines.append(t('No active timers'))

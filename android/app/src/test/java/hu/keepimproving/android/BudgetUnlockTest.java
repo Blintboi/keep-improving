@@ -31,12 +31,40 @@ public class BudgetUnlockTest {
             s.getWritableDatabase().setVersion(11);
         }
         try(PhoneStore s=new PhoneStore(context)){
-            assertEquals(12,s.getReadableDatabase().getVersion());
+            assertEquals(13,s.getReadableDatabase().getVersion());
             assertEquals(0,android.database.DatabaseUtils.longForQuery(s.getReadableDatabase(),"SELECT count(*) FROM unlock_progress",null));
             assertEquals(1,s.rounds("2026-12-15"));
             JSONObject rule=s.rules("budget").getJSONObject(0);
             assertEquals(id,rule.getString("id"));
             assertFalse(rule.has("unlock"));
+        }
+    }
+
+    @Test public void upgradeFromTwelvePreservesHistoryAndCyclesRestartOnlyOnce()throws Exception{
+        Context context=RuntimeEnvironment.getApplication();long now=System.currentTimeMillis();
+        String day=PhoneRules.day(now,0,ZoneId.systemDefault());
+        try(PhoneStore s=new PhoneStore(context)){
+            var db=s.getWritableDatabase();
+            db.execSQL("DROP TABLE unlock_cycle");db.execSQL("DROP TABLE unlock_peer");
+            db.execSQL("INSERT INTO focus_rounds VALUES (?,?,?,?)",new Object[]{day,"before",1,now-1});
+            db.setVersion(12);
+        }
+        try(PhoneStore s=new PhoneStore(context)){
+            var step=PhoneRules.step().put("kind","break").put("mode","usage").put("minutes",1).put("duration",2);
+            var b=PhoneRules.budget().put("name","Test").put("category","games").put("renewal",0).put("limit",false)
+                .put("steps",new JSONArray().put(step)).put("unlock",gate().put("mode","any").put("repeat","break"));
+            BudgetUnlock.validate(b);
+            assertEquals("",UnlockCycle.pending(s,b,now));
+            JSONObject state=new JSONObject();
+            var active=PhoneRules.evaluate(b,state,60000,0,now,0,ZoneId.systemDefault(),true,new ArrayList<>());
+            assertTrue(active.pause());assertEquals(now,state.getLong("restartAt"));
+            UnlockCycle.reset(s,b,day,"break",state.getLong("restartAt"));state.remove("restartAt");
+            assertFalse(UnlockCycle.pending(s,b,now).isEmpty());
+            s.getWritableDatabase().execSQL("INSERT INTO focus_rounds VALUES (?,?,?,?)",new Object[]{day,"after",1,now+1000});
+            assertTrue(PhoneRules.evaluate(b,state,60000,0,now+1000,0,ZoneId.systemDefault(),false,new ArrayList<>()).pause());
+            assertFalse(state.has("restartAt"));assertEquals("",UnlockCycle.pending(s,b,now+1000));
+            assertFalse(PhoneRules.evaluate(b,state,60000,0,now+120001,0,ZoneId.systemDefault(),true,new ArrayList<>()).pause());
+            assertEquals(2,s.rounds(day));
         }
     }
 
@@ -66,6 +94,33 @@ public class BudgetUnlockTest {
         }
     }
 
+    @Test public void sharedCyclePreservesTheLegacyShapeAndRejectsPriorWork()throws Exception{
+        String id=PhoneSharedTest.RULE,code=PhoneSharedTest.CODE;
+        try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
+            long now=System.currentTimeMillis();String day=PhoneRules.day(now,0,ZoneId.systemDefault());
+            JSONObject budget=PhoneSharedTest.budget(PhoneSharedTest.scope("all",null));
+            JSONObject record=PhoneSharedTest.record("budget",budget,10);
+            JSONObject snapshot=PhoneSharedTest.incoming(s,new JSONObject().put(id,record),new JSONArray());
+            snapshot.put("scoped_rules_v2",snapshot.getJSONObject("scoped_rules"));
+            snapshot.put(UnlockSync.FIELD,new JSONObject().put(id,gate().put("mode","any")));
+            snapshot.put(UnlockSync.REPEATS,new JSONObject().put(id,"break"));
+            snapshot.put(UnlockSync.CYCLES,new JSONArray().put(new JSONArray().put(id).put(day).put(0).put(now-1000)));
+            snapshot.put(UnlockSync.TOTALS,new JSONArray().put(new JSONArray().put(id).put("a".repeat(32)).put(day).put(0).put(1)));
+            PhoneShared.merge(s,snapshot,code);
+            JSONObject saved=s.rules("budget").getJSONObject(0);
+            assertEquals("break",UnlockCycle.repeat(saved));
+            assertEquals("",UnlockCycle.pending(s,saved,now));
+            UnlockCycle.reset(s,saved,day,"break",now);
+            assertFalse(UnlockCycle.pending(s,saved,now).isEmpty());
+            JSONObject out=s.snapshot(code);
+            assertFalse(out.getJSONObject(UnlockSync.FIELD).getJSONObject(id).has("repeat"));
+            assertEquals("break",out.getJSONObject(UnlockSync.REPEATS).getString(id));
+            assertEquals(now,out.getJSONArray(UnlockSync.CYCLES).getJSONArray(0).getLong(3));
+            java.nio.file.Files.write(new java.io.File(System.getProperty("keepImprovingReports","build"),
+                "unlock-cycle-phone.json").toPath(),out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
     @Test public void sharedProgressIsNotReexportedAndCanBeRemoved()throws Exception{
         String id=PhoneSharedTest.RULE,code=PhoneSharedTest.CODE;
         try(PhoneStore s=new PhoneStore(RuntimeEnvironment.getApplication())){
@@ -85,6 +140,33 @@ public class BudgetUnlockTest {
             assertFalse(out.getJSONObject("scoped_rules_v2").getJSONObject("records").getJSONObject(id).getJSONObject("value").has("unlock"));
             saved.remove("unlock");s.saveRule("budget",saved);
             assertFalse(s.snapshot(code).getJSONObject(UnlockSync.FIELD).has(id));
+        }
+    }
+
+    @Test public void phoneUnlockScopePersistsIndependentlyAndClearsWithTheQuestion()throws Exception{
+        try(var controller=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=controller.get();
+            for(String language:List.of("hu","en")){
+                a.getSharedPreferences("ui",0).edit().putString("language",language).commit();
+                JSONObject question=PhoneOpeningChoice.defaults(a).put("allocation","shared");
+                JSONObject step=PhoneRules.step().put("session_choice",question);
+                String repeat=UnlockCycle.answer(step,question.getJSONArray("options").getJSONObject(1).getString("id"));
+                JSONObject b=PhoneRules.budget().put("steps",new JSONArray().put(step)).put("unlock",gate().put("repeat",repeat));
+                PhoneEditor parent=new PhoneEditor(a,"budget",b,"Test");
+                UnlockEditor editor=new UnlockEditor(parent);editor.render();
+                var scope=(android.widget.Spinner)editor.frequency.getChildAt(3);
+                assertEquals(3,scope.getCount());
+                assertEquals(0,scope.getSelectedItemPosition());
+                scope.getOnItemSelectedListener().onItemSelected(scope,null,1,1);
+                assertEquals("activity",parent.value.getJSONObject("unlock").getString("consumption"));
+                PhoneEditor restored=new PhoneEditor(a,"budget",b,"Test");
+                UnlockEditor reopened=new UnlockEditor(restored);reopened.render();
+                assertEquals(1,((android.widget.Spinner)reopened.frequency.getChildAt(3)).getSelectedItemPosition());
+                assertEquals("shared",restored.value.getJSONArray("steps").getJSONObject(0).getJSONObject("session_choice").getString("allocation"));
+                restored.set("steps",new JSONArray());
+                assertFalse(reopened.rule.has("repeat"));assertFalse(reopened.rule.has("consumption"));
+                restored.clear();
+            }
         }
     }
 

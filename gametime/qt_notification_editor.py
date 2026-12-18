@@ -42,6 +42,9 @@ class NotificationEditor(QWidget):
         self.active_minutes=NoWheelDoubleSpinBox();self.active_minutes.setDecimals(0);self.active_minutes.setRange(1,1440)
         self.active_minutes.setAccessibleName(t('Active minutes'));row.addWidget(self.active_minutes);row.addStretch();pc.addLayout(row)
         self.repeat=QCheckBox(t('Repeat at this interval until daily reset'));pc.addWidget(self.repeat)
+        self.away=[];self.away_button=button(t('Away from the PC'),self.pick_away,'quiet')
+        pc.addWidget(self.away_button,0,Qt.AlignLeft)
+        self.away_summary=label();self.away_summary.setWordWrap(True);pc.addWidget(self.away_summary)
         form.addWidget(self.pc_box)
         self.note=label('','muted'); self.note.setWordWrap(True); form.addWidget(self.note)
         form.addWidget(label(t('Icon'))); self.icons=IconPicker(t); self.icon=self.icons.path; form.addWidget(self.icons)
@@ -75,6 +78,7 @@ class NotificationEditor(QWidget):
         for trigger,name in TRIGGERS.items():
             if trigger=='active_pc' and (key.startswith('builtin:') or item.get('devices')):continue
             self.trigger.addItem(self.app.t(name),trigger)
+        self.set_away(item.get('away',[]))
         self.active_minutes.setValue(item.get('active_minutes',60));self.repeat.setChecked(item.get('repeat',True))
         self.trigger.setCurrentIndex(self.trigger.findData(item['trigger'])); self.schedule.set_times(reminder_times(item)); self.count.setValue(item['count'])
         self.enabled.setChecked(item['enabled']); self.icons.set_value(item['icon'])
@@ -84,6 +88,17 @@ class NotificationEditor(QWidget):
         self.auto_close.setChecked(item['timeout']!=0); self.duration.setValue(item['timeout'] or max(12,min(90,len(self.message.toPlainText())*75//1000)))
         self.loading=False; self.update_controls(); self.title.setFocus()
         if new: self.changed()
+
+    def pick_away(self):
+        self.app.budget_editor.pick_members(self.away,self.set_away,away=True)
+
+    def set_away(self,members):
+        self.away=list(members)
+        names=[str(self.app.budget_editor.member_name(m)) for m in members]
+        short=[self.away_summary.fontMetrics().elidedText(name,Qt.ElideMiddle,280) for name in names[:3]]
+        self.away_summary.setText(' · '.join(short)+('  +'+str(len(names)-3) if len(names)>3 else ''))
+        self.away_summary.setVisible(bool(members))
+        self.changed()
 
     def value(self):
         times=self.schedule.times()
@@ -96,6 +111,7 @@ class NotificationEditor(QWidget):
         specific={'devices':self.devices.value()} if self.devices.value() else {}
         if self.trigger.currentData()=='active_pc':
             specific=dict(active_minutes=int(self.active_minutes.value()),repeat=self.repeat.isChecked())
+            if self.away:specific['away']=self.away
         return dict(id=ident,title='' if self.template and heading==self.default_title else heading,text='' if self.template and text==self.default else text,
                     icon=self.icons.value(),minute=times[0],**({'additional_minutes':times[1:],'time_batch_id':self.time_batch_id} if len(times)>1 and self.trigger.currentData()=='time' else {}),enabled=self.enabled.isChecked(),trigger=self.trigger.currentData(),
                     count=int(self.count.value()),action=action,timeout=int(self.duration.value()) if self.auto_close.isChecked() else 0,template=self.template,days=[day for day,item in enumerate(self.days) if item.isChecked()],**specific)

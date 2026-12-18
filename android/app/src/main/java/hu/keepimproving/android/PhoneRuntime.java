@@ -86,11 +86,16 @@ final class PhoneRuntime {
                     long sessions=PhoneRules.sessionSteps(effective)?PhoneShared.sessions(store,rule,time.wall()):0;
                     boolean gated=effective.has("unlock")&&PhoneRules.active(effective,PhoneRules.day(time.wall(),ruleRenewal,zone));
                     String missing="";
-                    if(gated&&matches&&measuring){
+                    if(gated&&matches&&measuring&&!UnlockCycle.repeat(effective).startsWith("choice:")){
                         var progress=BudgetUnlock.progress(store,effective,time.wall(),true);
                         missing=BudgetUnlock.pending(effective,progress,PhoneLocale.language(context).equals("hu"),BudgetUnlock.overlayLabels(context,effective));
                     }
                     var result=PhoneRules.evaluate(effective,state,used,sessions,time.wall(),ruleRenewal,zone,missing.isEmpty()&&matches&&measuring&&!pkg.equals(ShieldService.coveredPackage()),notices);
+                    if(state.has("restartAt")){
+                        UnlockCycle.reset(store,effective,state.optString("day"),"break",state.optLong("restartAt"));
+                        state.remove("restartAt");
+                        if(matches&&measuring)missing=UnlockCycle.pending(store,effective,time.wall());
+                    }
                     boolean asks=PhoneOpeningChoice.hasQuestion(effective)
                             &&PhoneRules.active(effective,PhoneRules.day(time.wall(),ruleRenewal,zone));
                     questions|=asks;
@@ -102,7 +107,7 @@ final class PhoneRuntime {
                     if(rule.optBoolean("enabled",true))next=Math.min(next,result.next());
                     if(!missing.isEmpty())pending=missing;
                     boolean granted=missing.isEmpty()&&!(rule.optBoolean("limit")&&rule.optInt("minutes")==0)&&pkg.equals(state.optString("grantPackage"))&&state.optLong("grantUntil")>time.wall();
-                    boolean askAfterUse=result.usageCover()&&matches;
+                    boolean askAfterUse=matches&&asks&&result.usageCover();
                     boolean free=eligible&&matches&&(!result.blocked()||result.pause()||askAfterUse)&&
                             PhoneOpeningChoice.consider(store,effective,pkg,game,braveHost,PhoneRules.day(time.wall(),ruleRenewal,zone),time.wall(),result.pause()||askAfterUse,askAfterUse);
                     if(matches&&result.blocked()&&!granted&&!free) {

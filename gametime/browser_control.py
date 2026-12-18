@@ -201,7 +201,10 @@ class BrowserControl(QObject):
             key=entry['key']; entry['enabled']=entry['enabled'] and s.budget_switches.get(key,True)
             entry.update(days=s.budget_active_days.get(key,list(range(7))),usage=s.budget_usage_limits.get(key,True),
                 plan=deepcopy(s.restriction_plans.get(key)),appearance=deepcopy(s.game_overlays.get(key[5:],{}) if key.startswith('game:') else s.counter_overlays.get(key,{})))
-            if key in s.budget_unlocks:entry['unlock']=deepcopy(s.budget_unlocks[key])
+            if key in s.budget_unlocks:
+                from .budget_unlock import summary
+                entry['unlock']=deepcopy(s.budget_unlocks[key])
+                entry['unlock_summary']=summary(entry['unlock'],entry['plan'],self.app.t)
             if key in s.budget_devices:entry['devices']=deepcopy(s.budget_devices[key])
             entry['legacy']=dict(active=legacy_active(s.restriction_plans,key),warning=key=='shared-games' and legacy_warning_active(s.restriction_plans,key),
                 warning_seconds=s.warning_seconds,restriction=key=='shared-games' and legacy_restriction_active(s.restriction_plans,key) and s.restriction_enabled,
@@ -338,9 +341,9 @@ class BrowserControl(QObject):
             else: values['computer_periods']=[p for p in s.computer_periods if p['id']!=key]+[dict(id=key,name=data['name'],values=fields)]
         elif kind=='group':
             rule={k:data[k] for k in ('name','members','seconds','enabled','overlay')}; rule.update(id=key,enforce=data.get('enforce',False))
-            from .wellbeing import target
+            from .wellbeing import target,with_rule
             rule['members']=[target(m['kind'],m['value']) for m in rule['members']]
-            values['wellbeing_rules']=[r for r in s.wellbeing_rules if r['id']!=key]+[rule]
+            values['wellbeing_rules']=with_rule(s.wellbeing_rules,rule)
         else: raise ValueError('Invalid budget.')
         if 'appearance' in data:
             if not isinstance(data['appearance'],dict) or set(data['appearance'])-APPEARANCE: raise ValueError('Invalid countdown settings.')

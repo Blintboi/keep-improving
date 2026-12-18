@@ -49,6 +49,44 @@ class NotificationListTests(TestCase):
         page.save(); self.pump(.02)
         self.assertEqual(self.store.settings().scheduled_notifications,[]); self.assertEqual(len(page.row_keys),4)
 
+    def test_away_selection_saves_and_can_be_cleared_without_changing_budgets(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QDialog,QLineEdit,QListWidget
+        page=self.app.notifications_page; self.app.switch_page(6)
+        before=self.store.settings().wellbeing_rules
+        page.add_button.click(); editor=page.editor
+        editor.trigger.setCurrentIndex(editor.trigger.findData('active_pc'))
+        def picker():
+            editor.away_button.click();self.pump(.02)
+            window=next(w for w in self.app.findChildren(QDialog) if w.isVisible())
+            choices=self.field(window,'Available activities')
+            self.assertIsInstance(choices,QListWidget)
+            self.assertTrue(all(choices.item(i).data(Qt.UserRole)['kind'] in ('site','game','app')
+                                for i in range(choices.count())))
+            return window,choices
+        window,choices=picker()
+        site=next(w for w in window.findChildren(QLineEdit) if w.placeholderText()==self.app.t('Website domain, e.g. youtube.com'))
+        site.setText('https://radio.example/listen');self.click(window,'Add website')
+        self.click(window,'Use selection')
+        page.save();self.pump(.03)
+        rule,=self.store.settings().scheduled_notifications
+        key='scheduled:'+rule['id']
+        self.assertEqual(rule['away'],[dict(kind='site',value='radio.example')])
+        page.edit(key)
+        window,choices=picker()
+        selected=self.field(window,'Selected budget members')
+        self.assertEqual(selected.count(),1)
+        selected.item(0).setCheckState(Qt.Unchecked)
+        self.click(window,'Use selection');page.cancel_edit()
+        page.edit(key)
+        self.assertEqual(editor.away,rule['away'])
+        window,choices=picker()
+        self.field(window,'Selected budget members').item(0).setCheckState(Qt.Unchecked)
+        self.click(window,'Use selection');page.save();self.pump(.03)
+        saved=self.store.settings()
+        self.assertNotIn('away',saved.scheduled_notifications[0])
+        self.assertEqual(saved.wellbeing_rules,before)
+
     def test_active_pc_trigger_round_trip_and_cancel(self):
         page=self.app.notifications_page; self.app.switch_page(6)
         page.add_button.click(); editor=page.editor

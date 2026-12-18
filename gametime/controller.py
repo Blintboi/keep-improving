@@ -345,7 +345,8 @@ class MonitorActions:
             return bool(value and runtime.state.now<value['until'])
         shared=settings.game_budget_enabled and budget_access.active(settings,'shared-games',wall) and budget_access.usage_enabled(settings,'shared-games') and legacy_active(settings.restriction_plans,'shared-games') and settings.restriction_enabled and sum(totals.values())>=settings.restriction_seconds and not granted('shared-games')
         cap=self.settings.game_limits.get(game.id) if game and self.catalog.enabled(game) and legacy_restriction_active(settings.restriction_plans,'game:'+game.id) else None
-        return shared or (cap is not None and budget_access.active(settings,'game:'+game.id,wall) and budget_access.usage_enabled(settings,'game:'+game.id) and self.tracker.game_quota_total(wall,game.id)>=cap and not granted('game:'+game.id))
+        from .session_choices import purpose_limit
+        return shared or (cap is not None and not purpose_limit(settings.restriction_plans,'game:'+game.id,cap,'app') and budget_access.active(settings,'game:'+game.id,wall) and budget_access.usage_enabled(settings,'game:'+game.id) and self.tracker.game_quota_total(wall,game.id)>=cap and not granted('game:'+game.id))
 
     def launch_restricted(self, game):
         return self._launch_restricted(game,datetime.now().astimezone())
@@ -368,7 +369,10 @@ class MonitorActions:
             path=self.store.launch_executable(game.id) if paths is None else paths.get(game.id,'')
             atom=(game.id,app_key(path),'')
             from .restriction_policy import legacy_active
-            if any(state.usage_limit and legacy_active(self.settings.restriction_plans,state.rule['id']) and state.rule['enforce'] and state.used>=state.rule['seconds'] for state in wellbeing.states(wall,atom)): return True
+            from .session_choices import purpose_limit
+            if any(state.usage_limit and legacy_active(self.settings.restriction_plans,state.rule['id']) and state.rule['enforce'] and state.used>=state.rule['seconds']
+                   and not purpose_limit(self.settings.restriction_plans,state.rule['id'],state.rule['seconds'],'app')
+                   for state in wellbeing.states(wall,atom)): return True
             runtime=getattr(self,'restrictions',None)
             if runtime:
                 if not prepared:runtime.prepare(wall)

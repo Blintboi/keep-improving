@@ -19,6 +19,8 @@ final class PhoneShared {
     static List<String> keys(JSONObject o){List<String> out=new ArrayList<>();if(o!=null)o.keys().forEachRemaining(out::add);return out;}
     static void schema(android.database.sqlite.SQLiteDatabase db){
         db.execSQL("CREATE TABLE IF NOT EXISTS unlock_progress (device TEXT,id TEXT,condition TEXT,day TEXT,minute INTEGER,amount REAL,PRIMARY KEY(device,id,condition,day))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS unlock_cycle (budget TEXT,day TEXT,minute INTEGER,reason TEXT,stamp INTEGER NOT NULL,PRIMARY KEY(budget,day,minute,reason))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS unlock_peer (id TEXT,day TEXT,minute INTEGER,reason TEXT,device TEXT,stamp INTEGER NOT NULL,PRIMARY KEY(id,day,minute,reason,device))");
         db.execSQL("CREATE INDEX IF NOT EXISTS unlock_day ON unlock_progress(id,day,minute)");
         db.execSQL("CREATE TABLE IF NOT EXISTS shared_usage (id TEXT NOT NULL,day TEXT NOT NULL,minute INTEGER NOT NULL,millis INTEGER NOT NULL,PRIMARY KEY(id,day))");
         db.execSQL("CREATE TABLE IF NOT EXISTS shared_remote_usage (device TEXT NOT NULL,id TEXT NOT NULL,day TEXT NOT NULL,minute INTEGER NOT NULL,millis INTEGER NOT NULL,PRIMARY KEY(device,id,day))");
@@ -112,9 +114,13 @@ final class PhoneShared {
                 if(!snapshot.has(SharedChoiceTime.FIELD))SharedChoiceTime.copyExemptions(old,newer);
                 if(!snapshot.has(UnlockSync.FIELD)&&old.optJSONObject("value")!=null&&newer.optJSONObject("value")!=null&&old.getJSONObject("value").has("unlock"))
                     newer.getJSONObject("value").put("unlock",old.getJSONObject("value").getJSONObject("unlock"));
+                if(!snapshot.has(UnlockSync.REPEATS))UnlockSync.copyRepeat(old,newer);
+                if(!snapshot.has(UnlockSync.CONSUMPTION))UnlockSync.copyConsumption(old,newer);
                 records.put(id,newer);
             }else if(order==0){
                 if(snapshot.has(SharedChoiceTime.FIELD))SharedChoiceTime.copyExemptions(row,old);
+                if(snapshot.has(UnlockSync.REPEATS))UnlockSync.copyRepeat(row,old);
+                if(snapshot.has(UnlockSync.CONSUMPTION))UnlockSync.copyConsumption(row,old);
                 if(row.optJSONObject("value")!=null&&row.getJSONObject("value").has("unlock")&&old.optJSONObject("value")!=null&&!old.getJSONObject("value").has("unlock"))
                     old.getJSONObject("value").put("unlock",row.getJSONObject("value").getJSONObject("unlock"));
             }
@@ -196,5 +202,5 @@ final class PhoneShared {
     }
     static void changed(PhoneStore s){observe(s);apply(s);}
     static String nativeId(PhoneStore s,String id){JSONObject a=aliases(s).optJSONObject(id);return a==null?id:a.optString("native",id);}
-    static void clear(PhoneStore s){s.put("shared_connection","");s.getWritableDatabase().delete("unlock_progress",null,null);s.getWritableDatabase().delete("shared_remote_usage",null,null);s.getWritableDatabase().delete("shared_remote_sessions",null,null);}
+    static void clear(PhoneStore s){s.put("shared_connection","");s.getWritableDatabase().delete("unlock_progress",null,null);s.getWritableDatabase().delete("unlock_peer",null,null);s.getWritableDatabase().delete("shared_remote_usage",null,null);s.getWritableDatabase().delete("shared_remote_sessions",null,null);}
 }

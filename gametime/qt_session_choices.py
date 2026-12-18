@@ -1,25 +1,21 @@
-"""Opening-choice settings inside an existing daily session-limit card."""
-from copy import deepcopy
+"""Independent opening choices with optional visit counting and time metering."""
 import uuid
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSizePolicy
 from .qt_translation import QCheckBox, QLineEdit
 from .qt_widgets import label, button, help_text, NoWheelDoubleSpinBox, NoWheelComboBox
-from .session_choices import defaults
 
 
 class ChoiceFields(QWidget):
     def __init__(self, card):
-        super().__init__(card); self.card = card; self.saved = None
+        super().__init__(card); self.card = card
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         t = card.owner.app.t
         box = QVBoxLayout(self); box.setContentsMargins(0, 0, 0, 0); box.setSpacing(10)
-        self.enabled = QCheckBox(t('Ask why when opening')); box.addWidget(self.enabled)
         self.body = QWidget(); self.body_box = QVBoxLayout(self.body); self.body_box.setContentsMargins(0, 0, 0, 0)
         self.allocation_label=label(t('Session allowance'), 'muted'); self.body_box.addWidget(self.allocation_label)
         self.allocation = NoWheelComboBox(); self.allocation.setAccessibleName(t('Session allowance'))
         self.allocation.addItem(t('Shared allowance'),'shared');self.allocation.addItem(t('Separate allowance per member'),'activity')
         self.body_box.addWidget(self.allocation)
-        if card.owner.has_single_member(): self.allocation_label.hide(); self.allocation.hide()
         self.body_box.addWidget(label(t('Do not ask again for (minutes)'), 'muted'))
         self.remember_minutes=NoWheelDoubleSpinBox();self.remember_minutes.setDecimals(0);self.remember_minutes.setRange(0,1440)
         self.remember_minutes.setAccessibleName(t('Do not ask again for (minutes)'));self.remember_minutes.setKeyboardTracking(False)
@@ -32,11 +28,9 @@ class ChoiceFields(QWidget):
         self.add = button(t('Add choice'), self.add_choice, 'quiet'); self.body_box.addWidget(self.add)
         scope = help_text(t('For this many minutes, this device remembers your answer when you return to the same activity. Returning does not use another allowance or extend the delay. Zero asks on every return. Other restrictions still apply.')+'\n\n'+
             t('Shared: all members use the same count for each answer. Separate: each application or website gets the full count for each answer.')+'\n\n'+
-            t('Each choice has its own allowance. Exhausted choices stay visible but cannot be selected. Other budget rules still apply.')+'\n\n'+
+            t('The number of openings and the time budget are independent. Turn off time counting for an answer to keep it available after the minutes run out. Other restrictions still apply.')+'\n\n'+
             t('On budgets shared across devices, limited answers count together after sync. Local or per-device budgets count separately. Counts reset at budget renewal. Keep the desktop app running to show opening questions on this computer.'))
         scope.setWordWrap(True); self.body_box.addWidget(scope); box.addWidget(self.body)
-        self.enabled.setChecked(bool(card.value.get('session_choice')))
-        self.enabled.toggled.connect(self.toggle)
         self.question.textChanged.connect(self.question_changed)
         self.allocation.currentIndexChanged.connect(self.allocation_changed)
         self.remember_minutes.valueChanged.connect(self.remember_changed)
@@ -56,15 +50,10 @@ class ChoiceFields(QWidget):
         if self.card.value.get('session_choice'):
             self.card.value['session_choice']['question'] = value; self.changed()
 
-    def toggle(self, enabled):
-        if enabled:
-            self.card.value['session_choice'] = deepcopy(self.saved) if self.saved else defaults(self.card.owner.app.t)
-        else:
-            self.saved = self.card.value.pop('session_choice', None)
-        self.rebuild(); self.card.update_controls(); self.changed()
-
-    def suspend(self):
-        if self.enabled.isChecked(): self.enabled.setChecked(False)
+    def update_allocation(self):
+        options=self.card.value['session_choice']['options']
+        show=not self.card.owner.has_single_member() and any(o['limit'] is not None for o in options)
+        self.allocation_label.setVisible(show);self.allocation.setVisible(show)
 
     def rebuild(self):
         while self.rows_box.count():
@@ -85,7 +74,7 @@ class ChoiceFields(QWidget):
             remove = button(t('Remove choice'), lambda checked=False, identity=option['id']: self.remove_choice(identity), 'quiet')
             heading.addWidget(remove); layout.addLayout(heading)
             allowance = QHBoxLayout(); allowance.setSpacing(12)
-            unlimited = QCheckBox(t('Unlimited')); unlimited.setChecked(option['limit'] is None); allowance.addWidget(unlimited)
+            unlimited = QCheckBox(t('Unlimited openings')); unlimited.setChecked(option['limit'] is None); allowance.addWidget(unlimited)
             caption = label(t('Daily sessions'), 'muted'); allowance.addWidget(caption)
             count = NoWheelDoubleSpinBox(); count.setDecimals(0); count.setRange(1, 10000); count.setKeyboardTracking(False)
             count.setAccessibleName(t('Daily allowance for choice {number}', number=index+1)); count.setValue(option['limit'] or 2)
@@ -103,6 +92,7 @@ class ChoiceFields(QWidget):
             self.option_widgets.append((name, unlimited, count, remove)); self.rows_box.addWidget(row)
             if len(value['options']) <= 2: remove.hide()
         self.add.setEnabled(len(value['options']) < 8)
+        self.update_allocation()
 
     def rename(self, option, text): option['label'] = text; self.changed()
 
@@ -117,12 +107,12 @@ class ChoiceFields(QWidget):
     def unlimited_changed(self, option, checked, count, caption):
         option['limit'] = None if checked else int(count.value())
         count.setEnabled(not checked); caption.setEnabled(not checked)
-        count.setVisible(not checked); caption.setVisible(not checked); self.changed()
+        count.setVisible(not checked); caption.setVisible(not checked); self.update_allocation(); self.changed()
 
     def add_choice(self):
         options = self.card.value['session_choice']['options']
         if len(options) >= 8: return
-        options.append(dict(id=uuid.uuid4().hex, label=str(self.card.owner.app.t('New choice')), limit=2))
+        options.append(dict(id=uuid.uuid4().hex, label=str(self.card.owner.app.t('New choice')), limit=None))
         self.rebuild(); self.changed()
 
     def remove_choice(self, identity):

@@ -69,7 +69,7 @@ public class PhoneNavigationTest {
         }
         // An APK upgrade closes the old process and its shared connection pool.
         try(PhoneStore upgraded=new PhoneStore(c)){
-            assertEquals(12,upgraded.getReadableDatabase().getVersion());
+            assertEquals(13,upgraded.getReadableDatabase().getVersion());
             assertTrue(upgraded.number("sync_after",0)<=System.currentTimeMillis());assertEquals(device,upgraded.device());assertEquals("true",upgraded.get("enabled",""));
             assertEquals(1,upgraded.getReadableDatabase().compileStatement("SELECT COUNT(*) FROM usage").simpleQueryForLong());
             upgraded.put("sync_after",Long.toString(now+7200000));

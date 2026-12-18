@@ -128,7 +128,9 @@ final class PhoneRules {
         if(used>=limit&&!state.has("expired")){set(state,"expired",now);if(dailyExpiryNoticeEnabled(b))notices.add(new Notice("budget_end:"+b.optString("id")+":"+day,b.optString("name"),"budget_end",true,"none",new JSONObject()));}
         Counter counter=null;
         boolean blocked=used>=limit&&(legacy&&b.optBoolean("block",true)&&(plan==null||plan.optBoolean("legacy_enforce",true))||limit==0),pause=false;long until=0;
-        boolean hardBlock=blocked,usageCover=false;
+        // A positive quota can be used up for one purpose while work stays
+        // available. Zero, clock, session and independent blocks still win.
+        boolean usageCover=limit>0&&used>=limit&&PhoneOpeningChoice.hasUnmetered(b),hardBlock=blocked&&!usageCover;
         JSONArray delivered=state.optJSONArray("delivered");if(delivered==null){delivered=new JSONArray();set(state,"delivered",delivered);}
         JSONObject breaks=state.optJSONObject("breaks");if(breaks==null){breaks=new JSONObject();set(state,"breaks",breaks);}
         JSONArray steps=b.optJSONArray("steps");if(steps==null)steps=new JSONArray();
@@ -150,9 +152,12 @@ final class PhoneRules {
                 set(item,"spec",spec);
                 long end=item.optLong("until");
                 if(end>0&&now>=end){item.remove("until");set(item,"next",measured+threshold);end=0;}
+                long previousEnd=end;
                 if(mode.equals("clock")) {
                     if(!day.equals(item.optString("clockDay"))&&due) {set(item,"clockDay",day);if(used<limit&&now<at+s.optLong("duration",5)*60000){end=at+s.optLong("duration",5)*60000;set(item,"until",end);}}
                 } else if(end==0&&(sessionMode?sessions>item.optLong("next",threshold):used>=item.optLong("next",threshold))&&used<limit&&(sessionMode||item.optLong("next",threshold)<limit)) {end=now+s.optLong("duration",5)*60000;set(item,"until",end);}
+                if(end>now&&end!=previousEnd&&UnlockCycle.repeat(b).equals("break"))
+                    set(state,"restartAt",Math.max(state.optLong("restartAt"),mode.equals("clock")?at:now));
                 if(end>now){pause=true;until=Math.max(until,end);next=Math.min(next,end);if(item.optLong("announced")!=end){set(item,"announced",end);notices.add(new Notice("budget_break:"+b.optString("id")+":"+id+":"+end,b.optString("name"),"budget_break",s.optBoolean("sound",true),"none",new JSONObject()));}}
                 else if(mode.equals("clock")) {
                     if(at>now&&used<limit)counter=Counter.sooner(counter,new Counter(CounterKind.CLOCK,at-now));
@@ -168,7 +173,8 @@ final class PhoneRules {
                 if(due){
                     blocked=true;
                     JSONObject source=s.optJSONObject("_source");
-                    if(mode.equals("usage")&&threshold>0&&(source==null||source.optString("kind").equals("cover")))usageCover=true;
+                    if((mode.equals("usage")&&threshold>0||mode.equals("relative")&&threshold==limit&&limit>0)
+                            &&(source==null||source.optString("kind").equals("cover")))usageCover=true;
                     else hardBlock=true;
                 }
                 else if(sessionMode)counter=Counter.sooner(counter,new Counter(CounterKind.SESSIONS,Math.max(0,threshold-sessions)));
@@ -183,6 +189,6 @@ final class PhoneRules {
         if(state.optLong("grantUntil")>now)next=Math.min(next,state.optLong("grantUntil"));
         if(blocked)counter=new Counter(CounterKind.REACHED,0);
         else if(pause)counter=new Counter(CounterKind.BREAK,until-now);
-        return new Result(blocked||pause,!blocked&&pause,blocked?0:until,next,blocked&&limit!=0&&!state.optBoolean("usedAllowance")&&b.optInt("allowance")>0,counter,usageCover&&!hardBlock&&!pause);
+        return new Result(blocked||pause,!blocked&&pause,blocked?0:until,next,blocked&&limit!=0&&!state.optBoolean("usedAllowance")&&b.optInt("allowance")>0,counter,usageCover&&!hardBlock);
     }
 }

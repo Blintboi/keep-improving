@@ -13,8 +13,7 @@ class EditorPerformanceTests(TestCase):
 
     def editor(self):
         self.app.open_budget(member=target('site','example.com'));editor=self.app.budget_editor
-        editor.steps.add_step.click();card=editor.steps.cards[-1]
-        card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
+        editor.steps.add_choice.click();card=editor.steps.cards[-1]
         card.choices.question.setText('A saved question');card.choices.remember_minutes.setValue(15)
         return editor,card
 

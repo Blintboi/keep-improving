@@ -24,6 +24,7 @@ import {
   modal,
 } from "./client.js";
 import { budgetEditor, notificationEditor, settingsEditor } from "./forms.js";
+import "./sites.js";
 import { languagePicker } from "./language-picker.js";
 import { offlineView } from './offline-view.js';
 import { keepScroll, scrollRoot } from './scroll-position.js';
@@ -74,6 +75,7 @@ const ctx = {
   render,
   animate,
   newBudget,
+  openActivityBudget,
   savedDrafts,
   subview: (title, backPage) => {
     rememberPosition();
@@ -187,18 +189,13 @@ async function loadState() {
     quick.value.length < 254
   ) {
     await chrome.storage.session.remove("panelQuickMember");
-    page = "budgets";
-    location.hash = page;
-    renderNav();
-    const matching = state.budgets.filter((b) =>
-      b.members.some(
-        (m) =>
-          m.kind === "site" &&
-          (quick.value === m.value || quick.value.endsWith("." + m.value)),
-      ),
-    );
-    if (matching.length === 1) budgetEditor(ctx, matching[0]);
-    else newBudget([quick]);
+    if (page !== "budgets") {
+      page = "budgets";
+      location.hash = page;
+      renderNav();
+      render();
+    }
+    openActivityBudget(quick);
   }
   return state;
 }
@@ -268,6 +265,34 @@ function overview() {
 function activities() {
   return activitiesView(ctx);
 }
+function openActivityBudget(member) {
+  const matches = state.budgets.filter(b => b.members.some(m => {
+    if (m.kind === "category") return (member.kind === "site" && m.value === "sites") ||
+      (member.kind === "app" && m.value === "apps");
+    if (m.kind !== member.kind) return false;
+    return member.kind === "site"
+      ? SiteIdentity.budgetMatches(member.value, m.value, state.focus_site_rules.site_boundaries)
+      : member.kind === "app" ? member.value.toLowerCase() === m.value.toLowerCase()
+      : member.value === m.value;
+  }));
+  if (!matches.length) return newBudget([member]);
+  if (matches.length === 1) return budgetEditor(ctx, matches[0]);
+  const list = el("div", {class: "quick-budget-picker menu-actions scroll-list"});
+  for (const budget of matches) {
+    const details = [budget.unlock_summary, budget.enabled ? "" : t("Disabled")].filter(Boolean);
+    list.append(el("button", {type:"button", onclick: () => {
+      dialog.close();
+      const current = state.budgets.find(b => b.key === budget.key);
+      if (current) budgetEditor(ctx, current);
+      else openActivityBudget(member);
+    }}, el("strong", {}, budget.name),
+        details.length ? el("span", {class:"muted"}, details.join(" · ")) : null));
+  }
+  const dialog = modal("Which budget do you want to edit?", list, [
+    button("New budget", () => { dialog.close(); newBudget([member]); }, "quiet"),
+  ]);
+}
+
 function newBudget(members = []) {
   budgetEditor(ctx, {
     key: uid(),
@@ -288,7 +313,12 @@ function budgets() {
   return budgetsView(ctx);
 }
 function notifications() {
-  return notificationsView(ctx);
+  notificationsView(ctx);
+  // A just-saved reminder appears on the next desktop tracking sample.
+  if (document.querySelector(".reminder-countdown") && !document.hidden) {
+    clearTimeout(timer);
+    timer = setTimeout(poll, 1000);
+  }
 }
 function focus() {
   return focusView(ctx);
@@ -594,7 +624,8 @@ async function poll() {
 function schedule() {
   clearTimeout(timer);
   if (!document.hidden)
-    timer = setTimeout(poll, currentLive?.focus.running || state?.offline && state.focus.running ? 3000 : 10000);
+    timer = setTimeout(poll, document.querySelector(".reminder-countdown:not([hidden])") ? 1000 :
+      currentLive?.focus.running || state?.offline && state.focus.running ? 3000 : 10000);
 }
 document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);

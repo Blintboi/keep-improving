@@ -134,9 +134,9 @@ def candidate(store,focus,item):
             changes.update(limit_seconds=seconds,warning_seconds=warning,game_budget_enabled=s.game_budget_enabled or enabled)
         elif value['scope']=='game':changes['game_limits']={**s.game_limits,key[5:]:seconds}
         else:
-            from .wellbeing import target
+            from .wellbeing import target,with_rule
             rule=dict(id=key,name=value['name'],members=[target(m['kind'],m['value']) for m in value['members']],seconds=seconds,enabled=enabled,enforce=value.get('enforce',True),overlay=value.get('overlay',False))
-            changes['wellbeing_rules']=[r for r in s.wellbeing_rules if r['id']!=key]+[rule]
+            changes['wellbeing_rules']=with_rule(s.wellbeing_rules,rule)
         return replace(s,**changes).validate(),None
     raise ValueError('Unsupported remote change.')
 

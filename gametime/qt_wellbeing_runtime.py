@@ -37,7 +37,10 @@ class WellbeingActions:
         # create notifications; a budget value itself is not a warning action.
         website=self.browser_bridge.website(current.path) if self.browser_bridge else ''
         atom=self.wellbeing.atom(current,website)
-        enforced=[state for state in exhausted if state.rule['enforce'] and applies(
+        from .session_choices import purpose_limit
+        enforced=[state for state in exhausted if state.rule['enforce']
+                  and not purpose_limit(self.settings.restriction_plans,state.rule['id'],state.rule['seconds'],'app')
+                  and applies(
             [m for m in state.rule['members'] if m['kind']!='site' and m!={'kind':'category','value':'sites'}],atom)]
         if not enforced or not current.identity or not self.minimization_allowed(current.path,current.identity):
             self._wellbeing_grace=None; return False

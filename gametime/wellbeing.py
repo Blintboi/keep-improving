@@ -44,6 +44,17 @@ def target(kind,value):
     return {'kind':kind,'value':value}
 
 
+def with_rule(rules,rule):
+    """Update an existing row in place in the list order. Append only new budgets."""
+    result=list(rules)
+    for index,previous in enumerate(result):
+        if previous['id']==rule['id']:
+            result[index]=rule
+            break
+    else:result.append(rule)
+    return result
+
+
 def validate_rules(rules):
     if not isinstance(rules,list) or len(rules)>100: raise ValueError('Use at most 100 budgets.')
     ids=set()
@@ -306,6 +317,8 @@ class Wellbeing:
             if state.rule['id'] in delegated: continue
             if not legacy_active(self.catalog.settings.restriction_plans,state.rule['id']): continue
             if not state.usage_limit or state.used<state.rule['seconds'] or not state.rule['enforce']: continue
+            from .session_choices import purpose_limit
+            if purpose_limit(self.catalog.settings.restriction_plans,state.rule['id'],state.rule['seconds'],'site'): continue
             for member in state.rule['members']:
                 if member['kind']=='site': blocked.append(member['value'])
                 if member=={'kind':'category','value':'sites'}: all_sites=True

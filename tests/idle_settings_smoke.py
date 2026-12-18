@@ -30,8 +30,7 @@ try:
     from gametime.wellbeing import target
     for language in ('hu','en'):
         app.set_language(language);app.open_budget(member=target('site','example.com'))
-        editor=app.budget_editor;editor.steps.add_step.click();card=editor.steps.cards[-1]
-        card.time_mode.setCurrentIndex(card.time_mode.findData('sessions'));card.choices.enabled.setChecked(True)
+        editor=app.budget_editor;editor.steps.add_choice.click();card=editor.steps.cards[-1]
         card.choices.remember_minutes.setValue(15)
         for width,height in ((1280,900),(1000,700)):
             app.resize(width,height);case.pump(.05);app.budget_scroll.ensureWidgetVisible(card.choices.remember_minutes);case.pump(.05)

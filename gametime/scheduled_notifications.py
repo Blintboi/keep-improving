@@ -55,6 +55,7 @@ def tick(app,current):
         app._notification_rule_source=app.settings
         app._notification_rules={item['id']:item for item in rule_items(app.settings) if item['enabled'] and selected(app.settings,item)}
         app._active_rules={i:r for i,r in app._notification_rules.items() if r['trigger']=='active_pc'}
+        app._reminder_away_kinds={m['kind'] for rule in app._active_rules.values() for m in rule.get('away',())}
     rules=app._notification_rules; pending=app._scheduled_pending
     from .active_reminders import advance
     due=advance(app,current,day)
